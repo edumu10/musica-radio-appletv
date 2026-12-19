@@ -277,7 +277,12 @@ struct NowPlayingView: View {
                     }
                     EqualizerView(playing: player.isPlaying)
                 }
-                Button("Cerrar") { dismiss() }
+                HStack(spacing: 20) {
+                    Button("Cerrar") { dismiss() }
+                    if !player.title.isEmpty {
+                        Button("⏹ Parar") { player.stop(); dismiss() }
+                    }
+                }
             }
             .padding(60)
         }
