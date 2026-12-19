@@ -76,7 +76,8 @@ struct VideosView: View {
                                 playing = entry
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(item.name)
+                                    Text(PureLogic.cleanVideoTitle(name: item.name))
+                                        .lineLimit(2)
                                     if item.duration > 0 {
                                         ProgressView(value: min(item.position / item.duration, 1))
                                     }
@@ -132,7 +133,7 @@ struct VideosView: View {
             }
             .frame(maxWidth: .infinity)
             detailPanel
-                .frame(width: 640)
+                .frame(width: 760)
             }
             .padding(.horizontal, 24)
             .navigationTitle(openChannel ?? path.last?.name ?? "Vídeos")
@@ -195,16 +196,18 @@ struct VideosView: View {
                         }
                     }
                 }
-                .frame(width: 592, height: 333)
+                .frame(width: 712, height: 400)
                 .clipped()
                 .cornerRadius(16)
-                Text((e.name as NSString).deletingPathExtension)
+                Text(PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))
                     .font(.title2.bold())
-                    .lineLimit(3)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 6) {
                     if !e.channel.isEmpty {
                         Text(e.channel).font(.headline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary.opacity(0.8))
                     }
                     if let date = Self.prettyDate(e.modified) {
                         Text(date).foregroundStyle(.secondary)
@@ -231,10 +234,18 @@ struct VideosView: View {
                 } else if !descriptionText.isEmpty {
                     ScrollView {
                         Text(descriptionText)
-                            .font(.body)
+                            .font(.title3)
+                            .lineSpacing(10)
+                            .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(20)
                     }
+                    .background(Color.primary.opacity(0.07))
+                    .cornerRadius(16)
                     .focusable(true)
+                    Text("Flechas para leerla entera")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 } else {
                     Text(descriptionNote.isEmpty
                          ? "Sin descripción junto a este vídeo."
@@ -352,7 +363,8 @@ struct VideosView: View {
                 playing = e
             } label: {
                 HStack {
-                    Text(e.name).lineLimit(2)
+                    Text(PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))
+                        .lineLimit(2)
                     Spacer()
                     if e.isWatched {
                         Text("✓ visto").foregroundStyle(.secondary)
