@@ -153,4 +153,38 @@ enum PureLogic {
     static func cacheIsStale(savedAt: Double, now: Double, maxAge: Double) -> Bool {
         now - savedAt > maxAge
     }
+
+    // Letra sincronizada LRC -> líneas con tiempo (karaoke).
+    static func parseLRC(_ text: String) -> [LyricLine] {
+        var lines: [LyricLine] = []
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("["), let close = line.firstIndex(of: "]")
+            else { continue }
+            let stamp = String(line[line.index(after: line.startIndex)..<close])
+            let parts = stamp.split(separator: ":")
+            guard parts.count == 2, let minutes = Double(parts[0]),
+                  let seconds = Double(parts[1].replacingOccurrences(of: ",", with: "."))
+            else { continue }
+            let body = String(line[line.index(after: close)...])
+                .trimmingCharacters(in: .whitespaces)
+            lines.append(LyricLine(time: minutes * 60 + seconds, text: body))
+        }
+        return lines.sorted { $0.time < $1.time }
+    }
+
+    // Índice de la línea que suena en `elapsed` (-1 si aún no empezó).
+    static func currentLyricIndex(lines: [LyricLine], elapsed: Double) -> Int {
+        var current = -1
+        for (i, line) in lines.enumerated() where elapsed >= line.time {
+            current = i
+        }
+        return current
+    }
+}
+
+struct LyricLine: Identifiable, Equatable {
+    var id: Double { time }
+    let time: Double
+    let text: String
 }
