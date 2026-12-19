@@ -250,7 +250,7 @@ struct CachedImagePhase {
 
 // Sustituto de CachedAsyncImage con caché propia: la miniatura se ve al
 // instante en aperturas siguientes aunque el servicio tarde o no responda.
-struct CachedCachedAsyncImage<Content: View, Placeholder: View>: View {
+struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     let url: URL?
     let content: (Image) -> Content
     let placeholder: () -> Placeholder
@@ -291,7 +291,7 @@ struct CachedCachedAsyncImage<Content: View, Placeholder: View>: View {
     }
 }
 
-extension CachedCachedAsyncImage where Placeholder == Color {
+extension CachedAsyncImage where Placeholder == Color {
     // Variante tipo CachedAsyncImage(url) { phase in ... }
     init(url: URL?, @ViewBuilder phaseContent: @escaping (CachedImagePhase) -> Content) {
         self.url = url
