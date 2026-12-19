@@ -48,6 +48,21 @@ struct VideosView: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
+            VStack(alignment: .leading, spacing: 14) {
+            // Cabecera propia (sin título grande del sistema): no se monta
+            // sobre la lista ni queda debajo de la barra de pestañas.
+            HStack(alignment: .firstTextBaseline, spacing: 24) {
+                Text(openChannel ?? path.last?.name ?? "Vídeos")
+                    .font(.title2.bold())
+                    .lineLimit(1)
+                if let openChannel {
+                    Text("\(serviceVideos.filter { $0.channel == openChannel }.count) vídeos")
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Recargar") { Task { await load() } }
+            }
+            .padding(.horizontal, 24)
             HStack(alignment: .top, spacing: 28) {
             List {
                 if !newVideos.isEmpty && path.isEmpty && openChannel == nil {
@@ -82,7 +97,7 @@ struct VideosView: View {
                                         ProgressView(value: min(item.position / item.duration, 1))
                                     }
                                     Text("▶ seguir en \(Int(item.position) / 60) min")
-                                        .foregroundStyle(.secondary)
+                                        .opacity(0.7)
                                 }
                             }
                             .focused($focusedContinueID, equals: item.id)
@@ -115,7 +130,7 @@ struct VideosView: View {
                                         Text("📁 \(channel)")
                                         Spacer()
                                         Text("\(serviceVideos.filter { $0.channel == channel }.count) vídeos")
-                                            .foregroundStyle(.secondary)
+                                            .opacity(0.7)
                                     }
                                 }
                                 .id("channel:" + channel)
@@ -132,11 +147,14 @@ struct VideosView: View {
                 }
             }
             .frame(maxWidth: .infinity)
+            .clipped()   // las filas no asoman por encima de la cabecera
             detailPanel
                 .frame(width: 760)
             }
             .padding(.horizontal, 24)
-            .navigationTitle(openChannel ?? path.last?.name ?? "Vídeos")
+            }
+            .padding(.top, 40)
+            .toolbar(.hidden, for: .navigationBar)
             .modifier(ExitBackModifier(active: inFolder) { goBack() })
             .onChange(of: focusedVideoID) { _, id in
                 guard let id else { return }
@@ -167,13 +185,11 @@ struct VideosView: View {
                 }
             }
             .task { await load() }
-            .toolbar {
-                Button("Recargar") { Task { await load() } }
-            }
             .fullScreenCover(item: $playing) { video in
                 VideoPlayerView(entry: video, siblings: siblings) { next in
                     playing = next
                 }
+                .id(video.id)
             }
             }
         }
@@ -184,46 +200,51 @@ struct VideosView: View {
     @ViewBuilder var detailPanel: some View {
         VStack(alignment: .leading, spacing: 16) {
             if let e = detailVideo {
-                CachedAsyncImage(url: e.thumbnailURL) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        ZStack {
-                            Color.gray.opacity(0.25)
-                            Image(systemName: "play.rectangle")
-                                .font(.system(size: 72))
-                                .foregroundStyle(.secondary)
+                // Miniatura pequeña con los datos al lado: deja casi todo
+                // el alto del panel para la descripción.
+                HStack(alignment: .top, spacing: 20) {
+                    CachedAsyncImage(url: e.thumbnailURL) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            ZStack {
+                                Color.gray.opacity(0.25)
+                                Image(systemName: "play.rectangle")
+                                    .font(.system(size: 48))
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    .frame(width: 320, height: 180)
+                    .clipped()
+                    .cornerRadius(12)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !e.channel.isEmpty {
+                            Text(e.channel).font(.headline)
+                                .foregroundStyle(.primary.opacity(0.8))
+                        }
+                        if let date = Self.prettyDate(e.modified) {
+                            Text(date).foregroundStyle(.secondary)
+                        }
+                        if e.serviceDuration > 0 {
+                            Text(Self.prettyDuration(e.serviceDuration))
+                                .foregroundStyle(.secondary)
+                        }
+                        if e.isWatched {
+                            Text("✓ Visto").foregroundStyle(.secondary)
+                        } else if let frac = e.progressFraction {
+                            Text("▶ Vas por el \(Int(frac * 100)) %")
+                                .foregroundStyle(.secondary)
+                            ProgressView(value: frac)
+                        }
+                    }
+                    .font(.callout)
                 }
-                .frame(width: 712, height: 400)
-                .clipped()
-                .cornerRadius(16)
                 Text(PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))
-                    .font(.title2.bold())
+                    .font(.title3.bold())
                     .lineLimit(2)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.8)
                     .fixedSize(horizontal: false, vertical: true)
-                VStack(alignment: .leading, spacing: 6) {
-                    if !e.channel.isEmpty {
-                        Text(e.channel).font(.headline)
-                            .foregroundStyle(.primary.opacity(0.8))
-                    }
-                    if let date = Self.prettyDate(e.modified) {
-                        Text(date).foregroundStyle(.secondary)
-                    }
-                    if e.serviceDuration > 0 {
-                        Text("Duración: \(Self.prettyDuration(e.serviceDuration))")
-                            .foregroundStyle(.secondary)
-                    }
-                    if e.isWatched {
-                        Text("✓ Visto").foregroundStyle(.secondary)
-                    } else if let frac = e.progressFraction {
-                        Text("▶ Vas por el \(Int(frac * 100)) %")
-                            .foregroundStyle(.secondary)
-                        ProgressView(value: frac)
-                    }
-                }
                 Divider()
                 if descriptionLoading {
                     HStack(spacing: 12) {
@@ -234,12 +255,13 @@ struct VideosView: View {
                 } else if !descriptionText.isEmpty {
                     ScrollView {
                         Text(descriptionText)
-                            .font(.title3)
-                            .lineSpacing(10)
+                            .font(.body)
+                            .lineSpacing(8)
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(20)
                     }
+                    .frame(maxHeight: .infinity)
                     .background(Color.primary.opacity(0.07))
                     .cornerRadius(16)
                     .focusable(true)
@@ -367,9 +389,9 @@ struct VideosView: View {
                         .lineLimit(2)
                     Spacer()
                     if e.isWatched {
-                        Text("✓ visto").foregroundStyle(.secondary)
+                        Text("✓ visto").opacity(0.7)
                     } else if UserDefaults.standard.double(forKey: "pos:" + e.id) > 5 {
-                        Text("▶ seguir").foregroundStyle(.secondary)
+                        Text("▶ seguir").opacity(0.7)
                     }
                 }
             }
