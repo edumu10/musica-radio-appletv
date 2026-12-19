@@ -9,7 +9,7 @@ struct VideoPlayerView: View {
     let onNext: (DavEntry?) -> Void
     @State var avPlayer: AVPlayer?
     @State var cues: [Cue] = []
-@State var seconds: Double = 0
+    @State var seconds: Double = 0
     @State var stallCount = 0
     @State var rate: Float = {
         let v = UserDefaults.standard.float(forKey: "videoRate")
@@ -23,44 +23,62 @@ struct VideoPlayerView: View {
     @State var observerTokens: [Any] = []
     @State var timeObserver: Any?
     @State var prepareTask: Task<Void, Never>?
-    @State var controlsVisible = true
-    @State var hideTask: Task<Void, Never>?
     @State var subOptions: [(lang: String, label: String)] = []
     @State var subLang: String = UserDefaults.standard.string(forKey: "subtitleLang") ?? "es"
-    @State var showCC = false
     @State var subFontSize: Double = {
         let v = UserDefaults.standard.double(forKey: "subtitleFontSize")
-        return v == 0 ? 34 : v
+        return v == 0 ? 38 : v
     }()
+    @State var upNext: DavEntry?
+    @State var upNextLeft = 0
+    @State var upNextTask: Task<Void, Never>?
+    @StateObject var ui = VideoChromeModel()
     @FocusState var playerFocused: Bool
-    @FocusState var ccFocused: Bool
+    @FocusState var upNextFocused: Bool
     @EnvironmentObject var musicPlayer: Player
     @Environment(\.dismiss) var dismiss
     var currentCue: String {
-        cues.first { seconds >= $0.start && seconds <= $0.end }?.text ?? ""
+        guard subLang != "off" else { return "" }
+        return cues.first { seconds >= $0.start && seconds <= $0.end }?.text ?? ""
+    }
+    var siblingIndex: Int? { siblings.firstIndex(where: { $0.id == entry.id }) }
+    var nextSibling: DavEntry? {
+        guard let i = siblingIndex, siblings.indices.contains(i + 1) else { return nil }
+        return siblings[i + 1]
+    }
+    var previousSibling: DavEntry? {
+        guard let i = siblingIndex, siblings.indices.contains(i - 1) else { return nil }
+        return siblings[i - 1]
     }
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack {
             Color.black.ignoresSafeArea()
             if let avPlayer {
                 CleanPlayerView(player: avPlayer)
                     .ignoresSafeArea()
-                    .focusable(true)
+                    .focusable(!ui.panelOpen && upNext == nil)
                     .focused($playerFocused)
-                    .modifier(ConditionalMoveCommand(active: !showCC) { direction in
-                        showControls()
+                    .modifier(ConditionalMoveCommand(active: !ui.panelOpen && upNext == nil) { direction in
                         switch direction {
-                        case .left: seek(by: -15)
-                        case .right: seek(by: 15)
-                        default: break
+                        case .left: ui.step(-10)
+                        case .right: ui.step(10)
+                        case .down: cycleSubtitles(1)
+                        case .up: cycleSubtitles(-1)
+                        @unknown default: break
                         }
                     })
-                    .onPlayPauseCommand {
-                        showControls()
-                        if avPlayer.timeControlStatus == .playing { avPlayer.pause() }
-                        else { avPlayer.rate = rate }
-                    }
+                    .onTapGesture { ui.openPanel() }
             }
+            VideoChromeView(model: ui,
+                            title: PureLogic.cleanVideoTitle(name: entry.name, channel: entry.channel),
+                            subtitle: entry.channel,
+                            subChoices: subOptions.map { SubtitleOption(lang: $0.lang, label: $0.label) },
+                            subSelected: subLang,
+                            cueText: currentCue,
+                            subFontSize: subFontSize,
+                            actions: panelActions,
+                            onPickSubtitle: { selectSubtitle($0) })
+                .ignoresSafeArea()
             if preparing || prepareFailed {
                 VStack(spacing: 24) {
                     if preparing { ProgressView() }
@@ -85,87 +103,24 @@ struct VideoPlayerView: View {
                         .font(.headline).foregroundStyle(.white)
                         .padding(12).background(Color.black.opacity(0.7)).cornerRadius(8)
                     Spacer()
-                }.padding(.top, 40)
+                }.padding(.top, 140)
             }
-            VStack {
-                Spacer()
-                if !currentCue.isEmpty {
-                    Text(currentCue)
-                        .font(.system(size: subFontSize, weight: .semibold))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
-                        .padding(12)
-                        .background(Color.black.opacity(0.7))
-                        .cornerRadius(8)
-                }
-                if controlsVisible {
-                HStack(spacing: 24) {
-                    Button("⏪ −10 s") { seek(by: -10) }.font(.title3)
-                    Button("+30 s ⏩") { seek(by: 30) }.font(.title3)
-                    if let next = chapterStarts.first(where: { $0 > seconds + 5 }) {
-                        Button("Saltar intro") { seek(to: next) }.font(.title3)
-                    } else {
-                        Button("+60 s") { seek(by: 60) }.font(.title3)
-                    }
-                    Button("Velocidad \(rateLabel)") { cycleRate() }.font(.title3)
-                    Button(subLang == "off" ? "CC" : "CC \(subLang.uppercased())") {
-                        showCC = true; showControls()
-                    }.font(.title3)
-                    Button("⏹ Cerrar") { savePosition(); avPlayer?.pause(); dismiss() }
-                        .font(.title3)
-                    Text("◀ ▶ en el vídeo: salto 15 s, mantener = rápido")
-                        .font(.caption).foregroundStyle(.white.opacity(0.8))
-                }
-                .padding(16)
-                .background(Color.black.opacity(0.55))
-                .cornerRadius(12)
-                .padding(.bottom, 24)
-                }
-            }
+            if let next = upNext { upNextCard(next) }
         }
-        .overlay {
-            if showCC {
-                VStack(spacing: 18) {
-                    Text("Subtítulos").font(.title2.bold()).foregroundStyle(.white)
-                    if subOptions.isEmpty {
-                        Text("Sin subtítulos junto a este vídeo.")
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-                    Button(subLang == "off" ? "✓ Desactivados" : "Desactivados") {
-                        selectSubtitle("off")
-                    }
-                    .focused($ccFocused)
-                    ForEach(subOptions, id: \.lang) { opt in
-                        Button((subLang == opt.lang ? "✓ " : "") + opt.label) {
-                            selectSubtitle(opt.lang)
-                        }
-                    }
-                    HStack(spacing: 16) {
-                        Text("Letra").foregroundStyle(.white)
-                        Button("A−") { setSubFont(subFontSize - 6) }
-                        Button("A+") { setSubFont(subFontSize + 6) }
-                    }
-                    Button("Cerrar") { showCC = false; showControls() }
-                }
-                .padding(40)
-                .background(Color.black.opacity(0.85))
-                .cornerRadius(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onExitCommand { showCC = false; showControls(); playerFocused = true }
-                .onAppear {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        ccFocused = true
-                    }
-                }
-            }
+        .onAppear {
+            musicPlayer.pauseForVideo(); ui.rate = rate; start(); playerFocused = true
         }
-        .onAppear { musicPlayer.pauseForVideo(); start(); playerFocused = true; showControls() }
         .onDisappear {
-            hideTask?.cancel(); prepareTask?.cancel()
+            ui.stopTimers(); upNextTask?.cancel(); prepareTask?.cancel()
             savePosition(); avPlayer?.pause(); removeObservers()
             musicPlayer.resumeAfterVideo()
         }
-        .onExitCommand { savePosition(); dismiss() }
+        .onPlayPauseCommand { ui.togglePause() }
+        .onExitCommand {
+            if upNext != nil { cancelUpNext() }
+            else if ui.panelOpen { ui.closePanel(); playerFocused = true }
+            else { close() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
             savePosition(); avPlayer?.pause(); dismiss()
         }
@@ -173,32 +128,114 @@ struct VideoPlayerView: View {
             savePosition(); avPlayer?.pause(); dismiss()
         }
     }
+    var panelActions: [VideoAction] {
+        var list: [VideoAction] = [
+            VideoAction(id: "play", label: ui.paused ? "Seguir" : "Pausa",
+                        icon: ui.paused ? "play.fill" : "pause.fill") { ui.togglePause() },
+            VideoAction(id: "back", label: "−10 s", icon: "gobackward.10") { ui.step(-10) },
+            VideoAction(id: "fwd", label: "+30 s", icon: "goforward.30") { ui.step(30) },
+        ]
+        if let chapter = chapterStarts.first(where: { $0 > seconds + 5 }) {
+            list.append(VideoAction(id: "intro", label: "Saltar intro",
+                                    icon: "forward.end.fill") {
+                ui.seek(to: chapter); ui.closePanel(); playerFocused = true
+            })
+        }
+        list.append(VideoAction(id: "rate", label: "Velocidad \(rateLabel)",
+                                icon: "speedometer") { cycleRate() })
+        list.append(VideoAction(id: "font-", label: "Letra −", icon: "textformat.size.smaller") {
+            setSubFont(subFontSize - 6)
+        })
+        list.append(VideoAction(id: "font+", label: "Letra +", icon: "textformat.size.larger") {
+            setSubFont(subFontSize + 6)
+        })
+        if let prev = previousSibling {
+            list.append(VideoAction(id: "prev", label: "Anterior", icon: "backward.end.fill") {
+                savePosition(); onNext(prev)
+            })
+        }
+        if let next = nextSibling {
+            list.append(VideoAction(id: "next", label: "Siguiente", icon: "forward.end.alt.fill") {
+                savePosition(); onNext(next)
+            })
+        }
+        list.append(VideoAction(id: "close", label: "Salir", icon: "xmark") { close() })
+        return list
+    }
+    // Tarjeta «A continuación» al terminar, como YouTube: 8 s de cuenta
+    // atrás; OK lo pone ya, Menu cancela y se queda en este vídeo.
+    @ViewBuilder func upNextCard(_ next: DavEntry) -> some View {
+        VStack {
+            Spacer()
+            HStack {
+                Spacer()
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("A continuación en \(upNextLeft) s")
+                        .font(.headline).foregroundStyle(.white.opacity(0.8))
+                    Text(PureLogic.cleanVideoTitle(name: next.name, channel: next.channel))
+                        .font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
+                    HStack(spacing: 20) {
+                        Button("▶ Ver ahora") { upNextTask?.cancel(); onNext(next) }
+                            .focused($upNextFocused)
+                        Button("Cancelar") { cancelUpNext() }
+                    }
+                }
+                .padding(30)
+                .frame(maxWidth: 760, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 20).fill(Color.black.opacity(0.85)))
+            }
+        }
+        .padding(70)
+        .focusSection()
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { upNextFocused = true }
+        }
+    }
+    func startUpNext(_ next: DavEntry) {
+        upNext = next
+        upNextLeft = 8
+        upNextTask?.cancel()
+        upNextTask = Task {
+            while upNextLeft > 0 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                upNextLeft -= 1
+            }
+            if !Task.isCancelled { onNext(next) }
+        }
+    }
+    func cancelUpNext() {
+        upNextTask?.cancel()
+        upNext = nil
+        playerFocused = true
+        ui.showBar()
+    }
+    func close() {
+        savePosition(); avPlayer?.pause(); dismiss()
+    }
+    // ▲ ▼: recorre Desactivados + idiomas que hay junto al vídeo.
+    func cycleSubtitles(_ step: Int) {
+        let langs = subOptions.map { $0.lang }
+        let next = PureLogic.cycleSubtitle(current: subLang, options: langs, step: step)
+        ui.showPicker()
+        guard next != subLang else {
+            if langs.isEmpty { ui.flash("Este vídeo no trae subtítulos") }
+            return
+        }
+        subLang = next
+        UserDefaults.standard.set(next, forKey: "subtitleLang")
+        Task { await loadSubtitles(refreshList: false) }
+    }
     var rateLabel: String {
         rate == 1 ? "1×" : String(format: "%g×", rate).replacingOccurrences(of: ".", with: ",")
     }
-    func showControls() {
-        controlsVisible = true
-        hideTask?.cancel()
-        hideTask = Task {
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            if !Task.isCancelled {
-                controlsVisible = false
-                playerFocused = true
-            }
-        }
-    }
-    func seek(by delta: Double) { showControls(); seek(to: max(0, seconds + delta)) }
-    func seek(to target: Double) {
-        avPlayer?.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                       toleranceBefore: .zero, toleranceAfter: .zero)
-    }
     func cycleRate() {
-        showControls()
         let rates: [Float] = [1, 1.25, 1.5, 2]
         let i = rates.firstIndex(of: rate) ?? 0
         rate = rates[(i + 1) % rates.count]
         UserDefaults.standard.set(rate, forKey: "videoRate")
-        if avPlayer?.timeControlStatus == .playing { avPlayer?.rate = rate }
+        ui.setRate(rate)
+        ui.flash("Velocidad " + rateLabel)
     }
     func removeObservers() {
         for token in observerTokens {
@@ -307,12 +344,15 @@ struct VideoPlayerView: View {
         item.preferredForwardBufferDuration = 30
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         let p = AVPlayer(playerItem: item)
+        p.defaultRate = rate          // play() respeta la velocidad elegida
         avPlayer = p
+        ui.attach(p)
+        ui.rate = rate
         if resumeAt > 5 {
             p.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
+            ui.flash("Sigue donde lo dejaste · " + PureLogic.clock(resumeAt), seconds: 2.5)
         }
-        p.play()
-        if rate != 1 { p.rate = rate }
+        p.playImmediately(atRate: rate)
         Task {
             if let groups = try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: ["es", "en"]) {
                 chapterStarts = groups.map { $0.timeRange.start.seconds }
@@ -349,13 +389,16 @@ struct VideoPlayerView: View {
             }
         }
         timeObserver = p.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 1, preferredTimescale: 600),
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
             queue: .main) { t in
             seconds = t.seconds
-            if rate != 1, p.timeControlStatus == .playing, abs(p.rate - rate) > 0.01 {
-                p.rate = rate
+            MainActor.assumeIsolated {
+                ui.tick(t.seconds)
+                if rate != 1, p.timeControlStatus == .playing, abs(p.rate - rate) > 0.01 {
+                    p.rate = rate
+                }
+                if Int(t.seconds * 2) % 20 == 0 { savePosition() }
             }
-            if Int(t.seconds) % 10 == 0 { savePosition() }
         }
         observerTokens.append(NotificationCenter.default.addObserver(
             forName: .AVPlayerItemPlaybackStalled,
@@ -363,7 +406,9 @@ struct VideoPlayerView: View {
             stallCount += 1
             if stallCount >= 2 {
                 item.preferredForwardBufferDuration = 90
-                bufferNote = "Red lenta: cargando con más buffer…"
+                MainActor.assumeIsolated {
+                    ui.flash("Red lenta: cargando con más buffer…", seconds: 4)
+                }
                 p.play()
             }
         })
@@ -373,10 +418,12 @@ struct VideoPlayerView: View {
             UserDefaults.standard.set(true, forKey: "watched:" + entry.id)
             UserDefaults.standard.removeObject(forKey: "pos:" + entry.id)
             SharedStore.removeContinue(id: entry.id)
-            if let i = siblings.firstIndex(of: entry), i + 1 < siblings.count {
-                onNext(siblings[i + 1])
-            } else {
-                onNext(nil)
+            MainActor.assumeIsolated {
+                if let next = nextSibling {
+                    startUpNext(next)
+                } else {
+                    onNext(nil)
+                }
             }
         })
         Task { await loadSubtitles() }
@@ -397,17 +444,16 @@ struct VideoPlayerView: View {
     func selectSubtitle(_ lang: String) {
         subLang = lang
         UserDefaults.standard.set(lang, forKey: "subtitleLang")
-        showCC = false
-        showControls()
-        Task { await loadSubtitles() }
+        ui.flash("Subtítulos: " + PureLogic.subtitleLabel(lang))
+        Task { await loadSubtitles(refreshList: false) }
     }
     func setSubFont(_ size: Double) {
         subFontSize = min(64, max(22, size))
         UserDefaults.standard.set(subFontSize, forKey: "subtitleFontSize")
-        showControls()
+        ui.flash("Letra \(Int(subFontSize))")
     }
-    func loadSubtitles() async {
-        if !entry.relPath.isEmpty {
+    func loadSubtitles(refreshList: Bool = true) async {
+        if !entry.relPath.isEmpty, refreshList || subOptions.isEmpty {
             // Idiomas disponibles junto al vídeo.
             var listComps = URLComponents(string: CleanupAPI.base + "/api/videos/subtitles")!
             listComps.queryItems = [URLQueryItem(name: "path", value: entry.relPath)]
@@ -421,10 +467,13 @@ struct VideoPlayerView: View {
                     return (lang: lang, label: r["label"] as? String ?? lang)
                 }
             }
+        }
+        if !entry.relPath.isEmpty {
             if subLang == "off" { cues = []; return }
             // Idioma elegido; si no está, el primero disponible.
             let wanted = subOptions.contains { $0.lang == subLang }
                 ? subLang : (subOptions.first?.lang ?? subLang)
+            if wanted != subLang && !subOptions.isEmpty { subLang = wanted }
             var comps = URLComponents(string: CleanupAPI.base + "/api/videos/subtitle")!
             comps.queryItems = [URLQueryItem(name: "path", value: entry.relPath),
                                 URLQueryItem(name: "lang", value: wanted == "und" ? "" : wanted)]
