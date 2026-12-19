@@ -2,8 +2,38 @@ import SwiftUI
 import AVFoundation
 import AVKit
 
+import UIKit
+
+// Reproductor limpio: sin controles nativos permanentes.
+// Los controles propios se muestran al pulsar y se ocultan solos.
+struct CleanPlayerView: UIViewRepresentable {
+    let player: AVPlayer
+    func makeUIView(context: Context) -> PlayerLayerUIView {
+        let v = PlayerLayerUIView()
+        v.playerLayer.player = player
+        v.playerLayer.videoGravity = .resizeAspect
+        v.backgroundColor = .black
+        return v
+    }
+    func updateUIView(_ uiView: PlayerLayerUIView, context: Context) {
+        if uiView.playerLayer.player !== player { uiView.playerLayer.player = player }
+    }
+}
+final class PlayerLayerUIView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
 // Música y Radio para Apple TV: FrameAmp (Plex) + Radio Frame + Vídeos YouTube.
 // Se compila en GitHub Actions sin firma y se instala/firma con atvloadly.
+
+struct ExitBackModifier: ViewModifier {
+    let active: Bool
+    let action: () -> Void
+    func body(content: Content) -> some View {
+        if active { content.onExitCommand { action() } } else { content }
+    }
+}
 
 struct Station: Codable, Identifiable, Hashable {
     var id = UUID()
@@ -205,6 +235,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         savePodcastPosition()
     }
     func cycleRate() {
+        showControls()
         let rates: [Float] = [1, 1.25, 1.5, 2]
         rate = rates[((rates.firstIndex(of: rate) ?? 0) + 1) % rates.count]
         UserDefaults.standard.set(rate, forKey: "podcastRate")
@@ -665,11 +696,23 @@ struct HomeView: View {
     @State var latestVideos: [DavEntry] = []
     @State var newVideos: [DavEntry] = []
     @State var ytNew: [YTResult] = []
+    @State var openChannel: String?
+    @State var lastChannel: String?
     @State var podNew: [(PodcastSub, PodcastEpisode)] = []
     @State var playing: DavEntry?
     @State var siblings: [DavEntry] = []
+    func goBack() {
+        if openChannel != nil {
+            openChannel = nil
+        } else if !path.isEmpty {
+            path.removeLast()
+            Task { await load() }
+        }
+    }
+    var inFolder: Bool { openChannel != nil || !path.isEmpty }
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 if !newVideos.isEmpty {
                     Section("🆕 \(newVideos.count) vídeos nuevos") {
@@ -1347,12 +1390,12 @@ struct VideosView: View {
     var body: some View {
         NavigationStack {
             List {
-                if !newVideos.isEmpty && path.isEmpty {
+                if !newVideos.isEmpty && path.isEmpty && openChannel == nil {
                     Section("🆕 \(newVideos.count) vídeos nuevos") {
                         ForEach(newVideos) { e in entryRow(e) }
                     }
                 }
-                if !focusMode {
+                if !focusMode && openChannel == nil && path.isEmpty {
                 Section("Buscar") {
                     TextField("Canal o título", text: $query)
                         .onSubmit { Task { await search() } }
@@ -1363,7 +1406,7 @@ struct VideosView: View {
                     }
                 }
                 }
-                if path.isEmpty && !continueItems.isEmpty && searchResults.isEmpty {
+                if path.isEmpty && openChannel == nil && !continueItems.isEmpty && searchResults.isEmpty {
                     Section("Continuar viendo") {
                         ForEach(continueItems) { item in
                             Button {
@@ -1385,20 +1428,35 @@ struct VideosView: View {
                     }
                 }
                 if !path.isEmpty {
-                    Button("⬅ Atrás") {
-                        path.removeLast()
-                        Task { await load() }
-                    }
+                    Button("‹ Volver") { goBack() }
                 }
                 if loading { Text("Cargando…") }
                 if !loadNote.isEmpty && path.isEmpty {
                     Text(loadNote).foregroundStyle(.secondary)
                 }
                 if path.isEmpty && !serviceVideos.isEmpty && searchResults.isEmpty {
-                    ForEach(channels, id: \.self) { channel in
-                        Section(channel) {
-                            ForEach(serviceVideos.filter { $0.channel == channel }) { e in
+                    if let openChannel {
+                        Button("‹ Volver a canales") { goBack() }
+                        Section(openChannel) {
+                            ForEach(serviceVideos.filter { $0.channel == openChannel }) { e in
                                 entryRow(e)
+                            }
+                        }
+                    } else {
+                        Section("Canales") {
+                            ForEach(channels, id: \.self) { channel in
+                                Button {
+                                    lastChannel = channel
+                                    openChannel = channel
+                                } label: {
+                                    HStack {
+                                        Text("📁 \(channel)")
+                                        Spacer()
+                                        Text("\(serviceVideos.filter { $0.channel == channel }.count) vídeos")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .id("channel:" + channel)
                             }
                         }
                     }
@@ -1411,7 +1469,15 @@ struct VideosView: View {
                     ForEach(entries) { e in entryRow(e) }
                 }
             }
-            .navigationTitle(path.last?.name ?? "Vídeos")
+            .navigationTitle(openChannel ?? path.last?.name ?? "Vídeos")
+            .modifier(ExitBackModifier(active: inFolder) { goBack() })
+            .onChange(of: openChannel) { _, v in
+                if v == nil, let lastChannel {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        proxy.scrollTo("channel:" + lastChannel, anchor: .center)
+                    }
+                }
+            }
             .task { await load() }
             .toolbar {
                 Button("Recargar") { Task { await load() } }
@@ -1420,6 +1486,7 @@ struct VideosView: View {
                 VideoPlayerView(entry: video, siblings: siblings) { next in
                     playing = next
                 }
+            }
             }
         }
     }
@@ -1516,23 +1583,33 @@ struct VideoPlayerView: View {
     }()
     @State var chapterStarts: [Double] = []
     @State var bufferNote = ""
+    @State var controlsVisible = true
+    @State var hideTask: Task<Void, Never>?
+    @FocusState var playerFocused: Bool
     @Environment(\.dismiss) var dismiss
     var currentCue: String {
         cues.first { seconds >= $0.start && seconds <= $0.end }?.text ?? ""
     }
     var body: some View {
         ZStack(alignment: .bottom) {
+            Color.black.ignoresSafeArea()
             if let avPlayer {
-                VideoPlayer(player: avPlayer)
+                CleanPlayerView(player: avPlayer)
                     .ignoresSafeArea()
+                    .focusable(true)
+                    .focused($playerFocused)
                     .onMoveCommand { direction in
-                        // Con el foco en el vídeo: ◀ ▶ saltan 15 s;
-                        // manteniendo pulsado, el mando repite y avanza rápido.
+                        showControls()
                         switch direction {
                         case .left: seek(by: -15)
                         case .right: seek(by: 15)
                         default: break
                         }
+                    }
+                    .onPlayPauseCommand {
+                        showControls()
+                        if avPlayer.timeControlStatus == .playing { avPlayer.pause() }
+                        else { avPlayer.rate = rate }
                     }
             }
             if !bufferNote.isEmpty {
@@ -1552,6 +1629,7 @@ struct VideoPlayerView: View {
                         .background(Color.black.opacity(0.7))
                         .cornerRadius(8)
                 }
+                if controlsVisible {
                 HStack(spacing: 24) {
                     Button("⏪ −10 s") { seek(by: -10) }.font(.title3)
                     Button("+30 s ⏩") { seek(by: 30) }.font(.title3)
@@ -1568,10 +1646,11 @@ struct VideoPlayerView: View {
                 .background(Color.black.opacity(0.55))
                 .cornerRadius(12)
                 .padding(.bottom, 24)
+                }
             }
         }
-        .onAppear { start() }
-        .onDisappear { savePosition(); avPlayer?.pause() }
+        .onAppear { start(); playerFocused = true; showControls() }
+        .onDisappear { hideTask?.cancel(); savePosition(); avPlayer?.pause() }
         .onExitCommand { savePosition(); dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
             savePosition(); avPlayer?.pause(); dismiss()
@@ -1580,7 +1659,18 @@ struct VideoPlayerView: View {
     var rateLabel: String {
         rate == 1 ? "1×" : String(format: "%g×", rate).replacingOccurrences(of: ".", with: ",")
     }
-    func seek(by delta: Double) { seek(to: max(0, seconds + delta)) }
+    func showControls() {
+        controlsVisible = true
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if !Task.isCancelled {
+                controlsVisible = false
+                playerFocused = true
+            }
+        }
+    }
+    func seek(by delta: Double) { showControls(); seek(to: max(0, seconds + delta)) }
     func seek(to target: Double) {
         avPlayer?.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                        toleranceBefore: .zero, toleranceAfter: .zero)
@@ -2284,8 +2374,10 @@ struct YTPlayerView: View {
     @State var seconds: Double = 0
     var body: some View {
         ZStack {
+            Color.black.ignoresSafeArea()
             if let player {
-                VideoPlayer(player: player).ignoresSafeArea()
+                CleanPlayerView(player: player).ignoresSafeArea()
+                    .focusable(true)
                     .onMoveCommand { direction in
                         switch direction {
                         case .left:
@@ -2294,6 +2386,9 @@ struct YTPlayerView: View {
                             player.seek(to: CMTime(seconds: seconds + 15, preferredTimescale: 600))
                         default: break
                         }
+                    }
+                    .onPlayPauseCommand {
+                        if player.timeControlStatus == .playing { player.pause() } else { player.play() }
                     }
             }
             if !notice.isEmpty {
@@ -3087,19 +3182,27 @@ struct TVPlayerView: View {
     @State var streamIndex = 0
     @State var avPlayer: AVPlayer?
     @State var notice = ""
+    @State var overlayVisible = true
+    @State var hideTask: Task<Void, Never>?
     @Environment(\.dismiss) var dismiss
     var channel: TVChannel? { channels[safe: index] }
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let avPlayer {
-                VideoPlayer(player: avPlayer).ignoresSafeArea()
+                CleanPlayerView(player: avPlayer).ignoresSafeArea()
+                    .focusable(true)
                     .onMoveCommand { direction in
+                        showOverlay()
                         switch direction {
                         case .left: change(-1)
                         case .right: change(1)
                         default: break
                         }
+                    }
+                    .onPlayPauseCommand {
+                        showOverlay()
+                        if avPlayer.timeControlStatus == .playing { avPlayer.pause() } else { avPlayer.play() }
                     }
             }
             VStack {
@@ -3128,15 +3231,26 @@ struct TVPlayerView: View {
                     }
                 }
             }.padding(40)
+            .opacity(overlayVisible ? 1 : 0)
+            .allowsHitTesting(overlayVisible)
         }
-        .onAppear { start() }
-        .onDisappear { avPlayer?.pause() }
+        .onAppear { start(); showOverlay() }
+        .onDisappear { hideTask?.cancel(); avPlayer?.pause() }
         .onExitCommand { dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
             avPlayer?.pause(); dismiss()
         }
     }
+    func showOverlay() {
+        overlayVisible = true
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if !Task.isCancelled { overlayVisible = false }
+        }
+    }
     func change(_ delta: Int) {
+        showOverlay()
         guard !channels.isEmpty else { return }
         index = (index + delta + channels.count) % channels.count
         streamIndex = 0
