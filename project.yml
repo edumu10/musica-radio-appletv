@@ -1,0 +1,31 @@
+name: MusicaRadioTV
+options:
+  bundleIdPrefix: es.edumu
+  deploymentTarget:
+    tvOS: "17.0"
+targets:
+  MusicaRadioTV:
+    type: application
+    platform: tvOS
+    sources:
+      - MusicaRadioTV/Sources
+      - MusicaRadioTV/Resources
+    info:
+      path: MusicaRadioTV/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Música y Radio
+        UILaunchStoryboardName: ""
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UIBackgroundModes:
+          - audio
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: es.edumu.musicaradiotv
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "3"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
