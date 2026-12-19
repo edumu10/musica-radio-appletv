@@ -701,18 +701,8 @@ struct HomeView: View {
     @State var podNew: [(PodcastSub, PodcastEpisode)] = []
     @State var playing: DavEntry?
     @State var siblings: [DavEntry] = []
-    func goBack() {
-        if openChannel != nil {
-            openChannel = nil
-        } else if !path.isEmpty {
-            path.removeLast()
-            Task { await load() }
-        }
-    }
-    var inFolder: Bool { openChannel != nil || !path.isEmpty }
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
             List {
                 if !newVideos.isEmpty {
                     Section("🆕 \(newVideos.count) vídeos nuevos") {
@@ -1387,8 +1377,18 @@ struct VideosView: View {
         if let last = path.last { return WebDAV.absolute(last) }
         return URL(string: WebDAV.base)!
     }
+    func goBack() {
+        if openChannel != nil {
+            openChannel = nil
+        } else if !path.isEmpty {
+            path.removeLast()
+            Task { await load() }
+        }
+    }
+    var inFolder: Bool { openChannel != nil || !path.isEmpty }
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             List {
                 if !newVideos.isEmpty && path.isEmpty && openChannel == nil {
                     Section("🆕 \(newVideos.count) vídeos nuevos") {
