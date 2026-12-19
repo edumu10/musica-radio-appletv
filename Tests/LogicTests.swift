@@ -126,4 +126,18 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(PureLogic.currentLyricIndex(lines: lines, elapsed: 2), 0)
         XCTAssertEqual(PureLogic.currentLyricIndex(lines: lines, elapsed: 70), 1)
     }
+
+    func testCleanVideoTitle() {
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(
+                name: "All things alphabetical - S01E001 - The genius logic.mp4",
+                channel: "All things alphabetical"),
+            "S01E001 · The genius logic")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "Canal - S01E012 - Otro título.mkv"),
+            "S01E012 · Otro título")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "Vídeo suelto.mp4"),
+            "Vídeo suelto")
+    }
 }
