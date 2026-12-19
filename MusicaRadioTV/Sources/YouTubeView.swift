@@ -23,19 +23,34 @@ struct YTPlayerView: View {
     let url: URL
     let videoId: String
     let base: String
+    var title: String = ""
+    var channel: String = ""
     @State var player: AVPlayer?
     @State var segments: [(Double, Double)] = []
-    @State var notice = ""
     @State var observer: Any?
     @State var seconds: Double = 0
     @State var failed = ""
     @State var cues: [Cue] = []
     @State var subLang: String = UserDefaults.standard.string(forKey: "subtitleLang") ?? "es"
-    @State var showCC = false
-    @FocusState var ccFocused: Bool
+    @State var rate: Float = {
+        let v = UserDefaults.standard.float(forKey: "videoRate")
+        return v == 0 ? 1 : v
+    }()
+    @State var subFontSize: Double = {
+        let v = UserDefaults.standard.double(forKey: "subtitleFontSize")
+        return v == 0 ? 38 : v
+    }()
+    @State var subTask: Task<Void, Never>?
+    @StateObject var ui = VideoChromeModel()
     @FocusState var ytPlayerFocused: Bool
     @EnvironmentObject var musicPlayer: Player
     @Environment(\.dismiss) var dismiss
+    static let subLangs = [SubtitleOption(lang: "es", label: "Español"),
+                           SubtitleOption(lang: "en", label: "Inglés")]
+    var currentCue: String {
+        guard subLang != "off" else { return "" }
+        return cues.first(where: { seconds >= $0.start && seconds <= $0.end })?.text ?? ""
+    }
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -44,108 +59,134 @@ struct YTPlayerView: View {
                     Text("⚠️").font(.largeTitle)
                     Text(failed).font(.title3).foregroundStyle(.white)
                         .multilineTextAlignment(.center)
-                    Text("Pulsa Menu para volver y prueba otra vez o descárgalo.")
-                        .foregroundStyle(.white.opacity(0.8))
+                    Button("Volver") { dismiss() }
                 }.padding(50)
             } else if let player {
                 CleanPlayerView(player: player).ignoresSafeArea()
-                    .focusable(true)
+                    .focusable(!ui.panelOpen)
                     .focused($ytPlayerFocused)
-                    .modifier(ConditionalMoveCommand(active: !showCC) { direction in
+                    .modifier(ConditionalMoveCommand(active: !ui.panelOpen) { direction in
                         switch direction {
-                        case .left:
-                            player.seek(to: CMTime(seconds: max(0, seconds - 15), preferredTimescale: 600))
-                        case .right:
-                            player.seek(to: CMTime(seconds: seconds + 15, preferredTimescale: 600))
-                        default: break
+                        case .left: ui.step(-10)
+                        case .right: ui.step(10)
+                        case .down: cycleSubtitles(1)
+                        case .up: cycleSubtitles(-1)
+                        @unknown default: break
                         }
                     })
-                    .onPlayPauseCommand {
-                        if player.timeControlStatus == .playing { player.pause() } else { player.play() }
-                    }
-            }
-            if subLang != "off",
-               let cue = cues.first(where: { seconds >= $0.start && seconds <= $0.end }) {
-                VStack { Spacer()
-                    Text(cue.text)
-                        .font(.system(size: 34, weight: .semibold))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(.white)
-                        .padding(12).background(Color.black.opacity(0.7)).cornerRadius(8)
-                }.padding(.bottom, 90)
-            }
-            if showCC {
-                VStack(spacing: 18) {
-                    Text("Subtítulos").font(.title2.bold()).foregroundStyle(.white)
-                    Button(subLang == "off" ? "✓ Desactivados" : "Desactivados") { selectCC("off") }
-                        .focused($ccFocused)
-                    Button(subLang == "es" ? "✓ Español" : "Español") { selectCC("es") }
-                    Button(subLang == "en" ? "✓ English" : "English") { selectCC("en") }
-                    Button("Cerrar") { showCC = false; ytPlayerFocused = true }
-                }
-                .padding(40).background(Color.black.opacity(0.85)).cornerRadius(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onExitCommand { showCC = false; ytPlayerFocused = true }
-                .onAppear {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        ccFocused = true
-                    }
-                }
-            }
-            VStack {
-                HStack { Spacer()
-                    Button(subLang == "off" ? "CC" : "CC \(subLang.uppercased())") {
-                        showCC = true
-                    }
-                    Button("⏹ Cerrar") { player?.pause(); dismiss() }
-                }
-                Spacer()
-            }.padding(40)
-            if !notice.isEmpty {
-                VStack { Spacer()
-                    Text(notice).font(.headline).padding()
-                        .background(.black.opacity(0.7)).cornerRadius(12)
-                }.padding(.bottom, 60)
+                    .onTapGesture { ui.openPanel() }
+                VideoChromeView(model: ui,
+                                title: title.isEmpty ? "YouTube" : title,
+                                subtitle: channel,
+                                subChoices: Self.subLangs,
+                                subSelected: subLang,
+                                cueText: currentCue,
+                                subFontSize: subFontSize,
+                                actions: panelActions,
+                                onPickSubtitle: { selectCC($0) })
+                    .ignoresSafeArea()
+            } else {
+                ProgressView()
             }
         }
-        .onExitCommand { player?.pause(); dismiss() }
+        .onPlayPauseCommand { ui.togglePause() }
+        .onExitCommand {
+            if ui.panelOpen { ui.closePanel(); ytPlayerFocused = true }
+            else { player?.pause(); dismiss() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
             player?.pause(); dismiss()
         }
-        .onAppear { musicPlayer.pauseForVideo(); start() }
+        .onAppear { musicPlayer.pauseForVideo(); start(); ytPlayerFocused = true }
         .onDisappear {
+            ui.stopTimers(); subTask?.cancel()
             if let observer, let player { player.removeTimeObserver(observer) }
             player?.pause()
             musicPlayer.resumeAfterVideo()
         }
     }
+    var panelActions: [VideoAction] {
+        [
+            VideoAction(id: "play", label: ui.paused ? "Seguir" : "Pausa",
+                        icon: ui.paused ? "play.fill" : "pause.fill") { ui.togglePause() },
+            VideoAction(id: "back", label: "−10 s", icon: "gobackward.10") { ui.step(-10) },
+            VideoAction(id: "fwd", label: "+30 s", icon: "goforward.30") { ui.step(30) },
+            VideoAction(id: "rate", label: "Velocidad " + rateLabel, icon: "speedometer") {
+                cycleRate()
+            },
+            VideoAction(id: "font-", label: "Letra −", icon: "textformat.size.smaller") {
+                setSubFont(subFontSize - 6)
+            },
+            VideoAction(id: "font+", label: "Letra +", icon: "textformat.size.larger") {
+                setSubFont(subFontSize + 6)
+            },
+            VideoAction(id: "close", label: "Salir", icon: "xmark") {
+                player?.pause(); dismiss()
+            },
+        ]
+    }
+    var rateLabel: String {
+        rate == 1 ? "1×" : String(format: "%g×", rate).replacingOccurrences(of: ".", with: ",")
+    }
+    func cycleRate() {
+        let rates: [Float] = [1, 1.25, 1.5, 2]
+        rate = rates[((rates.firstIndex(of: rate) ?? 0) + 1) % rates.count]
+        UserDefaults.standard.set(rate, forKey: "videoRate")
+        player?.defaultRate = rate
+        ui.setRate(rate)
+        ui.flash("Velocidad " + rateLabel)
+    }
+    func setSubFont(_ size: Double) {
+        subFontSize = min(64, max(22, size))
+        UserDefaults.standard.set(subFontSize, forKey: "subtitleFontSize")
+        ui.flash("Letra \(Int(subFontSize))")
+    }
+    // ▲ ▼: Desactivados / Español / Inglés.
+    func cycleSubtitles(_ step: Int) {
+        let next = PureLogic.cycleSubtitle(current: subLang,
+                                           options: Self.subLangs.map { $0.lang }, step: step)
+        subLang = next
+        UserDefaults.standard.set(next, forKey: "subtitleLang")
+        ui.showPicker()
+        reloadCC()
+    }
     func selectCC(_ lang: String) {
         subLang = lang
         UserDefaults.standard.set(lang, forKey: "subtitleLang")
-        showCC = false
-        Task { await loadCC() }
+        ui.flash("Subtítulos: " + PureLogic.subtitleLabel(lang))
+        reloadCC()
+    }
+    // Cancela la descarga anterior: al pasar rápido ▲▼ solo cuenta la última.
+    func reloadCC() {
+        subTask?.cancel()
+        subTask = Task { await loadCC() }
     }
     func loadCC() async {
         if subLang == "off" { cues = []; return }
+        let lang = subLang
         guard let u = URL(string: base + "/api/youtube/subtitles/" + videoId
-                          + "?lang=" + subLang) else { return }
+                          + "?lang=" + lang) else { return }
         var req = URLRequest(url: u); req.timeoutInterval = 60
-        if let (data, resp) = try? await URLSession.shared.data(for: req),
+        let result = try? await URLSession.shared.data(for: req)
+        if Task.isCancelled || lang != subLang { return }
+        if let (data, resp) = result,
            (resp as? HTTPURLResponse)?.statusCode == 200,
            let text = String(data: data, encoding: .utf8) {
-            cues = VideoPlayerView.parseCuesStatic(text)
-            if cues.isEmpty { notice = "Sin subtítulos en \(subLang.uppercased())" }
+            cues = PureLogic.parseCues(text)
+            if cues.isEmpty { ui.flash("Sin subtítulos en " + PureLogic.subtitleLabel(lang), seconds: 3) }
         } else {
             cues = []
-            notice = "Sin subtítulos en \(subLang.uppercased()) para este vídeo"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { notice = "" }
+            ui.flash("Este vídeo no tiene subtítulos en " + PureLogic.subtitleLabel(lang), seconds: 3)
         }
     }
     func start() {
-        Task { await loadCC() }
+        reloadCC()
         let p = AVPlayer(url: url)
+        p.defaultRate = rate
         player = p
-        p.play()
+        ui.attach(p)
+        ui.rate = rate
+        p.playImmediately(atRate: rate)
         Task {
             if let u = URL(string: base + "/api/sponsorblock/" + videoId),
                let (data, _) = try? await URLSession.shared.data(from: u),
@@ -171,14 +212,16 @@ struct YTPlayerView: View {
             }
         }
         observer = p.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.5, preferredTimescale: 2), queue: .main) { t in
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { t in
             let now = t.seconds
             seconds = now
-            for (a, b) in segments where now >= a && now < b - 0.5 {
-                p.seek(to: CMTime(seconds: b, preferredTimescale: 2))
-                notice = "Patrocinio saltado"
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { notice = "" }
-                break
+            MainActor.assumeIsolated {
+                ui.tick(now)
+                for (a, b) in segments where now >= a && now < b - 0.5 {
+                    p.seek(to: CMTime(seconds: b, preferredTimescale: 600))
+                    ui.flash("Patrocinio saltado")
+                    break
+                }
             }
         }
     }
@@ -448,112 +491,44 @@ struct YouTubeView: View {
         UserDefaults.standard.set(try? JSONEncoder().encode(watchLater), forKey: "ytWatchLater")
     }
     var newCount: Int { channels.reduce(0) { $0 + $1.newVideos.count } }
+    var newVideos: [YTResult] { channels.flatMap { $0.newVideos } }
+    @State var commentsFor: YTResult?
+    let gridColumns = [GridItem(.adaptive(minimum: 400, maximum: 420), spacing: 44)]
+
+    // Pestaña estilo YouTube para tvOS: cuadrícula de miniaturas grandes,
+    // OK reproduce al momento, mantener pulsado OK abre las acciones
+    // (descargar, audio, ver después, comentarios, seguir canal).
     var body: some View {
         NavigationStack {
-            List {
-                if newCount > 0 {
-                    Section("🆕 Nuevos de tus canales (\(newCount))") {
-                        ForEach(channels) { c in
-                            ForEach(c.newVideos) { r in resultRow(r) }
-                        }
-                        Button("Marcar todos como vistos") { Task { await markSeen() } }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 40) {
+                    header
+                    if !results.isEmpty {
+                        grid("Resultados", results)
                     }
-                }
-                if !focusMode {
-                Section("Buscar en YouTube") {
-                    TextField("Qué quieres ver", text: $query)
-                        .onSubmit { Task { await search() } }
-                    if searching { Text("Buscando…") }
-                    Picker("Calidad al descargar", selection: $quality) {
-                        Text("720p").tag("720")
-                        Text("1080p").tag("1080")
-                        Text("Mejor").tag("best")
-                    }.onChange(of: quality) { _, v in
-                        UserDefaults.standard.set(v, forKey: "ytQuality")
-                    }
-                }
-                Section("📱 Shorts") {
-                    if shorts.isEmpty {
-                        Button("Ver Shorts" + (query.isEmpty ? "" : " de «\(query)»")) {
-                            Task { await loadShorts(open: true) }
-                        }
-                    } else {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 20) {
-                                ForEach(Array(shorts.enumerated()), id: \.element.id) { i, r in
-                                    Button {
-                                        shortsIndex = i; showShorts = true
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            CachedAsyncImage(url: URL(string: r.thumbnail)) { $0.resizable() }
-                                                placeholder: { Color.gray }
-                                                .frame(width: 180, height: 320)
-                                                .clipped().cornerRadius(14)
-                                            Text(r.title).font(.caption).lineLimit(2)
-                                                .frame(width: 180, alignment: .leading)
-                                        }
-                                    }
-                                    .buttonStyle(.card)
-                                }
-                            }
-                            .padding(.vertical, 8)
-                        }
-                        Button("Actualizar Shorts") { Task { await loadShorts(open: false) } }
-                    }
-                    if !shortsStatus.isEmpty {
-                        Text(shortsStatus).foregroundStyle(.secondary)
-                    }
-                }
-                Section("Enlace de vídeo o playlist") {
-                    TextField("https://youtube.com/watch?v=… o playlist?list=…", text: $link)
-                        .onSubmit { Task { await download(url: link, key: link, title: link) } }
-                    Text("Si es una playlist se descargan todos (máx. 100).")
-                        .foregroundStyle(.secondary)
-                }
-                }
-                Section("Canales seguidos") {
-                    if !focusMode {
-                        TextField("URL del canal a seguir", text: $channelLink)
-                            .onSubmit { Task { await follow(url: channelLink, channelId: "", name: "") } }
-                    }
-                    ForEach(channels) { c in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(c.name).font(.headline)
-                            if !c.newVideos.isEmpty {
-                                Text("\(c.newVideos.count) nuevos").foregroundStyle(.secondary)
-                            }
-                            HStack {
-                                Button(c.auto ? "⬇ Auto: sí" : "⬇ Auto: no") {
-                                    Task { await setAuto(c, !c.auto) }
-                                }
-                                Button("Dejar de seguir") { Task { await unfollow(c) } }
-                            }
+                    if newCount > 0 {
+                        grid("Nuevos de tus canales (\(newCount))", newVideos) {
+                            Button("Marcar todos como vistos") { Task { await markSeen() } }
                         }
                     }
-                    Button("Comprobar canales ahora") { Task { await checkChannels() } }
-                }
-                if !watchLater.isEmpty {
-                    Section("Ver después") {
-                        ForEach(watchLater) { r in
-                            resultHeader(r)
-                                .listRowBackground(Color.primary.opacity(0.07))
-                            Button("▶ Ver") { Task { await play(r) } }
-                            NavigationLink { YTCommentsView(result: r, base: base) } label: {
-                                Text("💬 Comentarios")
-                            }
-                            Button("⬇ Descargar") {
-                                Task { await download(url: nil, key: r.id, title: r.title) }
-                            }
-                            Button("Quitar de Ver después") {
-                                watchLater.removeAll { $0.id == r.id }; saveLater()
-                            }
-                        }
+                    if !focusMode { shortsRow }
+                    if !watchLater.isEmpty {
+                        grid("Ver después", watchLater)
                     }
+                    if results.isEmpty && newCount == 0 && watchLater.isEmpty && shorts.isEmpty {
+                        Text("Busca algo arriba o sigue canales para ver aquí sus vídeos nuevos.")
+                            .foregroundStyle(.secondary)
+                    }
+                    manageSection
                 }
-                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
-                ForEach(results) { r in resultRow(r) }
+                .padding(.horizontal, 80)
+                .padding(.top, 40)
+                .padding(.bottom, 60)
             }
-            .navigationTitle("YouTube")
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(item: $commentsFor) { r in
+                YTCommentsView(result: r, base: base)
+            }
             .task { await loadChannels(); await loadShorts(open: false) }
             .fullScreenCover(isPresented: $showShorts) {
                 ShortsPlayerView(items: shorts, index: shortsIndex, base: base,
@@ -570,47 +545,195 @@ struct YouTubeView: View {
                 get: { playingURL != nil },
                 set: { if !$0 { playingURL = nil; playing = nil } })) {
                 if let u = playingURL, let r = playing {
-                    YTPlayerView(url: u, videoId: r.id, base: base)
+                    YTPlayerView(url: u, videoId: r.id, base: base,
+                                 title: r.title, channel: r.channel)
                         .ignoresSafeArea()
                 }
             }
         }
     }
-    @ViewBuilder func resultHeader(_ r: YTResult) -> some View {
-        HStack(spacing: 16) {
-            CachedAsyncImage(url: URL(string: r.thumbnail)) { $0.resizable() }
-                placeholder: { Color.gray }
-                .frame(width: 160, height: 90).cornerRadius(8)
-            VStack(alignment: .leading) {
-                Text(r.title).font(.headline)
-                Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
-                    .foregroundStyle(.secondary)
-                if let s = jobStatus[r.id] { Text(s).foregroundStyle(.secondary) }
+
+    var header: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 30) {
+                Text("YouTube").font(.title2.bold())
+                if !focusMode {
+                    TextField("Buscar en YouTube", text: $query)
+                        .frame(maxWidth: 900)
+                        .onSubmit { Task { await search() } }
+                }
+                Spacer()
+                if searching { ProgressView() }
             }
+            .focusSection()
+            if !status.isEmpty {
+                Text(status).font(.headline).foregroundStyle(.secondary)
+            }
+            Text("OK reproduce · Mantén pulsado OK: descargar, audio, ver después, comentarios")
+                .font(.callout).foregroundStyle(.secondary)
         }
     }
-    // Cada acción en su propia fila: en tvOS el foco va fila a fila y así
-    // Ver, Descargar, Audio, Después y Seguir se eligen con las flechas.
-    @ViewBuilder func resultRow(_ r: YTResult) -> some View {
-        resultHeader(r)
-            .listRowBackground(Color.primary.opacity(0.07))
-        Button("▶ Ver") { Task { await play(r) } }
-        NavigationLink { YTCommentsView(result: r, base: base) } label: {
-            Text("💬 Comentarios")
-        }
-        Button("⬇ Descargar") { Task { await download(url: nil, key: r.id, title: r.title) } }
-        Button("🎵 Audio") { Task { await download(url: nil, key: r.id, title: r.title, audio: true) } }
-        Button("🕐 Después") {
-            if !watchLater.contains(where: { $0.id == r.id }) {
-                watchLater.append(r); saveLater()
+
+    @ViewBuilder func grid(_ title: String, _ list: [YTResult]) -> some View {
+        grid(title, list) { EmptyView() }
+    }
+    @ViewBuilder func grid<Extra: View>(_ title: String, _ list: [YTResult],
+                                        @ViewBuilder extra: () -> Extra) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 24) {
+                Text(title).font(.headline)
+                extra()
             }
-            status = "Guardado en Ver después"
+            LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 48) {
+                ForEach(list) { r in videoCard(r) }
+            }
         }
+        .focusSection()
+    }
+
+    @ViewBuilder func videoCard(_ r: YTResult) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button { Task { await play(r) } } label: {
+                ZStack(alignment: .bottomTrailing) {
+                    CachedAsyncImage(url: URL(string: r.thumbnail)) {
+                        $0.resizable().scaledToFill()
+                    } placeholder: {
+                        ZStack {
+                            Color.secondary.opacity(0.25)
+                            Image(systemName: "play.rectangle.fill").font(.system(size: 50))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 400, height: 225)
+                    .clipped()
+                    if r.duration > 0 {
+                        Text(PureLogic.clock(Double(r.duration)))
+                            .font(.caption.bold().monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Color.black.opacity(0.8))
+                            .cornerRadius(6)
+                            .padding(10)
+                    }
+                }
+                .frame(width: 400, height: 225)
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.card)
+            .contextMenu { actions(r) }
+            Text(r.title).font(.callout.weight(.semibold)).lineLimit(2)
+                .frame(width: 400, alignment: .leading)
+            Text(r.channel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if let s = jobStatus[r.id] {
+                Text(s).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .frame(width: 400, alignment: .leading)
+    }
+
+    @ViewBuilder func actions(_ r: YTResult) -> some View {
+        Button("▶ Ver") { Task { await play(r) } }
+        Button("⬇ Descargar vídeo") { Task { await download(url: nil, key: r.id, title: r.title) } }
+        Button("🎵 Descargar audio") {
+            Task { await download(url: nil, key: r.id, title: r.title, audio: true) }
+        }
+        if watchLater.contains(where: { $0.id == r.id }) {
+            Button("Quitar de Ver después") {
+                watchLater.removeAll { $0.id == r.id }; saveLater()
+            }
+        } else {
+            Button("🕐 Ver después") {
+                watchLater.append(r); saveLater()
+                status = "Guardado en Ver después"
+            }
+        }
+        Button("💬 Comentarios") { commentsFor = r }
         if !r.channelId.isEmpty && !channels.contains(where: { $0.id == r.channelId }) {
             Button("➕ Seguir canal") {
                 Task { await follow(url: "", channelId: r.channelId, name: r.channel) }
             }
         }
+    }
+
+    var shortsRow: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 24) {
+                Text("Shorts").font(.headline)
+                Button(shorts.isEmpty ? "Ver Shorts" : "Actualizar") {
+                    Task { await loadShorts(open: shorts.isEmpty) }
+                }
+                if !shortsStatus.isEmpty {
+                    Text(shortsStatus).foregroundStyle(.secondary)
+                }
+            }
+            if !shorts.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 36) {
+                        ForEach(Array(shorts.enumerated()), id: \.element.id) { i, r in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Button {
+                                    shortsIndex = i; showShorts = true
+                                } label: {
+                                    CachedAsyncImage(url: URL(string: r.thumbnail)) {
+                                        $0.resizable().scaledToFill()
+                                    } placeholder: { Color.secondary.opacity(0.25) }
+                                        .frame(width: 200, height: 356)
+                                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                                }
+                                .buttonStyle(.card)
+                                Text(r.title).font(.caption).lineLimit(2)
+                                    .frame(width: 200, alignment: .leading)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 24)
+                }
+            }
+        }
+        .focusSection()
+    }
+
+    // Lo menos usado, abajo del todo: enlace directo, calidad y canales.
+    @ViewBuilder var manageSection: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Descargas y canales").font(.headline)
+            if !focusMode {
+                TextField("Pegar enlace de vídeo o playlist (máx. 100)", text: $link)
+                    .onSubmit { Task { await download(url: link, key: link, title: link) } }
+                if let s = jobStatus[link], !link.isEmpty {
+                    Text(s).foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 20) {
+                Text("Calidad al descargar")
+                ForEach(["720", "1080", "best"], id: \.self) { q in
+                    Button((quality == q ? "✓ " : "") + (q == "best" ? "Mejor" : q + "p")) {
+                        quality = q
+                        UserDefaults.standard.set(q, forKey: "ytQuality")
+                    }
+                }
+            }
+            if !focusMode {
+                TextField("URL del canal a seguir", text: $channelLink)
+                    .onSubmit { Task { await follow(url: channelLink, channelId: "", name: "") } }
+            }
+            ForEach(channels) { c in
+                HStack(spacing: 20) {
+                    Text(c.name).font(.headline).lineLimit(1)
+                    if !c.newVideos.isEmpty {
+                        Text("\(c.newVideos.count) nuevos").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(c.auto ? "⬇ Auto: sí" : "⬇ Auto: no") {
+                        Task { await setAuto(c, !c.auto) }
+                    }
+                    Button("Dejar de seguir") { Task { await unfollow(c) } }
+                }
+            }
+            Button("Comprobar canales ahora") { Task { await checkChannels() } }
+        }
+        .padding(.top, 20)
+        .focusSection()
     }
     func api(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> Any? {
         var req = URLRequest(url: URL(string: base + path)!)
