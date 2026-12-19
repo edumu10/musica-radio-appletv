@@ -182,6 +182,22 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         wasPlayingBeforeVideo = false
         if shouldResume { toggle() }
     }
+    // Parada clara: detiene el audio y vacía la cola (la barra desaparece).
+    func stop() {
+        reportTimeline(state: "stopped")
+        savePodcastPosition()
+        av?.pause()
+        av = nil
+        preloaded = nil
+        queue = []; queueItems = []; index = 0; currentIndex = 0
+        title = ""; subtitle = ""; nowPlaying = ""
+        currentArtworkURL = nil; currentRatingKey = nil
+        currentArtist = ""; currentAlbum = ""
+        isPlaying = false; black = false
+        pausedByVideo = false; wasPlayingBeforeVideo = false
+        timelineTask?.cancel()
+        updateIdleTimer()
+    }
     func seekTo(_ seconds: Double) {
         av?.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600))
         savePodcastPosition()
