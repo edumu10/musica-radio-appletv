@@ -42,6 +42,7 @@ struct TVPlayerView: View {
     @State var overlayVisible = true
     @State var hideTask: Task<Void, Never>?
     @Environment(\.dismiss) var dismiss
+    @EnvironmentObject var musicPlayer: Player
     var channel: TVChannel? { channels[safe: index] }
     var body: some View {
         ZStack {
@@ -91,8 +92,8 @@ struct TVPlayerView: View {
             .opacity(overlayVisible ? 1 : 0)
             .allowsHitTesting(overlayVisible)
         }
-        .onAppear { start(); showOverlay() }
-        .onDisappear { hideTask?.cancel(); avPlayer?.pause() }
+        .onAppear { musicPlayer.pauseForVideo(); start(); showOverlay() }
+        .onDisappear { hideTask?.cancel(); avPlayer?.pause(); musicPlayer.resumeAfterVideo() }
         .onExitCommand { dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
             avPlayer?.pause(); dismiss()
