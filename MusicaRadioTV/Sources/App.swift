@@ -30,6 +30,8 @@ struct QueueItem: Identifiable, Hashable {
     var ratingKey: String? = nil
     var durationMs: Int = 0
     var isRadio: Bool = false
+    var podcastKey: String? = nil
+    var startAt: Double = 0
 }
 
 struct HistoryItem: Codable, Identifiable, Hashable {
@@ -81,6 +83,10 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     @Published var repeatMode: RepeatMode =
         RepeatMode(rawValue: UserDefaults.standard.string(forKey: "repeatMode") ?? "off") ?? .off
     @Published var shuffleOn = UserDefaults.standard.bool(forKey: "shuffleOn")
+    @Published var rate: Float = {
+        let v = UserDefaults.standard.float(forKey: "podcastRate")
+        return v == 0 ? 1 : v
+    }()
     private var originalOrder: [UUID] = []
     private var sleepTask: Task<Void, Never>?
     private var av: AVPlayer?
@@ -171,7 +177,11 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
             avItem.add(output)
         }
         av = AVPlayer(playerItem: avItem)
+        if item.startAt > 5 {
+            av?.seek(to: CMTime(seconds: item.startAt, preferredTimescale: 600))
+        }
         av?.play(); isPlaying = true
+        if item.podcastKey != nil && rate != 1 { av?.rate = rate }
         NotificationCenter.default.removeObserver(self)
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
             object: avItem, queue: .main) { [weak self] _ in
@@ -180,7 +190,32 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         scheduleBlack()
         startTimeline()
     }
+    func savePodcastPosition() {
+        guard let item = queue[safe: index], let key = item.podcastKey else { return }
+        let t = av?.currentTime().seconds ?? 0
+        if t.isFinite && t > 5 {
+            UserDefaults.standard.set(t, forKey: "podpos:" + key)
+        }
+    }
+    func seekBy(_ delta: Double) {
+        guard let av else { return }
+        let t = av.currentTime().seconds
+        av.seek(to: CMTime(seconds: max(0, (t.isFinite ? t : 0) + delta),
+                           preferredTimescale: 600))
+        savePodcastPosition()
+    }
+    func cycleRate() {
+        let rates: [Float] = [1, 1.25, 1.5, 2]
+        rate = rates[((rates.firstIndex(of: rate) ?? 0) + 1) % rates.count]
+        UserDefaults.standard.set(rate, forKey: "podcastRate")
+        if isPlaying { av?.rate = rate }
+    }
+    var isPodcast: Bool { queue[safe: index]?.podcastKey != nil }
     private func finished() {
+        if let item = queue[safe: index], let key = item.podcastKey {
+            UserDefaults.standard.set(true, forKey: "podheard:" + key)
+            UserDefaults.standard.removeObject(forKey: "podpos:" + key)
+        }
         if let key = queue[safe: index]?.ratingKey { plex?.scrobble(ratingKey: key) }
         if repeatMode == .one { playCurrent(); return }
         if index + 1 < queue.count { next() }
@@ -189,6 +224,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     }
     func toggle() {
         if isPlaying {
+            savePodcastPosition()
             av?.pause(); isPlaying = false; black = false; blackTask?.cancel()
             reportTimeline(state: "paused")
         } else {
@@ -233,13 +269,15 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     // Registro de escuchas en Plex: timeline cada 10 s y al pausar/parar.
     private func startTimeline() {
         timelineTask?.cancel()
-        guard queue[safe: index]?.ratingKey != nil else { return }
+        guard queue[safe: index]?.ratingKey != nil
+                || queue[safe: index]?.podcastKey != nil else { return }
         reportTimeline(state: "playing")
         timelineTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
                 guard let self, self.isPlaying else { continue }
                 self.reportTimeline(state: "playing")
+                self.savePodcastPosition()
             }
         }
     }
@@ -465,6 +503,8 @@ struct ContentView: View {
                 RadioView().tabItem { Label("Radio", systemImage: "radio") }
                 VideosView().tabItem { Label("Vídeos", systemImage: "play.rectangle") }
                 YouTubeView().tabItem { Label("YouTube", systemImage: "play.tv") }
+                PodcastsView().tabItem { Label("Podcasts", systemImage: "mic") }
+                TVView().tabItem { Label("TV", systemImage: "tv") }
                 SettingsView().tabItem { Label("Ajustes", systemImage: "gearshape") }
             }
             if player.black {
@@ -475,8 +515,10 @@ struct ContentView: View {
                     .focused($blackFocused)
                     .onMoveCommand { direction in
                         switch direction {
-                        case .left: player.previous()
-                        case .right: player.next()
+                        case .left:
+                            if player.isPodcast { player.seekBy(-30) } else { player.previous() }
+                        case .right:
+                            if player.isPodcast { player.seekBy(30) } else { player.next() }
                         default: player.wake()
                         }
                     }
@@ -511,6 +553,13 @@ struct ContentView: View {
                         Button(player.repeatMode.label) { player.cycleRepeat() }
                         Button(player.shuffleOn ? "🔀 Sí" : "🔀 No") { player.toggleShuffle() }
                         Button("Cola") { showQueue = true }
+                        if player.isPodcast {
+                            Button("−30 s") { player.seekBy(-30) }
+                            Button("+30 s") { player.seekBy(30) }
+                            Button("Velocidad \(player.rate == 1 ? "1×" : String(format: "%g×", player.rate))") {
+                                player.cycleRate()
+                            }
+                        }
                         Button("⏮") { player.previous() }
                         Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
                         Button("⏭") { player.next() }
@@ -599,6 +648,7 @@ struct HomeView: View {
     @State var latestVideos: [DavEntry] = []
     @State var newVideos: [DavEntry] = []
     @State var ytNew: [YTResult] = []
+    @State var podNew: [(PodcastSub, PodcastEpisode)] = []
     @State var playing: DavEntry?
     @State var siblings: [DavEntry] = []
     var body: some View {
@@ -620,6 +670,25 @@ struct HomeView: View {
                         }
                         Text("Ábrelos en la pestaña YouTube.")
                             .foregroundStyle(.secondary)
+                    }
+                }
+                if !podNew.isEmpty {
+                    Section("🆕 Episodios nuevos de podcasts (\(podNew.count))") {
+                        ForEach(Array(podNew.enumerated()), id: \.offset) { _, pair in
+                            Button {
+                                if let u = URL(string: pair.1.audio) {
+                                    player.playQueue([QueueItem(
+                                        title: pair.1.title, subtitle: pair.0.name,
+                                        url: u, podcastKey: pair.1.id)])
+                                }
+                            } label: {
+                                VStack(alignment: .leading) {
+                                    Text(pair.1.title).foregroundStyle(.white)
+                                    Text(pair.0.name).foregroundStyle(Color(white: 0.75))
+                                }
+                            }
+                            .listRowBackground(Color.primary.opacity(0.08))
+                        }
                     }
                 }
                 if !continueItems.isEmpty {
@@ -762,6 +831,7 @@ struct HomeView: View {
                 }
             }
         }
+        podNew = await Podcasts.newEpisodes()
         let videos = await WebDAV.allVideos()
         latestVideos = Array(videos.sorted { $0.modified > $1.modified }.prefix(10))
     }
@@ -1849,6 +1919,7 @@ struct SettingsView: View {
     @State var davBase = UserDefaults.standard.string(forKey: "davBase") ?? ""
     @State var davUser = UserDefaults.standard.string(forKey: "davUser") ?? ""
     @State var davPass = UserDefaults.standard.string(forKey: "davPass") ?? ""
+    @State var iptvList = UserDefaults.standard.string(forKey: "iptvListURL") ?? ""
     @State var delay = UserDefaults.standard.double(forKey: "blackDelay") == 0 ? 8.0
         : UserDefaults.standard.double(forKey: "blackDelay")
     var body: some View {
@@ -1921,6 +1992,14 @@ struct SettingsView: View {
                         UserDefaults.standard.set(davPass, forKey: "davPass")
                     }
                 }
+                Section("TV TDT (lista M3U)") {
+                    TextField("https://www.tdtchannels.com/lists/tv.m3u8", text: $iptvList)
+                    Button("Guardar lista TV") {
+                        UserDefaults.standard.set(iptvList, forKey: "iptvListURL")
+                    }
+                    Text("Vacío = lista TDTChannels de siempre. Los favoritos y el último canal se guardan en la app.")
+                        .foregroundStyle(.secondary)
+                }
                 Section("Plex manual") {
                     TextField("http://192.168.8.x:32400", text: $server)
                     TextField("X-Plex-Token", text: $token)
@@ -1964,10 +2043,12 @@ struct SettingsView: View {
     }
     // Copia sin credenciales: solo preferencias y listas.
     static let backupDataKeys = ["stations", "ytWatchLater", "historyItems",
-                                 "continueItems", "knownVideoIDs"]
+                                 "continueItems", "knownVideoIDs", "podcastSubs",
+                                 "iptvFavorites", "podcastKnown"]
     static let backupScalarKeys = ["blackDelay", "repeatMode", "shuffleOn",
                                    "ytQuality", "videoRate", "ytdlBase", "davBase",
-                                   "lastStationURL", "focusMode", "themeMode", "fontScale"]
+                                   "lastStationURL", "focusMode", "themeMode", "fontScale",
+                                   "iptvListURL", "lastTVChannel", "podcastRate"]
     func saveBackup() async {
         backupText = "Guardando copia…"
         var payload: [String: Any] = [:]
@@ -2010,7 +2091,8 @@ struct SettingsView: View {
         }
         for k in Self.backupDataKeys {
             guard let v = o[k] else { continue }
-            if let arr = v as? [String], k == "knownVideoIDs" {
+            if let arr = v as? [String],
+               ["knownVideoIDs", "iptvFavorites", "podcastKnown"].contains(k) {
                 UserDefaults.standard.set(arr, forKey: k)
             } else if let d = try? JSONSerialization.data(withJSONObject: v) {
                 UserDefaults.standard.set(d, forKey: k)
@@ -2407,6 +2489,637 @@ struct YouTubeView: View {
             jobStatus[key] = text
             if key == link { status = text }
             if ["hecho", "error", "ya existe"].contains(st) { break }
+        }
+    }
+}
+
+// MARK: - Podcasts (iTunes Search + RSS) y TV TDT (M3U TDTChannels)
+
+struct PodcastSub: Codable, Identifiable, Hashable {
+    var id: String { feed }
+    var name: String
+    var feed: String
+    var artwork: String = ""
+    var author: String = ""
+}
+
+struct PodcastEpisode: Identifiable, Hashable {
+    var id: String { guid.isEmpty ? audio : guid }
+    var title: String
+    var audio: String
+    var guid: String = ""
+    var date: Date?
+    var duration: String = ""
+    var summary: String = ""
+}
+
+enum PodcastStore {
+    static func load() -> [PodcastSub] {
+        guard let d = UserDefaults.standard.data(forKey: "podcastSubs"),
+              let v = try? JSONDecoder().decode([PodcastSub].self, from: d)
+        else { return [] }
+        return v
+    }
+    static func save(_ subs: [PodcastSub]) {
+        UserDefaults.standard.set(try? JSONEncoder().encode(subs), forKey: "podcastSubs")
+    }
+    // GUIDs conocidos para avisar de episodios nuevos sin falsos la primera vez.
+    static func known() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "podcastKnown") ?? [])
+    }
+    static func markKnown(_ ids: [String]) {
+        var k = known(); k.formUnion(ids)
+        UserDefaults.standard.set(Array(k.suffix(2000)), forKey: "podcastKnown")
+    }
+}
+
+final class RSSParser: NSObject, XMLParserDelegate {
+    var channelTitle = ""
+    var channelImage = ""
+    var episodes: [PodcastEpisode] = []
+    private var inItem = false
+    private var text = ""
+    private var cur = PodcastEpisode(title: "", audio: "")
+    func parse(_ data: Data) -> (String, String, [PodcastEpisode]) {
+        let p = XMLParser(data: data)
+        p.delegate = self
+        p.parse()
+        return (channelTitle, channelImage, episodes)
+    }
+    func parser(_ parser: XMLParser, didStartElement name: String,
+                namespaceURI: String?, qualifiedName qName: String?,
+                attributes attrs: [String: String]) {
+        text = ""
+        switch name {
+        case "item": inItem = true; cur = PodcastEpisode(title: "", audio: "")
+        case "enclosure": if inItem { cur.audio = attrs["url"] ?? cur.audio }
+        case "itunes:image", "image":
+            if let href = attrs["href"], !href.isEmpty {
+                if inItem {} else if channelImage.isEmpty { channelImage = href }
+            }
+        default: break
+        }
+    }
+    func parser(_ parser: XMLParser, foundCharacters string: String) { text += string }
+    func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+        text += String(data: CDATABlock, encoding: .utf8) ?? ""
+    }
+    func parser(_ parser: XMLParser, didEndElement name: String,
+                namespaceURI: String?, qualifiedName qName: String?) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if inItem {
+            switch name {
+            case "title": cur.title = t
+            case "guid": cur.guid = t
+            case "itunes:duration": cur.duration = t
+            case "description", "itunes:summary":
+                if cur.summary.isEmpty { cur.summary = String(t.prefix(400)) }
+            case "pubDate":
+                let f = DateFormatter()
+                f.locale = Locale(identifier: "en_US_POSIX")
+                for fmt in ["EEE, dd MMM yyyy HH:mm:ss Z", "EEE, dd MMM yyyy HH:mm:ss zzz",
+                            "EEE, dd MMM yyyy HH:mm Z"] {
+                    f.dateFormat = fmt
+                    if let d = f.date(from: t) { cur.date = d; break }
+                }
+            case "item":
+                if !cur.audio.isEmpty && !cur.title.isEmpty { episodes.append(cur) }
+                inItem = false
+            default: break
+            }
+        } else if name == "title" && channelTitle.isEmpty {
+            channelTitle = t
+        }
+        text = ""
+    }
+}
+
+enum Podcasts {
+    static func fetchFeed(_ feed: String) async -> (String, String, [PodcastEpisode])? {
+        guard let u = URL(string: feed) else { return nil }
+        var req = URLRequest(url: u)
+        req.setValue("MusicaRadioTV/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return RSSParser().parse(data)
+    }
+    static func search(_ query: String) async -> [PodcastSub] {
+        var comps = URLComponents(string: "https://itunes.apple.com/search")!
+        comps.queryItems = [URLQueryItem(name: "term", value: query),
+                            URLQueryItem(name: "media", value: "podcast"),
+                            URLQueryItem(name: "country", value: "ES"),
+                            URLQueryItem(name: "limit", value: "30")]
+        guard let u = comps.url,
+              let (data, _) = try? await URLSession.shared.data(from: u),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = root["results"] as? [[String: Any]] else { return [] }
+        return rows.compactMap { r in
+            guard let feed = r["feedUrl"] as? String, !feed.isEmpty else { return nil }
+            return PodcastSub(name: r["collectionName"] as? String ?? "?",
+                              feed: feed,
+                              artwork: r["artworkUrl600"] as? String
+                                  ?? r["artworkUrl100"] as? String ?? "",
+                              author: r["artistName"] as? String ?? "")
+        }
+    }
+    // Episodios nuevos de las suscripciones (primera vez: marca y no avisa).
+    static func newEpisodes() async -> [(PodcastSub, PodcastEpisode)] {
+        let subs = PodcastStore.load()
+        guard !subs.isEmpty else { return [] }
+        let known = PodcastStore.known()
+        let firstTime = known.isEmpty
+        var fresh: [(PodcastSub, PodcastEpisode)] = []
+        var allIDs: [String] = []
+        for sub in subs.prefix(20) {
+            guard let (_, _, eps) = await fetchFeed(sub.feed) else { continue }
+            let recent = Array(eps.prefix(5))
+            allIDs += recent.map { $0.id }
+            if !firstTime {
+                for ep in recent where !known.contains(ep.id) {
+                    fresh.append((sub, ep))
+                }
+            }
+        }
+        PodcastStore.markKnown(allIDs)
+        return fresh
+    }
+}
+
+struct PodcastsView: View {
+    @AppStorage("focusMode") var focusMode = false
+    @EnvironmentObject var player: Player
+    @State var subs: [PodcastSub] = PodcastStore.load()
+    @State var query = ""
+    @State var rssLink = ""
+    @State var results: [PodcastSub] = []
+    @State var searching = false
+    @State var status = ""
+    @State var openSub: PodcastSub?
+    @State var episodes: [PodcastEpisode] = []
+    @State var loadingEps = false
+    @State var fresh: [(PodcastSub, PodcastEpisode)] = []
+    @State var jobStatus: [String: String] = [:]
+    var base: String {
+        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.165:8090" : v
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                if !fresh.isEmpty {
+                    Section("🆕 Episodios nuevos (\(fresh.count))") {
+                        ForEach(Array(fresh.enumerated()), id: \.offset) { _, pair in
+                            episodeRow(pair.1, sub: pair.0)
+                        }
+                    }
+                }
+                if let sub = openSub {
+                    Section(sub.name) {
+                        Button("⬅ Mis podcasts") { openSub = nil; episodes = [] }
+                        if loadingEps { Text("Cargando episodios…") }
+                        ForEach(episodes.prefix(60)) { ep in episodeRow(ep, sub: sub) }
+                    }
+                } else {
+                    if !focusMode {
+                        Section("Buscar podcasts") {
+                            TextField("Nombre del podcast", text: $query)
+                                .onSubmit { Task { await doSearch() } }
+                            if searching { Text("Buscando…") }
+                            ForEach(results) { r in
+                                HStack(spacing: 16) {
+                                    artwork(r.artwork)
+                                    VStack(alignment: .leading) {
+                                        Text(r.name).font(.headline)
+                                        if !r.author.isEmpty {
+                                            Text(r.author).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if subs.contains(where: { $0.feed == r.feed }) {
+                                        Text("Suscrito ✓").foregroundStyle(.secondary)
+                                    } else {
+                                        Button("Suscribirse") { subscribe(r) }
+                                    }
+                                }
+                                .listRowBackground(Color.primary.opacity(0.08))
+                            }
+                        }
+                        Section("Suscribirse por RSS") {
+                            TextField("https://…/feed.xml", text: $rssLink)
+                                .onSubmit { Task { await subscribeRSS() } }
+                        }
+                    }
+                    Section("Mis podcasts") {
+                        if subs.isEmpty {
+                            Text("Busca un podcast o pega su RSS para suscribirte.")
+                                .foregroundStyle(.secondary)
+                        }
+                        ForEach(subs) { sub in
+                            HStack(spacing: 16) {
+                                artwork(sub.artwork)
+                                Button {
+                                    Task { await open(sub) }
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(sub.name).font(.headline)
+                                        if !sub.author.isEmpty {
+                                            Text(sub.author).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                Spacer()
+                                Button("Quitar") {
+                                    subs.removeAll { $0.feed == sub.feed }
+                                    PodcastStore.save(subs)
+                                }
+                            }
+                            .listRowBackground(Color.primary.opacity(0.08))
+                        }
+                    }
+                }
+                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+            }
+            .navigationTitle("Podcasts")
+            .task {
+                subs = PodcastStore.load()
+                fresh = await Podcasts.newEpisodes()
+            }
+            .toolbar { Button("Recargar") { Task { fresh = await Podcasts.newEpisodes() } } }
+        }
+    }
+    @ViewBuilder func artwork(_ url: String) -> some View {
+        if let u = URL(string: url), !url.isEmpty {
+            AsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
+                .frame(width: 80, height: 80).cornerRadius(8)
+        } else {
+            Text("🎙").font(.largeTitle).frame(width: 80, height: 80)
+        }
+    }
+    @ViewBuilder func episodeRow(_ ep: PodcastEpisode, sub: PodcastSub) -> some View {
+        let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
+        let pos = UserDefaults.standard.double(forKey: "podpos:" + ep.id)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(ep.title).font(.headline)
+            HStack(spacing: 12) {
+                if let d = ep.date {
+                    Text(d, style: .date).foregroundStyle(.secondary)
+                }
+                if !ep.duration.isEmpty {
+                    Text(ep.duration).foregroundStyle(.secondary)
+                }
+                if heard { Text("✓ escuchado").foregroundStyle(.secondary) }
+                else if pos > 5 {
+                    Text("▶ seguir en \(Int(pos) / 60) min").foregroundStyle(.secondary)
+                }
+            }
+            if !ep.summary.isEmpty {
+                Text(ep.summary).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if let s = jobStatus[ep.id] { Text(s).foregroundStyle(.secondary) }
+            HStack {
+                Button(pos > 5 && !heard ? "▶ Seguir" : "▶ Escuchar") { play(ep, sub: sub) }
+                Button("⬇ Al disco") { Task { await download(ep, sub: sub) } }
+                Button(heard ? "Marcar no escuchado" : "Marcar escuchado") {
+                    UserDefaults.standard.set(!heard, forKey: "podheard:" + ep.id)
+                    status = heard ? "Marcado como no escuchado" : "Marcado como escuchado"
+                }
+            }
+        }
+        .listRowBackground(Color.primary.opacity(0.08))
+    }
+    func play(_ ep: PodcastEpisode, sub: PodcastSub) {
+        guard let u = URL(string: ep.audio) else { return }
+        let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
+        let pos = heard ? 0 : UserDefaults.standard.double(forKey: "podpos:" + ep.id)
+        player.playQueue([QueueItem(title: ep.title, subtitle: sub.name, url: u,
+                                     podcastKey: ep.id, startAt: pos)])
+    }
+    func subscribe(_ sub: PodcastSub) {
+        if !subs.contains(where: { $0.feed == sub.feed }) {
+            subs.append(sub); PodcastStore.save(subs)
+        }
+        status = "Suscrito a \(sub.name)"
+        Task { _ = await Podcasts.newEpisodes() }
+    }
+    func subscribeRSS() async {
+        let link = rssLink.trimmingCharacters(in: .whitespaces)
+        guard !link.isEmpty else { return }
+        status = "Leyendo RSS…"
+        guard let (title, image, eps) = await Podcasts.fetchFeed(link), !eps.isEmpty else {
+            status = "No se pudo leer ese RSS"
+            return
+        }
+        subscribe(PodcastSub(name: title.isEmpty ? link : title, feed: link, artwork: image))
+        rssLink = ""
+    }
+    func doSearch() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        searching = true; defer { searching = false }
+        results = await Podcasts.search(q)
+        if results.isEmpty { status = "Sin resultados" }
+    }
+    func open(_ sub: PodcastSub) async {
+        openSub = sub; loadingEps = true; episodes = []
+        if let (_, _, eps) = await Podcasts.fetchFeed(sub.feed) {
+            episodes = eps
+            PodcastStore.markKnown(eps.prefix(5).map { $0.id })
+            fresh.removeAll { $0.0.feed == sub.feed }
+        } else {
+            status = "No se pudo cargar el podcast"
+        }
+        loadingEps = false
+    }
+    func download(_ ep: PodcastEpisode, sub: PodcastSub) async {
+        var req = URLRequest(url: URL(string: base + "/api/podcast/download")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "url": ep.audio, "title": ep.title, "podcast": sub.name,
+            "artwork": sub.artwork])
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let jobId = obj["id"] as? String else {
+            jobStatus[ep.id] = "El descargador no responde en \(base)"
+            return
+        }
+        jobStatus[ep.id] = "En cola…"
+        for _ in 0..<600 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let u = URL(string: base + "/api/jobs"),
+                  let (d, _) = try? await URLSession.shared.data(from: u),
+                  let jobs = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]],
+                  let j = jobs.first(where: { ($0["id"] as? String) == jobId })
+            else { continue }
+            let st = j["status"] as? String ?? ""
+            let pr = j["progress"] as? Int ?? 0
+            jobStatus[ep.id] = st == "error"
+                ? "Error: \(j["error"] as? String ?? "")" : "\(st) \(pr)%"
+            if ["hecho", "error", "ya existe"].contains(st) { break }
+        }
+    }
+}
+
+// MARK: - TV TDT
+
+struct TVChannel: Identifiable, Hashable {
+    var id: String { tvgId.isEmpty ? name : tvgId + "|" + name }
+    var name: String
+    var group: String
+    var logo: String
+    var tvgId: String
+    var streams: [String]
+}
+
+enum IPTV {
+    static var listURL: String {
+        let v = UserDefaults.standard.string(forKey: "iptvListURL") ?? ""
+        return v.isEmpty ? "https://www.tdtchannels.com/lists/tv.m3u8" : v
+    }
+    static func attr(_ line: String, _ key: String) -> String {
+        guard let r = line.range(of: key + "=\"") else { return "" }
+        let rest = line[r.upperBound...]
+        guard let end = rest.firstIndex(of: "\"") else { return "" }
+        return String(rest[..<end])
+    }
+    static func parse(_ text: String) -> [TVChannel] {
+        var channels: [TVChannel] = []
+        var index: [String: Int] = [:]
+        var pending: TVChannel?
+        for raw in text.components(separatedBy: .newlines) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#EXTINF") {
+                let name = line.components(separatedBy: ",").last?
+                    .trimmingCharacters(in: .whitespaces) ?? "?"
+                pending = TVChannel(name: name,
+                                    group: attr(line, "group-title"),
+                                    logo: attr(line, "tvg-logo"),
+                                    tvgId: attr(line, "tvg-id"),
+                                    streams: [])
+            } else if line.hasPrefix("http"), var ch = pending {
+                ch.streams = [line]
+                if let i = index[ch.id] {
+                    if !channels[i].streams.contains(line) {
+                        channels[i].streams.append(line)
+                    }
+                } else {
+                    index[ch.id] = channels.count
+                    channels.append(ch)
+                }
+                pending = nil
+            }
+        }
+        return channels
+    }
+    static func load() async -> [TVChannel] {
+        guard let u = URL(string: listURL) else { return [] }
+        var req = URLRequest(url: u)
+        req.setValue("MusicaRadioTV/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let text = String(data: data, encoding: .utf8) else { return [] }
+        return parse(text)
+    }
+    static func favorites() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "iptvFavorites") ?? [])
+    }
+    static func saveFavorites(_ favs: Set<String>) {
+        UserDefaults.standard.set(Array(favs), forKey: "iptvFavorites")
+    }
+}
+
+struct TVPlayerView: View {
+    let channels: [TVChannel]
+    @State var index: Int
+    @State var streamIndex = 0
+    @State var avPlayer: AVPlayer?
+    @State var notice = ""
+    @Environment(\.dismiss) var dismiss
+    var channel: TVChannel? { channels[safe: index] }
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let avPlayer {
+                VideoPlayer(player: avPlayer).ignoresSafeArea()
+                    .onMoveCommand { direction in
+                        switch direction {
+                        case .left: change(-1)
+                        case .right: change(1)
+                        default: break
+                        }
+                    }
+            }
+            VStack {
+                HStack {
+                    if let ch = channel {
+                        VStack(alignment: .leading) {
+                            Text(ch.name).font(.title2).foregroundStyle(.white)
+                            Text("◀ ▶ cambiar de canal · \(index + 1) de \(channels.count)")
+                                .foregroundStyle(.white.opacity(0.8))
+                            if !notice.isEmpty {
+                                Text(notice).foregroundStyle(.yellow)
+                            }
+                        }
+                        .padding(14).background(Color.black.opacity(0.6)).cornerRadius(10)
+                    }
+                    Spacer()
+                }
+                Spacer()
+                if let ch = channel, ch.streams.count > 1 {
+                    HStack {
+                        Spacer()
+                        Button("Otra señal (\(streamIndex + 1)/\(ch.streams.count))") {
+                            streamIndex = (streamIndex + 1) % ch.streams.count
+                            start()
+                        }
+                    }
+                }
+            }.padding(40)
+        }
+        .onAppear { start() }
+        .onDisappear { avPlayer?.pause() }
+        .onExitCommand { dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
+            avPlayer?.pause(); dismiss()
+        }
+    }
+    func change(_ delta: Int) {
+        guard !channels.isEmpty else { return }
+        index = (index + delta + channels.count) % channels.count
+        streamIndex = 0
+        start()
+    }
+    func start() {
+        guard let ch = channel, let s = ch.streams[safe: streamIndex],
+              let u = URL(string: s) else { return }
+        UserDefaults.standard.set(ch.id, forKey: "lastTVChannel")
+        notice = ""
+        let p = AVPlayer(url: u)
+        avPlayer = p
+        p.play()
+        // Si en 8 s no está reproduciendo, avisar y probar la siguiente señal.
+        let expected = ch.id
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard channel?.id == expected, let p = avPlayer,
+                  p.timeControlStatus != .playing else { return }
+            if streamIndex + 1 < ch.streams.count {
+                streamIndex += 1
+                notice = "Probando otra señal…"
+                start()
+            } else {
+                notice = "Este canal no responde ahora mismo"
+            }
+        }
+    }
+}
+
+struct TVView: View {
+    @AppStorage("focusMode") var focusMode = false
+    @State var channels: [TVChannel] = []
+    @State var favorites: Set<String> = IPTV.favorites()
+    @State var epg: [String: [String: String]] = [:]
+    @State var loading = false
+    @State var status = ""
+    @State var query = ""
+    @State var playingIndex: Int?
+    var base: String {
+        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.165:8090" : v
+    }
+    var visible: [TVChannel] {
+        let q = VideosView.fold(query.trimmingCharacters(in: .whitespaces))
+        guard !q.isEmpty else { return channels }
+        return channels.filter { VideosView.fold($0.name).contains(q) }
+    }
+    var groups: [(String, [TVChannel])] {
+        var order: [String] = []
+        var map: [String: [TVChannel]] = [:]
+        for ch in visible {
+            let g = ch.group.isEmpty ? "Otros" : ch.group
+            if map[g] == nil { order.append(g) }
+            map[g, default: []].append(ch)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                if loading { Text("Cargando canales TDT…") }
+                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                if !focusMode {
+                    Section("Buscar canal") {
+                        TextField("Nombre del canal", text: $query)
+                    }
+                }
+                let favs = visible.filter { favorites.contains($0.id) }
+                if !favs.isEmpty {
+                    Section("★ Favoritos") {
+                        ForEach(favs) { ch in channelRow(ch) }
+                    }
+                }
+                ForEach(groups, id: \.0) { group, list in
+                    Section(group) {
+                        ForEach(list) { ch in channelRow(ch) }
+                    }
+                }
+            }
+            .navigationTitle("TV TDT")
+            .task { await load() }
+            .toolbar { Button("Recargar") { Task { await load() } } }
+            .fullScreenCover(isPresented: Binding(
+                get: { playingIndex != nil },
+                set: { if !$0 { playingIndex = nil } })) {
+                if let i = playingIndex {
+                    TVPlayerView(channels: visible, index: i)
+                }
+            }
+        }
+    }
+    @ViewBuilder func channelRow(_ ch: TVChannel) -> some View {
+        let now = epg[ch.tvgId]?["now"] ?? ""
+        let next = epg[ch.tvgId]?["next"] ?? ""
+        let last = UserDefaults.standard.string(forKey: "lastTVChannel") == ch.id
+        HStack(spacing: 16) {
+            if let u = URL(string: ch.logo), !ch.logo.isEmpty {
+                AsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
+                    .frame(width: 72, height: 72).cornerRadius(8)
+            }
+            Button {
+                playingIndex = visible.firstIndex(of: ch)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text((last ? "▶ " : "") + ch.name).font(.headline)
+                    if !now.isEmpty {
+                        Text("Ahora: \(now)").foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if !next.isEmpty {
+                        Text("Después: \(next)").foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            Spacer()
+            Button(favorites.contains(ch.id) ? "★" : "☆") {
+                if favorites.contains(ch.id) { favorites.remove(ch.id) }
+                else { favorites.insert(ch.id) }
+                IPTV.saveFavorites(favorites)
+            }
+        }
+        .listRowBackground(Color.primary.opacity(0.08))
+    }
+    func load() async {
+        loading = true
+        channels = await IPTV.load()
+        loading = false
+        status = channels.isEmpty
+            ? "No se pudo cargar la lista TDT. Revisa la URL en Ajustes."
+            : "\(channels.count) canales · flechas ◀ ▶ cambian de canal al ver"
+        // EPG (ahora/después) vía el servicio de casa, que descomprime el XML.
+        if let u = URL(string: base + "/api/epg"),
+           let (data, resp) = try? await URLSession.shared.data(from: u),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String: String]] {
+            epg = obj
         }
     }
 }
