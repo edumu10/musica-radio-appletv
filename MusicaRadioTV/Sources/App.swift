@@ -572,6 +572,10 @@ struct ContentView: View {
     @State var showNowPlaying = false
     var body: some View {
         ZStack {
+            LinearGradient(colors: [Color.accentColor.opacity(0.14),
+                                    Color.clear, Color.accentColor.opacity(0.06)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
             TabView {
                 HomeView().tabItem { Label("Inicio", systemImage: "house") }
                 // Buscador global: desaparece con el modo sin distracciones.
@@ -639,7 +643,7 @@ struct ContentView: View {
                         Button("⏮") { player.previous() }
                         Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
                         Button("⏭") { player.next() }
-                    }.padding().background(.thinMaterial)
+                    }.padding().background(.ultraThinMaterial).shadow(radius: 18, y: -4)
                 }
             }
         }
@@ -687,7 +691,7 @@ struct QueueView: View {
                     }
                     .listRowBackground(i == player.currentIndex
                         ? Color.accentColor.opacity(0.35)
-                        : Color.primary.opacity(0.08))
+                        : Color.primary.opacity(0.07))
                 }
             }
             Button("Cerrar") { onClose() }
@@ -1285,7 +1289,7 @@ struct AlbumTracksView: View {
                             }
                         }
                     }
-                    .listRowBackground(Color.primary.opacity(0.08))
+                    .listRowBackground(Color.primary.opacity(0.07))
                 }
                 if tracks.isEmpty && !loading {
                     Text("Este álbum no tiene canciones o no se pudo cargar.")
@@ -1374,12 +1378,12 @@ struct PlexView: View {
     @ViewBuilder func row(_ item: PlexItem) -> some View {
         if item.type == "album" || item.type == "playlist" {
             NavigationLink { AlbumTracksView(album: item) } label: { rowLabel(item) }
-                .listRowBackground(Color.primary.opacity(0.08))
+                .listRowBackground(Color.primary.opacity(0.07))
         } else {
         Button {
             Task { await open(item) }
         } label: { rowLabel(item) }
-        .listRowBackground(Color.primary.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.07))
         }
     }
     @ViewBuilder func rowLabel(_ item: PlexItem) -> some View {
@@ -1395,7 +1399,7 @@ struct PlexView: View {
                     }
                 }
             }
-        .listRowBackground(Color.primary.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.07))
     }
     func doSearch() async {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -1547,17 +1551,17 @@ struct GlobalSearchView: View {
     @ViewBuilder func plexRow(_ item: PlexItem) -> some View {
         if item.type == "album" || item.type == "playlist" {
             NavigationLink { AlbumTracksView(album: item) } label: { plexLabel(item) }
-                .listRowBackground(Color.primary.opacity(0.08))
+                .listRowBackground(Color.primary.opacity(0.07))
         } else if item.type == "artist" {
             NavigationLink { PlexChildrenView(item: item) } label: { plexLabel(item) }
-                .listRowBackground(Color.primary.opacity(0.08))
+                .listRowBackground(Color.primary.opacity(0.07))
         } else {
             Button {
                 if let q = plex.queueItem(item, fallbackSubtitle: item.subtitle) {
                     player.playQueue([q])
                 }
             } label: { plexLabel(item) }
-            .listRowBackground(Color.primary.opacity(0.08))
+            .listRowBackground(Color.primary.opacity(0.07))
         }
     }
     @ViewBuilder func plexLabel(_ item: PlexItem) -> some View {
@@ -1598,7 +1602,7 @@ struct GlobalSearchView: View {
                 }
             }
         }
-        .listRowBackground(Color.primary.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.07))
     }
 
     @ViewBuilder func stationRow(_ s: Station) -> some View {
@@ -1618,7 +1622,7 @@ struct GlobalSearchView: View {
                 }
             }
         }
-        .listRowBackground(Color.primary.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.07))
     }
 
     @ViewBuilder func podcastRow(_ sub: PodcastSub) -> some View {
@@ -1651,7 +1655,7 @@ struct GlobalSearchView: View {
                 }
             }
         }
-        .listRowBackground(Color.primary.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.07))
     }
 
     // Como en YouTube: cabecera y cada acción en su fila enfocable.
@@ -1666,7 +1670,7 @@ struct GlobalSearchView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .listRowBackground(Color.primary.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.07))
         Button("▶ Ver") { Task { await playYT(r) } }
         Button("⬇ Descargar") { Task { await downloadYT(r) } }
         Button("🕐 Después") {
@@ -1827,17 +1831,17 @@ struct PlexChildrenView: View {
             ForEach(children) { child in
                 if child.type == "album" || child.type == "playlist" {
                     NavigationLink { AlbumTracksView(album: child) } label: { label(child) }
-                        .listRowBackground(Color.primary.opacity(0.08))
+                        .listRowBackground(Color.primary.opacity(0.07))
                 } else if child.type == "artist" {
                     NavigationLink { PlexChildrenView(item: child) } label: { label(child) }
-                        .listRowBackground(Color.primary.opacity(0.08))
+                        .listRowBackground(Color.primary.opacity(0.07))
                 } else {
                     Button {
                         if let q = plex.queueItem(child, fallbackSubtitle: item.title) {
                             player.playQueue([q])
                         }
                     } label: { label(child) }
-                    .listRowBackground(Color.primary.opacity(0.08))
+                    .listRowBackground(Color.primary.opacity(0.07))
                 }
             }
             if children.isEmpty && !loading {
@@ -1917,7 +1921,7 @@ struct GlobalPodcastDetailView: View {
                             play(ep)
                         }
                     }
-                    .listRowBackground(Color.primary.opacity(0.08))
+                    .listRowBackground(Color.primary.opacity(0.07))
                 }
             }
         }
@@ -3826,10 +3830,19 @@ struct YTPlayerView: View {
     @State var notice = ""
     @State var observer: Any?
     @State var seconds: Double = 0
+    @State var failed = ""
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let player {
+            if !failed.isEmpty {
+                VStack(spacing: 20) {
+                    Text("⚠️").font(.largeTitle)
+                    Text(failed).font(.title3).foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                    Text("Pulsa Menu para volver y prueba otra vez o descárgalo.")
+                        .foregroundStyle(.white.opacity(0.8))
+                }.padding(50)
+            } else if let player {
                 CleanPlayerView(player: player).ignoresSafeArea()
                     .focusable(true)
                     .onMoveCommand { direction in
@@ -3870,6 +3883,17 @@ struct YTPlayerView: View {
                     guard let a = s["start"] as? Double, let b = s["end"] as? Double else { return nil }
                     return (a, b)
                 }
+            }
+        }
+        Task {
+            for _ in 0..<30 {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if p.currentItem?.status == .failed {
+                    failed = "No se pudo reproducir este vídeo de YouTube. "
+                        + (p.currentItem?.error?.localizedDescription ?? "")
+                    return
+                }
+                if p.currentItem?.status == .readyToPlay { return }
             }
         }
         observer = p.addPeriodicTimeObserver(
@@ -3969,7 +3993,7 @@ struct YouTubeView: View {
                     Section("Ver después") {
                         ForEach(watchLater) { r in
                             resultHeader(r)
-                                .listRowBackground(Color.primary.opacity(0.08))
+                                .listRowBackground(Color.primary.opacity(0.07))
                             Button("▶ Ver") { Task { await play(r) } }
                             Button("⬇ Descargar") {
                                 Task { await download(url: nil, key: r.id, title: r.title) }
@@ -4012,7 +4036,7 @@ struct YouTubeView: View {
     // Ver, Descargar, Audio, Después y Seguir se eligen con las flechas.
     @ViewBuilder func resultRow(_ r: YTResult) -> some View {
         resultHeader(r)
-            .listRowBackground(Color.primary.opacity(0.08))
+            .listRowBackground(Color.primary.opacity(0.07))
         Button("▶ Ver") { Task { await play(r) } }
         Button("⬇ Descargar") { Task { await download(url: nil, key: r.id, title: r.title) } }
         Button("🎵 Audio") { Task { await download(url: nil, key: r.id, title: r.title, audio: true) } }
@@ -4412,7 +4436,7 @@ struct PodcastsView: View {
                                         Button("Suscribirse") { subscribe(r) }
                                     }
                                 }
-                                .listRowBackground(Color.primary.opacity(0.08))
+                                .listRowBackground(Color.primary.opacity(0.07))
                             }
                         }
                         Section("Suscribirse por RSS") {
@@ -4448,7 +4472,7 @@ struct PodcastsView: View {
                                     PodcastStore.save(subs)
                                 }
                             }
-                            .listRowBackground(Color.primary.opacity(0.08))
+                            .listRowBackground(Color.primary.opacity(0.07))
                         }
                     }
                 }
@@ -4500,7 +4524,7 @@ struct PodcastsView: View {
                 }
             }
         }
-        .listRowBackground(Color.primary.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.07))
     }
     func play(_ ep: PodcastEpisode, sub: PodcastSub) {
         guard let u = URL(string: ep.audio) else { return }
@@ -4869,7 +4893,7 @@ struct TVView: View {
                 IPTV.saveFavorites(favorites)
             }
         }
-        .listRowBackground(Color.primary.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.07))
     }
     func load() async {
         loading = true
@@ -5078,7 +5102,7 @@ struct DownloadsView: View {
                                 }
                             }
                         }
-                        .listRowBackground(Color.primary.opacity(0.08))
+                        .listRowBackground(Color.primary.opacity(0.07))
                     }
                 }
                 }
@@ -5106,7 +5130,7 @@ struct DownloadsView: View {
                                 Text("\(a.year) · \(a.tracks) pistas").foregroundStyle(.secondary)
                             }
                         }
-                        .listRowBackground(Color.primary.opacity(0.08))
+                        .listRowBackground(Color.primary.opacity(0.07))
                     }
                     if !spAlbums.isEmpty {
                         Button("⬇ Descargar álbumes marcados (\(spSelected.count))") {
