@@ -328,3 +328,19 @@ def test_room_left_cancela_si_no_hay_margen(monkeypatch):
         svc.room_left('/tmp')
     monkeypatch.setattr(svc, 'disk_free', lambda _p: svc.MIN_FREE_BYTES + 500)
     assert svc.room_left('/tmp') == 500
+
+
+def test_pagina_js_sin_errores_y_formularios_sin_get(client):
+    # Un error de JS dejó «Comprobando…» colgado y el navegador mandó el
+    # token de Real-Debrid en la URL (GET). Ni lo uno ni lo otro.
+    import re, shutil, subprocess, tempfile
+    html = client.get('/').get_data(as_text=True)
+    for tag in re.findall(r'<form[^>]*>', html):
+        assert 'method="post"' in tag
+    if not shutil.which('node'):
+        pytest.skip('sin node para comprobar el JS')
+    js = '\n'.join(re.findall(r'<script>(.*?)</script>', html, re.S))
+    with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
+        f.write(js)
+    r = subprocess.run(['node', '--check', f.name], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-400:]

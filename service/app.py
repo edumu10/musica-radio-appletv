@@ -541,7 +541,7 @@ label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
 <button id="spgo" style="display:none">⬇ Descargar álbumes marcados</button>
 </div>
 <details class="card"><summary>Configuración Spotify</summary>
-<form id="spf">
+<form id="spf" method="post" action="javascript:void(0)">
 <p><input name="dest" placeholder="Carpeta de música SMB"></p>
 <p><input name="client_id" placeholder="Spotify Client ID (opcional)"></p>
 <p><input name="client_secret" type="password" placeholder="Spotify Client Secret (opcional, vacío = conservar)"></p>
@@ -561,7 +561,7 @@ label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
 <div id="rdchoice"></div>
 </div>
 <details class="card"><summary>Configuración Real-Debrid</summary>
-<form id="rdf">
+<form id="rdf" method="post" action="javascript:void(0)">
 <p><input name="token" type="password" placeholder="API token de Real-Debrid (vacío = conservar)"></p>
 <p class="muted">Token en real-debrid.com/apitoken</p>
 <p><input name="tmdb_key" type="password" placeholder="Clave TMDB opcional (vacío = conservar)"></p>
@@ -574,7 +574,7 @@ label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
 <select name="simultaneas"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
 <button class="sec">Guardar Real-Debrid</button></form></details>
 <details class="card"><summary>Configuración del disco del router</summary>
-<form id="f">
+<form id="f" method="post" action="javascript:void(0)">
 <p><input name="user" placeholder="Usuario del disco" value="{c.get('user','')}"></p>
 <p><input name="password" type="password" placeholder="Contraseña del disco"></p>
 <p><input name="base" placeholder="Ruta WebDAV vídeos (vacío = detectar)" value="{c.get('base','')}"></p>
@@ -639,7 +639,7 @@ async function loadRDTorrents(){{
   $('rdmsg').textContent=j.length+' torrents';
   $('rdlist').innerHTML=j.slice(0,100).map(t=>'<div class="job"><b>'+escapeHtml(t.filename)+'</b><br><span class="muted">'
     +humanBytes(t.bytes)+' · '+(t.status==='downloaded'?'listo':escapeHtml(t.status||''))+' · '+t.links+' enlaces</span>'
-    +(t.status==='downloaded'?'<br><button class="sec" onclick="rdDownload(\''+t.id+'\')">⬇ Descargar</button>':'')
+    +(t.status==='downloaded'?'<br><button class="sec" onclick="rdDownload(\\''+t.id+'\\')">⬇ Descargar</button>':'')
     +'</div>').join('')+(j.length>100?'<p class="muted">Se muestran 100; busca para afinar.</p>':'');
 }}
 async function rdDownload(tid,movie,skip){{
@@ -678,7 +678,7 @@ document.getElementById('spsearch').onclick=async()=>{{
   const r=await fetch('/api/spotify/search?q='+encodeURIComponent(q));const j=await r.json();
   if(j.error){{$('spmsg').textContent=j.error;return;}}
   $('spmsg').textContent=j.length?'Elige el artista:':'Sin resultados';
-  $('spartists').innerHTML=j.map(a=>'<div class="job"><button class="sec" onclick="spLoadAlbums(\''+a.id+'\',\''+escapeHtml(a.name).replace(/'/g,"\\'")+'\')">'+escapeHtml(a.name)+'</button></div>').join('');
+  $('spartists').innerHTML=j.map(a=>'<div class="job"><button class="sec" onclick="spLoadAlbums(\\''+a.id+'\\',\\''+escapeHtml(a.name).replace(/'/g,"\\\\'")+'\\')">'+escapeHtml(a.name)+'</button></div>').join('');
 }};
 async function spLoadAlbums(id,name){{
   $('spmsg').textContent='Leyendo discografía de '+name+'…';
