@@ -95,39 +95,100 @@ struct QueueView: View {
     }
 }
 
-// Letra de la pista actual si el servidor la tiene.
+// Letra de la pista actual: sincronizada tipo karaoke si LRCLIB (vía
+// servicio) o Plex la tienen con marcas de tiempo; si no, letra plana.
 struct LyricsView: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var plex: Plex
     let onClose: () -> Void
-    @State var text: String?
+    @State var lines: [LyricLine] = []
+    @State var plain: String?
     @State var loading = true
     var body: some View {
         VStack(spacing: 24) {
             Text(player.title).font(.title)
             if loading {
                 Text("Buscando letra…").foregroundStyle(.secondary)
-            } else if let text {
+            } else if !lines.isEmpty {
+                karaoke
+            } else if let plain {
                 ScrollView {
-                    Text(text)
+                    Text(plain)
                         .font(.title2)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 1100)
                 }
             } else {
-                Text("Tu servidor no tiene la letra de esta canción.")
+                Text("No se encontró la letra de esta canción.")
                     .foregroundStyle(.secondary)
             }
             Button("Cerrar") { onClose() }
         }
         .padding(60)
         .onExitCommand { onClose() }
-        .task {
-            if let key = player.currentRatingKey {
-                text = await plex.lyrics(ratingKey: key)
+        .task { await load() }
+    }
+    var karaoke: some View {
+        TimelineView(.periodic(from: .now, by: 0.4)) { _ in
+            let current = PureLogic.currentLyricIndex(
+                lines: lines, elapsed: player.elapsedSeconds())
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 18) {
+                        ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                            Button(line.text.isEmpty ? "♪" : line.text) {
+                                player.seekTo(line.time)
+                            }
+                            .font(i == current ? .largeTitle.bold() : .title2)
+                            .foregroundStyle(i == current
+                                ? Color.primary : Color.secondary.opacity(0.65))
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: 1200)
+                            .id(i)
+                        }
+                    }
+                    .padding(.vertical, 220)
+                }
+                .onChange(of: current) { _, i in
+                    if i >= 0 {
+                        withAnimation(.easeInOut(duration: 0.35)) {
+                            proxy.scrollTo(i, anchor: .center)
+                        }
+                    }
+                }
             }
-            loading = false
         }
+    }
+    func load() async {
+        // 1) LRCLIB a través del servicio de casa.
+        var comps = URLComponents(string: CleanupAPI.base + "/api/lyrics")
+        comps?.queryItems = [
+            URLQueryItem(name: "artist", value: player.currentArtist),
+            URLQueryItem(name: "title", value: player.title),
+            URLQueryItem(name: "album", value: player.currentAlbum),
+            URLQueryItem(name: "duration",
+                         value: String(Int(player.durationSeconds()))),
+        ]
+        if let url = comps?.url {
+            var req = URLRequest(url: url); req.timeoutInterval = 20
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let rows = obj["lines"] as? [[String: Any]] {
+                    lines = rows.compactMap { r in
+                        guard let t = r["time"] as? Double else { return nil }
+                        return LyricLine(time: t, text: r["text"] as? String ?? "")
+                    }
+                }
+                if let p = obj["plain"] as? String, !p.isEmpty { plain = p }
+            }
+        }
+        // 2) Reserva: letra de Plex (plana o LRC si viniera con marcas).
+        if lines.isEmpty, plain == nil, let key = player.currentRatingKey,
+           let text = await plex.lyrics(ratingKey: key) {
+            plain = text
+        }
+        loading = false
     }
 }
 
@@ -203,7 +264,7 @@ struct NowPlayingView: View {
                     }
                     HStack(spacing: 20) {
                         Button("Cola") { showQueue = true }
-                        if player.currentRatingKey != nil {
+                        if player.currentRatingKey != nil || !player.currentArtist.isEmpty {
                             Button("Letra") { showLyrics = true }
                         }
                         if player.isPodcast {
