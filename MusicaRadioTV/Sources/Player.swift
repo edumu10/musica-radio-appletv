@@ -17,6 +17,8 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     @Published var currentArtworkURL: URL?
     @Published var currentArtist = ""
     @Published var currentAlbum = ""
+    @Published var pausedByVideo = false
+    private var wasPlayingBeforeVideo = false
     @Published var repeatMode: RepeatMode =
         RepeatMode(rawValue: UserDefaults.standard.string(forKey: "repeatMode") ?? "off") ?? .off
     @Published var shuffleOn = UserDefaults.standard.bool(forKey: "shuffleOn")
@@ -164,6 +166,21 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         item.preferredForwardBufferDuration = 30
         item.asset.loadValuesAsynchronously(forKeys: ["playable", "duration"]) {}
         preloaded = (next.url, item)
+    }
+    // Un solo audio a la vez: al empezar un vídeo se pausa la
+    // música/radio/podcast; al salir se reanuda solo si estaba sonando.
+    func pauseForVideo() {
+        if isPlaying {
+            wasPlayingBeforeVideo = true
+            toggle()
+        }
+        if !title.isEmpty { pausedByVideo = true }
+    }
+    func resumeAfterVideo() {
+        let shouldResume = pausedByVideo && wasPlayingBeforeVideo && !isPlaying
+        pausedByVideo = false
+        wasPlayingBeforeVideo = false
+        if shouldResume { toggle() }
     }
     func seekTo(_ seconds: Double) {
         av?.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600))
