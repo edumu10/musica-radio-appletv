@@ -338,8 +338,15 @@ def run_job(job_id, url, quality='1080', audio=False):
                     'writesubtitles': True, 'writeautomaticsub': True, 'subtitleslangs': ['es', 'en'],
                     'subtitlesformat': 'srt', 'progress_hooks': [hook], 'ignoreerrors': True,
                     'writedescription': True}
+        # Nunca más de lo que cabe dejando el margen libre (con fusión
+        # vídeo+audio se usa hasta ~2× el tamaño: de ahí el /2).
+        opts['max_filesize'] = room_left('/tmp') // 2
         with yt_dlp.YoutubeDL(opts) as y:
             i = y.extract_info(url, download=True)
+        if not i or not any(f for f in os.listdir(tmp)
+                            if f.endswith(('.mp4', '.mp3', '.mkv', '.webm', '.m4a'))):
+            raise RuntimeError('No se descargó nada (¿vídeo demasiado grande '
+                               'para el espacio libre del servicio?)')
         job['title'] = i.get('title'); job['channel'] = i.get('channel') or i.get('uploader')
         channel = sanitize(job['channel'])
         chan_url = base + urllib.parse.quote(channel) + '/' + ('' if audio else 'Season%2001/')
@@ -1787,6 +1794,17 @@ def disk_free(path):
 def disk_has_room(path, need_bytes):
     return disk_free(path) - int(need_bytes or 0) >= MIN_FREE_BYTES
 
+def room_left(path):
+    """Bytes que se pueden escribir dejando MIN_FREE_BYTES libres
+    (antes limpia cachés si hace falta). Lanza si no queda sitio."""
+    if not disk_has_room(path, 0):
+        janitor_once()
+    room = disk_free(path) - MIN_FREE_BYTES
+    if room <= 0:
+        raise RuntimeError('Disco del servicio casi lleno: descarga cancelada '
+                           'para no llenarlo (mira la caché en dockge)')
+    return room
+
 def _newest_mtime(path):
     newest = os.path.getmtime(path)
     if os.path.isdir(path):
@@ -2171,8 +2189,11 @@ def run_podcast_job(job_id, url, title, podcast, artwork):
             ext = '.mp3'
         src = os.path.join(tmp, 'episodio' + ext)
         req = urllib.request.Request(url, headers={'User-Agent': 'MusicaRadioTV/1.0'})
+        room = room_left(tmp) // 2  # original + copia etiquetada
         with urllib.request.urlopen(req, timeout=300) as r:
             total = int(r.headers.get('Content-Length') or 0)
+            if total > room:
+                raise RuntimeError('El episodio no cabe en el disco del servicio')
             done = 0
             with open(src, 'wb') as f:
                 while True:
@@ -2180,6 +2201,8 @@ def run_podcast_job(job_id, url, title, podcast, artwork):
                     if not chunk:
                         break
                     f.write(chunk); done += len(chunk)
+                    if done > room:
+                        raise RuntimeError('El episodio no cabe en el disco del servicio')
                     if total:
                         job['progress'] = int(done * 100 / total)
         # Metadatos con ffmpeg (título, podcast como artista/álbum); si falla, original.
@@ -3141,6 +3164,10 @@ def sp_run_job(job_id, albums):
                        note='Álbumes ya presentes: ' + ', '.join(job.get('skipped', []))); return
         total_tracks = sum(a.get('tracks') or 0 for a in todo) or len(todo)
         job['total'] = total_tracks
+        # ~40 MB por canción en el peor caso (FLAC): si no cabe, no empieza.
+        if room_left(DATA) < total_tracks * 40 * 1024**2:
+            raise RuntimeError('No cabe en el disco del servicio: descarga menos '
+                               'álbumes a la vez')
         tmp = os.path.join(DATA, 'spotdl-tmp', job_id)
         os.makedirs(tmp, exist_ok=True)
         # Cada URL como argumento separado, nunca un .txt (spotDL 4.6)

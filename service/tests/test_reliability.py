@@ -319,3 +319,12 @@ def test_sin_espacio_no_prepara_video(monkeypatch):
     monkeypatch.setattr(svc, 'janitor_once', lambda: None)
     st = svc.prepare_play('zzzzzzzzzzz')
     assert st['status'] == 'error' and 'lleno' in st['error']
+
+
+def test_room_left_cancela_si_no_hay_margen(monkeypatch):
+    monkeypatch.setattr(svc, 'disk_free', lambda _p: svc.MIN_FREE_BYTES - 1)
+    monkeypatch.setattr(svc, 'janitor_once', lambda: None)
+    with pytest.raises(RuntimeError, match='casi lleno'):
+        svc.room_left('/tmp')
+    monkeypatch.setattr(svc, 'disk_free', lambda _p: svc.MIN_FREE_BYTES + 500)
+    assert svc.room_left('/tmp') == 500
