@@ -1,0 +1,430 @@
+import SwiftUI
+import AVFoundation
+import AVKit
+import UIKit
+
+struct VideosView: View {
+    @AppStorage("focusMode") var focusMode = false
+    @State var path: [DavEntry] = []
+    @State var entries: [DavEntry] = []
+    @State var loading = false
+    @State var playing: DavEntry?
+    @State var siblings: [DavEntry] = []
+    @State var query = ""
+    @State var searchResults: [DavEntry] = []
+    @State var searching = false
+    @State var continueItems: [ContinueItem] = SharedStore.continueItems()
+    @State var newVideos: [DavEntry] = []
+    @State var serviceVideos: [DavEntry] = []
+    @State var loadNote = ""
+    @State var ytNew: [YTResult] = []
+    @State var openChannel: String?
+    @State var lastChannel: String?
+    // Panel de detalle a la derecha: sigue al vídeo enfocado en la lista.
+    @FocusState var focusedVideoID: String?
+    @FocusState var focusedContinueID: String?
+    @State var detailVideo: DavEntry?
+    @State var descriptionText = ""
+    @State var descriptionNote = ""
+    @State var descriptionLoading = false
+    @State var descriptionCache: [String: String] = [:]
+    let videoExt = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
+    var channels: [String] {
+        Array(Set(serviceVideos.map { $0.channel })).sorted()
+    }
+    var currentURL: URL {
+        if let last = path.last { return WebDAV.absolute(last) }
+        return URL(string: WebDAV.base)!
+    }
+    func goBack() {
+        if openChannel != nil {
+            openChannel = nil
+        } else if !path.isEmpty {
+            path.removeLast()
+            Task { await load() }
+        }
+    }
+    var inFolder: Bool { openChannel != nil || !path.isEmpty }
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+            HStack(alignment: .top, spacing: 28) {
+            List {
+                if !newVideos.isEmpty && path.isEmpty && openChannel == nil {
+                    Section("🆕 \(newVideos.count) vídeos nuevos") {
+                        ForEach(newVideos) { e in entryRow(e) }
+                    }
+                }
+                if !focusMode && openChannel == nil && path.isEmpty {
+                Section("Buscar") {
+                    TextField("Canal o título", text: $query)
+                        .onSubmit { Task { await search() } }
+                    if searching { Text("Buscando…") }
+                    if !searchResults.isEmpty {
+                        Button("Limpiar búsqueda") { searchResults = []; query = "" }
+                        ForEach(searchResults) { e in entryRow(e) }
+                    }
+                }
+                }
+                if path.isEmpty && openChannel == nil && !continueItems.isEmpty && searchResults.isEmpty {
+                    Section("Continuar viendo") {
+                        ForEach(continueItems) { item in
+                            Button {
+                                let entry = DavEntry(id: item.id, name: item.name, isDir: false,
+                                                     relPath: item.id.hasPrefix("http") || item.id.hasPrefix("/") ? "" : item.id)
+                                siblings = [entry]
+                                playing = entry
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(item.name)
+                                    if item.duration > 0 {
+                                        ProgressView(value: min(item.position / item.duration, 1))
+                                    }
+                                    Text("▶ seguir en \(Int(item.position) / 60) min")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .focused($focusedContinueID, equals: item.id)
+                        }
+                    }
+                }
+                if !path.isEmpty {
+                    Button("‹ Volver") { goBack() }
+                }
+                if loading { Text("Cargando…") }
+                if !loadNote.isEmpty && path.isEmpty {
+                    Text(loadNote).foregroundStyle(.secondary)
+                }
+                if path.isEmpty && !serviceVideos.isEmpty && searchResults.isEmpty {
+                    if let openChannel {
+                        Button("‹ Volver a canales") { goBack() }
+                        Section(openChannel) {
+                            ForEach(serviceVideos.filter { $0.channel == openChannel }) { e in
+                                entryRow(e)
+                            }
+                        }
+                    } else {
+                        Section("Canales") {
+                            ForEach(channels, id: \.self) { channel in
+                                Button {
+                                    lastChannel = channel
+                                    openChannel = channel
+                                } label: {
+                                    HStack {
+                                        Text("📁 \(channel)")
+                                        Spacer()
+                                        Text("\(serviceVideos.filter { $0.channel == channel }.count) vídeos")
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .id("channel:" + channel)
+                            }
+                        }
+                    }
+                } else {
+                    if entries.isEmpty && !loading && serviceVideos.isEmpty {
+                        Text("Sin vídeos o sin acceso. Revisa que el descargador de casa "
+                             + "responde y que el disco está configurado en su página.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(entries) { e in entryRow(e) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            detailPanel
+                .frame(width: 640)
+            }
+            .padding(.horizontal, 24)
+            .navigationTitle(openChannel ?? path.last?.name ?? "Vídeos")
+            .modifier(ExitBackModifier(active: inFolder) { goBack() })
+            .onChange(of: focusedVideoID) { _, id in
+                guard let id else { return }
+                let all = serviceVideos + searchResults + newVideos + entries
+                if let e = all.first(where: { $0.id == id }) { detailVideo = e }
+            }
+            .onChange(of: focusedContinueID) { _, id in
+                guard let id,
+                      let item = continueItems.first(where: { $0.id == id })
+                else { return }
+                detailVideo = serviceVideos.first(where: { $0.id == id })
+                    ?? DavEntry(id: item.id, name: item.name, isDir: false,
+                                relPath: item.id.hasPrefix("http") || item.id.hasPrefix("/") ? "" : item.id,
+                                servicePosition: item.position,
+                                serviceDuration: item.duration)
+            }
+            .onChange(of: detailVideo?.id) { _, _ in
+                if let e = detailVideo { Task { await loadDescription(e) } }
+            }
+            .onChange(of: openChannel) { _, v in
+                if let v, let first = serviceVideos.first(where: { $0.channel == v }) {
+                    detailVideo = first
+                }
+                if v == nil, let lastChannel {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        proxy.scrollTo("channel:" + lastChannel, anchor: .center)
+                    }
+                }
+            }
+            .task { await load() }
+            .toolbar {
+                Button("Recargar") { Task { await load() } }
+            }
+            .fullScreenCover(item: $playing) { video in
+                VideoPlayerView(entry: video, siblings: siblings) { next in
+                    playing = next
+                }
+            }
+            }
+        }
+    }
+
+    // Panel a la derecha de la lista: miniatura, datos y descripción
+    // completa del vídeo enfocado. Fondo liso, sin carátula de fondo.
+    @ViewBuilder var detailPanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let e = detailVideo {
+                CachedAsyncImage(url: e.thumbnailURL) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        ZStack {
+                            Color.gray.opacity(0.25)
+                            Image(systemName: "play.rectangle")
+                                .font(.system(size: 72))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(width: 592, height: 333)
+                .clipped()
+                .cornerRadius(16)
+                Text((e.name as NSString).deletingPathExtension)
+                    .font(.title2.bold())
+                    .lineLimit(3)
+                VStack(alignment: .leading, spacing: 6) {
+                    if !e.channel.isEmpty {
+                        Text(e.channel).font(.headline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let date = Self.prettyDate(e.modified) {
+                        Text(date).foregroundStyle(.secondary)
+                    }
+                    if e.serviceDuration > 0 {
+                        Text("Duración: \(Self.prettyDuration(e.serviceDuration))")
+                            .foregroundStyle(.secondary)
+                    }
+                    if e.isWatched {
+                        Text("✓ Visto").foregroundStyle(.secondary)
+                    } else if let frac = e.progressFraction {
+                        Text("▶ Vas por el \(Int(frac * 100)) %")
+                            .foregroundStyle(.secondary)
+                        ProgressView(value: frac)
+                    }
+                }
+                Divider()
+                if descriptionLoading {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Cargando descripción…")
+                            .foregroundStyle(.secondary)
+                    }
+                } else if !descriptionText.isEmpty {
+                    ScrollView {
+                        Text(descriptionText)
+                            .font(.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .focusable(true)
+                } else {
+                    Text(descriptionNote.isEmpty
+                         ? "Sin descripción junto a este vídeo."
+                         : descriptionNote)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Spacer()
+                Image(systemName: "play.rectangle")
+                    .font(.system(size: 72))
+                    .foregroundStyle(.secondary)
+                Text("Selecciona un vídeo y aquí verás su descripción.")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+        .padding(24)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(.ultraThinMaterial)
+        .cornerRadius(20)
+    }
+    static func prettyDate(_ raw: String) -> String? {
+        guard !raw.isEmpty else { return nil }
+        let inFmt = DateFormatter()
+        inFmt.locale = Locale(identifier: "en_US_POSIX")
+        inFmt.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let date = inFmt.date(from: raw) else { return raw }
+        let outFmt = DateFormatter()
+        outFmt.locale = Locale(identifier: "es_ES")
+        outFmt.dateStyle = .medium
+        outFmt.timeStyle = .none
+        return outFmt.string(from: date)
+    }
+    static func prettyDuration(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        let h = total / 3600, m = (total % 3600) / 60, sec = total % 60
+        return h > 0 ? "\(h) h \(m) min" : "\(m) min \(sec) s"
+    }
+    // Descripción del vídeo enfocado: del servicio de casa si viene de
+    // ahí; si no, el .txt/.description junto al vídeo por WebDAV.
+    func loadDescription(_ e: DavEntry) async {
+        if let cached = descriptionCache[e.id] {
+            descriptionText = cached
+            descriptionNote = ""
+            descriptionLoading = false
+            return
+        }
+        descriptionText = ""
+        descriptionNote = ""
+        descriptionLoading = true
+        // Pequeña espera: al recorrer la lista no se pide cada vídeo.
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard detailVideo?.id == e.id else { return }
+        var text = ""
+        var note = ""
+        if !e.relPath.isEmpty,
+           var comps = URLComponents(string: CleanupAPI.base + "/api/videos/description") {
+            comps.queryItems = [URLQueryItem(name: "path", value: e.relPath)]
+            if let url = comps.url,
+               let (data, resp) = try? await URLSession.shared.data(from: url) {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                if code == 200 {
+                    text = (obj?["description"] as? String) ?? ""
+                } else if code != 404 {
+                    note = (obj?["error"] as? String)
+                        ?? "No se pudo cargar la descripción."
+                }
+            } else {
+                note = "El descargador de casa no responde."
+            }
+        } else {
+            let stem = (WebDAV.absolute(e).absoluteString as NSString)
+                .deletingPathExtension
+            for suffix in [".txt", ".description"] {
+                guard let url = URL(string: stem + suffix) else { continue }
+                let req = WebDAV.request(url, method: "GET")
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
+                   let t = String(data: data, encoding: .utf8),
+                   !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    text = t.trimmingCharacters(in: .whitespacesAndNewlines)
+                    break
+                }
+            }
+        }
+        guard detailVideo?.id == e.id else { return }
+        descriptionLoading = false
+        if !text.isEmpty {
+            descriptionCache[e.id] = text
+            descriptionText = text
+        } else {
+            descriptionNote = note
+        }
+    }
+
+    @ViewBuilder func entryRow(_ e: DavEntry) -> some View {
+        if e.isDir {
+            Button("📁 \(e.name)") {
+                searchResults = []
+                path.append(e)
+                Task { await load() }
+            }
+        } else if videoExt.contains((e.name as NSString).pathExtension.lowercased()) {
+            Button {
+                if !e.relPath.isEmpty {
+                    siblings = serviceVideos.filter { $0.channel == e.channel }
+                } else {
+                    siblings = entries.filter {
+                        !$0.isDir && videoExt.contains(($0.name as NSString).pathExtension.lowercased())
+                    }
+                }
+                if !siblings.contains(e) { siblings = [e] }
+                playing = e
+            } label: {
+                HStack {
+                    Text(e.name).lineLimit(2)
+                    Spacer()
+                    if e.isWatched {
+                        Text("✓ visto").foregroundStyle(.secondary)
+                    } else if UserDefaults.standard.double(forKey: "pos:" + e.id) > 5 {
+                        Text("▶ seguir").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .focused($focusedVideoID, equals: e.id)
+        }
+    }
+    static func fold(_ text: String) -> String { PureLogic.fold(text) }
+    // Búsqueda recursiva limitada (canales y sus vídeos), sin tildes.
+    func search() async {
+        let q = VideosView.fold(query.trimmingCharacters(in: .whitespaces))
+        guard !q.isEmpty else { return }
+        searching = true; defer { searching = false }
+        if serviceVideos.isEmpty { serviceVideos = await WebDAV.serviceVideos() }
+        if !serviceVideos.isEmpty {
+            searchResults = Array(serviceVideos.filter {
+                VideosView.fold($0.name).contains(q)
+                    || VideosView.fold($0.channel).contains(q)
+            }.prefix(100))
+            detailVideo = searchResults.first
+            return
+        }
+        let all = await WebDAV.allVideos()
+        searchResults = Array(all.filter {
+            VideosView.fold($0.name).contains(q) || VideosView.fold($0.id).contains(q)
+        }.prefix(100))
+        detailVideo = searchResults.first
+    }
+    func load() async {
+        loading = true
+        if path.isEmpty {
+            // Caché primero (canales al instante), refresco detrás.
+            var cacheSavedAt: Double?
+            if serviceVideos.isEmpty,
+               let cached = AppCache.load([DavEntry].self, key: "homeVideos"),
+               !cached.value.isEmpty {
+                serviceVideos = cached.value
+                cacheSavedAt = cached.savedAt
+                loadNote = "\(serviceVideos.count) vídeos en \(channels.count) canales"
+            }
+            let fresh = await WebDAV.serviceVideos()
+            if fresh.isEmpty {
+                if let cacheSavedAt {
+                    loadNote = AppCache.staleNote(savedAt: cacheSavedAt)
+                    entries = []
+                } else {
+                    loadNote = "El descargador no responde; probando el disco directo…"
+                    entries = await WebDAV.list(currentURL)
+                }
+                ClientLog.report(tab: "Vídeos", category: "red",
+                                 message: "El descargador no responde al listar vídeos")
+            } else {
+                serviceVideos = fresh
+                AppCache.save(fresh, key: "homeVideos")
+                loadNote = "\(serviceVideos.count) vídeos en \(channels.count) canales"
+                entries = []
+            }
+            newVideos = await WebDAV.checkNews()
+        } else {
+            entries = await WebDAV.list(currentURL)
+        }
+        continueItems = SharedStore.continueItems()
+        if detailVideo == nil {
+            detailVideo = newVideos.first
+                ?? continueItems.first.flatMap { item in
+                    serviceVideos.first(where: { $0.id == item.id })
+                }
+        }
+        loading = false
+    }
+}

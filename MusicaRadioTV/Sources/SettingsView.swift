@@ -1,0 +1,225 @@
+import SwiftUI
+import AVFoundation
+import AVKit
+import UIKit
+
+struct SettingsView: View {
+    @AppStorage("focusMode") var focusMode = false
+    @AppStorage("themeMode") var themeMode = "dark"
+    @AppStorage("fontScale") var fontScale = "normal"
+    @State var diskText = ""
+    @State var backupText = ""
+    @State var backupRemoteAt: Double?
+    @State var health: [HealthComponent] = []
+    @State var healthLoading = false
+    @State var signingExpiresAt: Date?
+    @EnvironmentObject var plex: Plex
+    @EnvironmentObject var player: Player
+    @State var server = ""
+    @State var token = ""
+    @State var ytdlBase = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+    @State var davBase = UserDefaults.standard.string(forKey: "davBase") ?? ""
+    @State var davUser = UserDefaults.standard.string(forKey: "davUser") ?? ""
+    @State var davPass = UserDefaults.standard.string(forKey: "davPass") ?? ""
+    @State var iptvList = UserDefaults.standard.string(forKey: "iptvListURL") ?? ""
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Modo sin distracciones") {
+                    Toggle("Ocultar buscadores", isOn: $focusMode)
+                    Text("Oculta la pestaña Buscar y los buscadores de cada pestaña. Se quita con este mismo interruptor.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Aspecto") {
+                    Picker("Tema", selection: $themeMode) {
+                        Text("Oscuro").tag("dark")
+                        Text("Claro").tag("light")
+                        Text("Sistema").tag("system")
+                    }
+                    Picker("Tamaño de letra", selection: $fontScale) {
+                        Text("Normal").tag("normal")
+                        Text("Grande").tag("large")
+                        Text("Muy grande").tag("xlarge")
+                    }
+                }
+                Section("Estado de servicios") {
+                    Button(healthLoading ? "Comprobando…" : "Comprobar ahora") {
+                        Task { await checkHealth() }
+                    }
+                    .disabled(healthLoading)
+                    if health.isEmpty && !healthLoading {
+                        Text("Semáforo del descargador, Plex, el disco del router y el equipo 192.168.8.113.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(health) { component in
+                        HStack(spacing: 16) {
+                            Circle()
+                                .fill(component.state == .ok ? Color.green
+                                      : (component.state == .error ? Color.red : Color.gray))
+                                .frame(width: 22, height: 22)
+                            Text(component.label)
+                            Spacer()
+                            Text(component.detail).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let signingExpiresAt {
+                        Text("Firma de la app: caduca el "
+                             + signingExpiresAt.formatted(
+                                date: .abbreviated, time: .shortened))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Disco del router") {
+                    Button("Ver espacio y tamaño de vídeos") { Task { await loadDiskStats() } }
+                    if !diskText.isEmpty { Text(diskText) }
+                }
+                Section("Limpiar disco") {
+                    NavigationLink("Limpiar vistos") { WatchedCleanupView() }
+                    NavigationLink("Buscar duplicados") { DuplicatesView() }
+                    Text("Primero ves la lista y eliges; el borrado pide confirmación y solo toca la carpeta de vídeos.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Copia de configuración") {
+                    Button("Guardar copia en el descargador") { Task { await saveBackup() } }
+                    Button("Restaurar copia") { Task { await restoreBackup() } }
+                    if !backupText.isEmpty { Text(backupText).foregroundStyle(.secondary) }
+                    if let backupRemoteAt {
+                        Text("Copia en el descargador: " + Self.dateText(backupRemoteAt))
+                            .foregroundStyle(.secondary)
+                    }
+                    if let ts = UserDefaults.standard.object(
+                        forKey: SettingsBackup.lastUploadedKey) as? Double {
+                        Text("Última copia automática subida: " + Self.dateText(ts))
+                            .foregroundStyle(.secondary)
+                    }
+                    if let ts = UserDefaults.standard.object(
+                        forKey: SettingsBackup.lastRestoredKey) as? Double {
+                        Text("Restaurada automáticamente: " + Self.dateText(ts))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("La copia se sube sola al abrir y al cambiar ajustes, y se restaura sola tras reinstalar. Guarda favoritas, ver después, historial y ajustes. No incluye contraseñas ni el token de Plex.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Temporizador de apagado") {
+                    HStack {
+                        Button("No") { player.setSleep(minutes: nil) }
+                        Button("15 min") { player.setSleep(minutes: 15) }
+                        Button("30 min") { player.setSleep(minutes: 30) }
+                        Button("60 min") { player.setSleep(minutes: 60) }
+                    }
+                    if let left = player.sleepRemaining {
+                        Text("Se parará en \(left / 60):\(String(format: "%02d", left % 60))")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Descargador YouTube") {
+                    TextField("http://192.168.8.165:8090", text: $ytdlBase)
+                    Button("Guardar descargador") {
+                        UserDefaults.standard.set(ytdlBase, forKey: "ytdlBase")
+                    }
+                }
+                Section("Vídeos WebDAV (disco del router)") {
+                    TextField("http://192.168.8.1:6008/disk1_part1/Videos/Youtube/", text: $davBase)
+                    TextField("Usuario (si pide)", text: $davUser)
+                    SecureField("Contraseña (si pide)", text: $davPass)
+                    Button("Guardar WebDAV") {
+                        UserDefaults.standard.set(davBase, forKey: "davBase")
+                        UserDefaults.standard.set(davUser, forKey: "davUser")
+                        UserDefaults.standard.set(davPass, forKey: "davPass")
+                    }
+                }
+                Section("TV TDT (lista M3U)") {
+                    TextField("https://www.tdtchannels.com/lists/tv.m3u8", text: $iptvList)
+                    Button("Guardar lista TV") {
+                        UserDefaults.standard.set(iptvList, forKey: "iptvListURL")
+                    }
+                    Text("Vacío = lista TDTChannels de siempre. Los favoritos y el último canal se guardan en la app.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Plex manual") {
+                    TextField("IP del servidor, ej. 192.168.8.50", text: $server)
+                    TextField("Token (solo si no enlazaste con código)", text: $token)
+                    Button("Guardar conexión") { plex.saveManual(server: server, token: token) }
+                    if plex.connected { Text("Conectado: \(plex.serverURL)") }
+                }
+            }
+            .navigationTitle("Ajustes")
+            .task {
+                await checkHealth()
+                let remote = await SettingsBackup.fetchRemote()
+                backupRemoteAt = remote?["saved_at"] as? Double
+            }
+        }
+    }
+    func checkHealth() async {
+        healthLoading = true
+        let report = await HealthAPI.fetch(plex: plex)
+        health = report.components
+        signingExpiresAt = report.signingExpiresAt
+        healthLoading = false
+    }
+    var ytdl: String {
+        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.165:8090" : v
+    }
+    func gb(_ bytes: Double) -> String {
+        String(format: "%.1f GB", bytes / 1_000_000_000).replacingOccurrences(of: ".", with: ",")
+    }
+    func loadDiskStats() async {
+        diskText = "Consultando el disco…"
+        guard let u = URL(string: ytdl + "/api/diskstats"),
+              let (data, _) = try? await URLSession.shared.data(from: u),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            diskText = "El descargador no responde en \(ytdl)"
+            return
+        }
+        if let e = o["error"] as? String, o["videos_files"] == nil {
+            diskText = e; return
+        }
+        var lines: [String] = []
+        if let free = o["free_bytes"] as? Double {
+            lines.append("Libre: \(gb(free))")
+            if let total = o["total_bytes"] as? Double {
+                lines.append("Total: \(gb(total))")
+            }
+        }
+        if let files = o["videos_files"] as? Int, let size = o["videos_bytes"] as? Double {
+            lines.append("Carpeta de vídeos: \(files) archivos, \(gb(size))")
+        }
+        if let note = o["note"] as? String { lines.append(note) }
+        if let e = o["error"] as? String { lines.append(e) }
+        diskText = lines.isEmpty ? "Sin datos del disco." : lines.joined(separator: "\n")
+    }
+    static func dateText(_ ts: Double) -> String {
+        let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short
+        return f.string(from: Date(timeIntervalSince1970: ts))
+    }
+    func saveBackup() async {
+        backupText = "Guardando copia…"
+        if let ts = await SettingsBackup.upload() {
+            backupRemoteAt = ts
+            backupText = "Copia guardada el " + Self.dateText(ts)
+        } else {
+            backupText = "No se pudo guardar. ¿Responde el descargador en \(ytdl)?"
+            ClientLog.report(tab: "Ajustes", category: "red",
+                             message: "No se pudo guardar la copia de configuración")
+        }
+    }
+    func restoreBackup() async {
+        backupText = "Buscando copia…"
+        guard let o = await SettingsBackup.fetchRemote() else {
+            backupText = "Todavía no hay copia guardada o el descargador no responde en \(ytdl)"
+            return
+        }
+        SettingsBackup.apply(o)
+        focusMode = UserDefaults.standard.bool(forKey: "focusMode")
+        themeMode = UserDefaults.standard.string(forKey: "themeMode") ?? themeMode
+        fontScale = UserDefaults.standard.string(forKey: "fontScale") ?? fontScale
+        var when = ""
+        if let ts = o["saved_at"] as? Double {
+            backupRemoteAt = ts
+            when = " del " + Self.dateText(ts)
+        }
+        backupText = "Copia restaurada\(when). Cierra la app del todo y reábrela para verlo todo."
+    }
+}

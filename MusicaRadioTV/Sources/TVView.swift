@@ -1,0 +1,268 @@
+import SwiftUI
+import AVFoundation
+import AVKit
+import UIKit
+
+// MARK: - TV TDT
+
+enum IPTV {
+    static var listURL: String {
+        let v = UserDefaults.standard.string(forKey: "iptvListURL") ?? ""
+        return v.isEmpty ? "https://www.tdtchannels.com/lists/tv.m3u8" : v
+    }
+    static func attr(_ line: String, _ key: String) -> String {
+        PureLogic.m3uAttr(line, key)
+    }
+    static func parse(_ text: String) -> [TVChannel] {
+        PureLogic.parseM3U(text)
+    }
+    static func load() async -> [TVChannel] {
+        guard let u = URL(string: listURL) else { return [] }
+        var req = URLRequest(url: u)
+        req.setValue("MusicaRadioTV/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let text = String(data: data, encoding: .utf8) else { return [] }
+        return parse(text)
+    }
+    static func favorites() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "iptvFavorites") ?? [])
+    }
+    static func saveFavorites(_ favs: Set<String>) {
+        UserDefaults.standard.set(Array(favs), forKey: "iptvFavorites")
+    }
+}
+
+struct TVPlayerView: View {
+    let channels: [TVChannel]
+    @State var index: Int
+    @State var streamIndex = 0
+    @State var avPlayer: AVPlayer?
+    @State var notice = ""
+    @State var overlayVisible = true
+    @State var hideTask: Task<Void, Never>?
+    @Environment(\.dismiss) var dismiss
+    var channel: TVChannel? { channels[safe: index] }
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let avPlayer {
+                CleanPlayerView(player: avPlayer).ignoresSafeArea()
+                    .focusable(true)
+                    .onMoveCommand { direction in
+                        showOverlay()
+                        switch direction {
+                        case .left: change(-1)
+                        case .right: change(1)
+                        default: break
+                        }
+                    }
+                    .onPlayPauseCommand {
+                        showOverlay()
+                        if avPlayer.timeControlStatus == .playing { avPlayer.pause() } else { avPlayer.play() }
+                    }
+            }
+            VStack {
+                HStack {
+                    if let ch = channel {
+                        VStack(alignment: .leading) {
+                            Text(ch.name).font(.title2).foregroundStyle(.white)
+                            Text("◀ ▶ cambiar de canal · \(index + 1) de \(channels.count)")
+                                .foregroundStyle(.white.opacity(0.8))
+                            if !notice.isEmpty {
+                                Text(notice).foregroundStyle(.yellow)
+                            }
+                        }
+                        .padding(14).background(Color.black.opacity(0.6)).cornerRadius(10)
+                    }
+                    Spacer()
+                }
+                Spacer()
+                if let ch = channel, ch.streams.count > 1 {
+                    HStack {
+                        Spacer()
+                        Button("Otra señal (\(streamIndex + 1)/\(ch.streams.count))") {
+                            streamIndex = (streamIndex + 1) % ch.streams.count
+                            start()
+                        }
+                    }
+                }
+            }.padding(40)
+            .opacity(overlayVisible ? 1 : 0)
+            .allowsHitTesting(overlayVisible)
+        }
+        .onAppear { start(); showOverlay() }
+        .onDisappear { hideTask?.cancel(); avPlayer?.pause() }
+        .onExitCommand { dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
+            avPlayer?.pause(); dismiss()
+        }
+    }
+    func showOverlay() {
+        overlayVisible = true
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            if !Task.isCancelled { overlayVisible = false }
+        }
+    }
+    func change(_ delta: Int) {
+        showOverlay()
+        guard !channels.isEmpty else { return }
+        index = (index + delta + channels.count) % channels.count
+        streamIndex = 0
+        start()
+    }
+    func start() {
+        guard let ch = channel, let s = ch.streams[safe: streamIndex],
+              let u = URL(string: s) else { return }
+        UserDefaults.standard.set(ch.id, forKey: "lastTVChannel")
+        notice = ""
+        let p = AVPlayer(url: u)
+        avPlayer = p
+        p.play()
+        // Si en 8 s no está reproduciendo, avisar y probar la siguiente señal.
+        let expected = ch.id
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            guard channel?.id == expected, let p = avPlayer,
+                  p.timeControlStatus != .playing else { return }
+            if streamIndex + 1 < ch.streams.count {
+                streamIndex += 1
+                notice = "Probando otra señal…"
+                start()
+            } else {
+                notice = "Este canal no responde ahora mismo"
+                ClientLog.report(tab: "TV", category: "reproduccion",
+                                 message: "Canal TDT sin respuesta: " + ch.name)
+            }
+        }
+    }
+}
+
+struct TVView: View {
+    @AppStorage("focusMode") var focusMode = false
+    @State var channels: [TVChannel] = []
+    @State var favorites: Set<String> = IPTV.favorites()
+    @State var epg: [String: [String: String]] = [:]
+    @State var loading = false
+    @State var status = ""
+    @State var query = ""
+    @State var playingIndex: Int?
+    var base: String {
+        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.165:8090" : v
+    }
+    var visible: [TVChannel] {
+        let q = VideosView.fold(query.trimmingCharacters(in: .whitespaces))
+        guard !q.isEmpty else { return channels }
+        return channels.filter { VideosView.fold($0.name).contains(q) }
+    }
+    var groups: [(String, [TVChannel])] {
+        var order: [String] = []
+        var map: [String: [TVChannel]] = [:]
+        for ch in visible {
+            let g = ch.group.isEmpty ? "Otros" : ch.group
+            if map[g] == nil { order.append(g) }
+            map[g, default: []].append(ch)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                if loading { Text("Cargando canales TDT…") }
+                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                if !focusMode {
+                    Section("Buscar canal") {
+                        TextField("Nombre del canal", text: $query)
+                    }
+                }
+                let favs = visible.filter { favorites.contains($0.id) }
+                if !favs.isEmpty {
+                    Section("★ Favoritos") {
+                        ForEach(favs) { ch in channelRow(ch) }
+                    }
+                }
+                ForEach(groups, id: \.0) { group, list in
+                    Section(group) {
+                        ForEach(list) { ch in channelRow(ch) }
+                    }
+                }
+            }
+            .navigationTitle("TV TDT")
+            .task { await load() }
+            .toolbar { Button("Recargar") { Task { await load() } } }
+            .fullScreenCover(isPresented: Binding(
+                get: { playingIndex != nil },
+                set: { if !$0 { playingIndex = nil } })) {
+                if let i = playingIndex {
+                    TVPlayerView(channels: visible, index: i)
+                }
+            }
+        }
+    }
+    @ViewBuilder func channelRow(_ ch: TVChannel) -> some View {
+        let now = epg[ch.tvgId]?["now"] ?? ""
+        let next = epg[ch.tvgId]?["next"] ?? ""
+        let last = UserDefaults.standard.string(forKey: "lastTVChannel") == ch.id
+        HStack(spacing: 16) {
+            if let u = URL(string: ch.logo), !ch.logo.isEmpty {
+                CachedAsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
+                    .frame(width: 72, height: 72).cornerRadius(8)
+            }
+            Button {
+                playingIndex = visible.firstIndex(of: ch)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text((last ? "▶ " : "") + ch.name).font(.headline)
+                    if !now.isEmpty {
+                        Text("Ahora: \(now)").foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    if !next.isEmpty {
+                        Text("Después: \(next)").foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            Spacer()
+            Button(favorites.contains(ch.id) ? "★" : "☆") {
+                if favorites.contains(ch.id) { favorites.remove(ch.id) }
+                else { favorites.insert(ch.id) }
+                IPTV.saveFavorites(favorites)
+            }
+        }
+        .listRowBackground(Color.primary.opacity(0.07))
+    }
+    func load() async {
+        loading = true
+        var cacheSavedAt: Double?
+        if channels.isEmpty,
+           let cached = AppCache.load([TVChannel].self, key: "tvChannels"),
+           !cached.value.isEmpty {
+            channels = cached.value
+            cacheSavedAt = cached.savedAt
+        }
+        let fresh = await IPTV.load()
+        if !fresh.isEmpty {
+            channels = fresh
+            AppCache.save(fresh, key: "tvChannels")
+        }
+        loading = false
+        if fresh.isEmpty, let cacheSavedAt {
+            status = AppCache.staleNote(savedAt: cacheSavedAt)
+            ClientLog.report(tab: "TV", category: "red",
+                             message: "No se pudo cargar la lista TDT; mostrando caché")
+        } else {
+            status = channels.isEmpty
+                ? "No se pudo cargar la lista TDT. Revisa la URL en Ajustes."
+                : "\(channels.count) canales · flechas ◀ ▶ cambian de canal al ver"
+        }
+        // EPG (ahora/después) vía el servicio de casa, que descomprime el XML.
+        if let u = URL(string: base + "/api/epg"),
+           let (data, resp) = try? await URLSession.shared.data(from: u),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String: String]] {
+            epg = obj
+        }
+    }
+}

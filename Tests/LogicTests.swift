@@ -1,0 +1,119 @@
+import XCTest
+
+// Tests de la lógica pura (PureLogic.swift) en un target macOS sin firma:
+// el target tvOS sin firmar no puede ejecutar tests en el simulador de
+// GitHub Actions, pero esta lógica es la misma que usa la app.
+final class LogicTests: XCTestCase {
+
+    func testFoldQuitaTildesYMayusculas() {
+        XCTAssertEqual(PureLogic.fold("Vídeo Ñandú"), "video nandu")
+        XCTAssertTrue(PureLogic.fold("Capitán Trueno").contains(
+            PureLogic.fold("capitan")))
+    }
+
+    func testNormalizedDescargas() {
+        XCTAssertEqual(PureLogic.normalized("Película"), "pelicula")
+    }
+
+    func testServiceBase() {
+        let fallback = "http://192.168.8.165:8090"
+        XCTAssertEqual(PureLogic.serviceBase(raw: nil, fallback: fallback), fallback)
+        XCTAssertEqual(PureLogic.serviceBase(raw: "", fallback: fallback), fallback)
+        XCTAssertEqual(PureLogic.serviceBase(raw: "192.168.8.165:8090/", fallback: fallback),
+                       "http://192.168.8.165:8090")
+        XCTAssertEqual(PureLogic.serviceBase(raw: "http://casa:8090///", fallback: fallback),
+                       "http://casa:8090")
+    }
+
+    func testParseCuesSRT() {
+        let srt = """
+        1
+        00:00:01,500 --> 00:00:03,000
+        Hola
+
+        2
+        00:01:02,000 --> 00:01:04,250
+        Segunda línea
+        continúa
+        """
+        let cues = PureLogic.parseCues(srt)
+        XCTAssertEqual(cues.count, 2)
+        XCTAssertEqual(cues[0].start, 1.5, accuracy: 0.001)
+        XCTAssertEqual(cues[0].end, 3.0, accuracy: 0.001)
+        XCTAssertEqual(cues[0].text, "Hola")
+        XCTAssertEqual(cues[1].start, 62.0, accuracy: 0.001)
+        XCTAssertTrue(cues[1].text.contains("Segunda"))
+    }
+
+    func testParseTime() {
+        XCTAssertEqual(PureLogic.parseTime("01:02:03,500"), 3723.5, accuracy: 0.001)
+        XCTAssertEqual(PureLogic.parseTime("02:30.000"), 150, accuracy: 0.001)
+    }
+
+    func testParseM3UAgrupaSenales() {
+        let m3u = """
+        #EXTM3U
+        #EXTINF:-1 tvg-id="la1" tvg-logo="http://x/la1.png" group-title="General",La 1
+        http://ejemplo/la1.m3u8
+        #EXTINF:-1 tvg-id="la1" tvg-logo="" group-title="General",La 1
+        http://ejemplo/la1-alt.m3u8
+        #EXTINF:-1 group-title="Deporte",Teledeporte
+        http://ejemplo/tdp.m3u8
+        """
+        let channels = PureLogic.parseM3U(m3u)
+        XCTAssertEqual(channels.count, 2)
+        XCTAssertEqual(channels[0].name, "La 1")
+        XCTAssertEqual(channels[0].group, "General")
+        XCTAssertEqual(channels[0].streams.count, 2)
+        XCTAssertEqual(channels[1].name, "Teledeporte")
+    }
+
+    func testBackupAction() {
+        // Reinstalación sin ajustes locales: restaurar.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: false,
+                                              localUpdatedAt: nil,
+                                              remoteSavedAt: 100), .restore)
+        // Sin ajustes ni copia: nada.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: false,
+                                              localUpdatedAt: nil,
+                                              remoteSavedAt: nil), .none)
+        // Local más nuevo que la copia: subir.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: true,
+                                              localUpdatedAt: 200,
+                                              remoteSavedAt: 100), .upload)
+        // Copia más nueva que lo local: no pisar nada.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: true,
+                                              localUpdatedAt: 100,
+                                              remoteSavedAt: 200), .none)
+        // Con ajustes y sin copia en el servicio: subir.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: true,
+                                              localUpdatedAt: nil,
+                                              remoteSavedAt: nil), .upload)
+    }
+
+    func testSanitizeLogMessage() {
+        let dirty = "fallo token=abc123 en http://casa:8090/api/x?clave=secreta&y=1"
+        let clean = PureLogic.sanitizeLogMessage(dirty)
+        XCTAssertFalse(clean.contains("abc123"))
+        XCTAssertFalse(clean.contains("secreta"))
+        XCTAssertTrue(clean.contains("http://casa:8090/api/x"))
+        XCTAssertLessThanOrEqual(
+            PureLogic.sanitizeLogMessage(String(repeating: "a", count: 900)).count, 500)
+    }
+
+    func testShouldSendLog() {
+        XCTAssertTrue(PureLogic.shouldSendLog(now: 1000, lastSameAt: nil,
+                                              sentInLastMinute: 0))
+        XCTAssertFalse(PureLogic.shouldSendLog(now: 1030, lastSameAt: 1000,
+                                               sentInLastMinute: 1))
+        XCTAssertTrue(PureLogic.shouldSendLog(now: 1061, lastSameAt: 1000,
+                                              sentInLastMinute: 1))
+        XCTAssertFalse(PureLogic.shouldSendLog(now: 2000, lastSameAt: nil,
+                                               sentInLastMinute: 20))
+    }
+
+    func testCacheIsStale() {
+        XCTAssertFalse(PureLogic.cacheIsStale(savedAt: 100, now: 150, maxAge: 100))
+        XCTAssertTrue(PureLogic.cacheIsStale(savedAt: 100, now: 250, maxAge: 100))
+    }
+}

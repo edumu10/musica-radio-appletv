@@ -4,8 +4,43 @@ on:
   push:
     branches: [main]
 jobs:
+  service-tests:
+    name: Tests del servicio (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Ejecutar pytest del servicio si está en el repo
+        run: |
+          if [ -d service/tests ]; then
+            python -m pip install --upgrade pip pytest
+            if [ -f service/requirements.txt ]; then
+              python -m pip install -r service/requirements.txt
+            fi
+            cd service && python -m pytest tests -q
+          else
+            echo "Sin service/tests en el repo todavía: job preparado, nada que ejecutar."
+          fi
+  logic-tests:
+    name: Tests Swift de lógica pura (macOS)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+      - name: Generar proyecto Xcode
+        run: xcodegen generate
+      - name: Ejecutar tests de lógica sin firma
+        run: |
+          xcodebuild -project MusicaRadioTV.xcodeproj -scheme LogicTests \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" test
   build:
-    runs-on: macos-latest
+    needs: [service-tests, logic-tests]
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
       - name: Instalar XcodeGen
