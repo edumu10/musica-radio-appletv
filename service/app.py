@@ -1697,28 +1697,251 @@ def api_videos_delete():
     return jsonify({'configured': True, 'deleted': deleted, 'failed': failed, 'freed_bytes': freed})
 
 
-CACHE = '/tmp/ytcache'
+CACHE = os.environ.get('PLAY_CACHE_DIR', '/tmp/ytcache')
 os.makedirs(CACHE, exist_ok=True)
+PLAY_STATE = {}
+PLAY_LOCK = threading.Lock()
+PLAY_CACHE_MAX = int(os.environ.get('PLAY_CACHE_MAX_BYTES', str(3*1024**3)))
+VID_RE = re.compile(r'^[A-Za-z0-9_-]{6,20}$')
+
+def _play_file(vid):
+    return os.path.join(CACHE, vid + '.mp4')
+
+def _play_status(vid):
+    f = _play_file(vid)
+    if os.path.exists(f) and os.path.getsize(f) > 100000:
+        st = PLAY_STATE.get(vid, {})
+        return {'id': vid, 'status': 'ready', 'progress': 100,
+                'size': os.path.getsize(f), 'cached': True,
+                'prepare_seconds': st.get('prepare_seconds'),
+                'elapsed_seconds': st.get('prepare_seconds')}
+    st = PLAY_STATE.get(vid)
+    if not st:
+        return {'id': vid, 'status': 'idle', 'progress': 0, 'cached': False}
+    out = {'id': vid, 'status': st.get('status', 'preparing'),
+           'progress': st.get('progress', 0), 'cached': False,
+           'elapsed_seconds': round(time.time() - st['started_at'], 1)
+           if st.get('started_at') else None}
+    if st.get('error'): out['error'] = st['error']
+    if st.get('prepare_seconds') is not None:
+        out['prepare_seconds'] = st['prepare_seconds']
+    return out
+
+def _evict_play_cache(keep=None):
+    try:
+        files = []
+        total = 0
+        for name in os.listdir(CACHE):
+            fp = os.path.join(CACHE, name)
+            if not os.path.isfile(fp): continue
+            sz = os.path.getsize(fp); total += sz
+            files.append((os.path.getmtime(fp), fp, sz))
+        if total <= PLAY_CACHE_MAX: return
+        for _, fp, sz in sorted(files):
+            if total <= PLAY_CACHE_MAX: break
+            if keep and os.path.abspath(fp) == os.path.abspath(keep): continue
+            vid = os.path.splitext(os.path.basename(fp))[0]
+            if PLAY_STATE.get(vid, {}).get('status') == 'preparing': continue
+            try:
+                os.remove(fp); total -= sz
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+def prepare_play(vid):
+    """Prepara (descarga a caché H.264/AAC) un vídeo para streaming.
+    Idempotente: si ya está listo o preparándose no duplica trabajo."""
+    if not VID_RE.match(vid or ''):
+        return {'id': vid, 'status': 'error', 'error': 'id no válido'}
+    st = _play_status(vid)
+    if st['status'] in ('ready', 'preparing'):
+        return st
+    with PLAY_LOCK:
+        st = _play_status(vid)
+        if st['status'] in ('ready', 'preparing'):
+            return st
+        PLAY_STATE[vid] = {'status': 'preparing', 'progress': 0,
+                           'started_at': time.time()}
+    def hook(d):
+        if d.get('status') == 'downloading':
+            total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
+            done = d.get('downloaded_bytes') or 0
+            if total:
+                PLAY_STATE[vid]['progress'] = min(99, int(done * 100 / total))
+        elif d.get('status') == 'finished':
+            PLAY_STATE[vid]['progress'] = 99
+    def dl():
+        started = PLAY_STATE[vid]['started_at']
+        try:
+            # tv_embedded extrae en ~4 s con H.264 hasta 1080p; el
+            # cliente por defecto tarda ~18 s. Si falla, reserva normal.
+            base_opts = {'quiet': True, 'no_warnings': True,
+                    'outtmpl': CACHE + '/%(id)s.%(ext)s',
+                    'format': 'bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/best[height<=1080][vcodec^=avc1]/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]',
+                    'merge_output_format': 'mp4', 'progress_hooks': [hook],
+                    'concurrent_fragment_downloads': 8}
+            last = None
+            for client in (['tv_embedded'], None):
+                opts = dict(base_opts)
+                if client:
+                    opts['extractor_args'] = {'youtube': {'player_client': client}}
+                try:
+                    with yt_dlp.YoutubeDL(opts) as y:
+                        y.extract_info(f'https://www.youtube.com/watch?v={vid}',
+                                       download=True)
+                    last = None
+                    break
+                except Exception as ex:
+                    last = ex
+            if last is not None:
+                raise last
+            if not (os.path.exists(_play_file(vid)) and os.path.getsize(_play_file(vid)) > 100000):
+                raise RuntimeError('la preparación no dejó archivo reproducible')
+            PLAY_STATE[vid].update(status='ready', progress=100,
+                                   prepare_seconds=round(time.time() - started, 1))
+            _evict_play_cache(keep=_play_file(vid))
+        except Exception as ex:
+            PLAY_STATE[vid].update(status='error', error=str(ex)[:200],
+                                   prepare_seconds=round(time.time() - started, 1))
+    threading.Thread(target=dl, daemon=True).start()
+    return _play_status(vid)
+
+@app.route('/api/play/prepare', methods=['POST'])
+def play_prepare():
+    body = request.get_json(silent=True) or {}
+    ids = body.get('ids') or ([body['id']] if body.get('id') else [])
+    if not isinstance(ids, list) or not ids:
+        return jsonify({'error': 'Falta ids: [id, ...]'}), 400
+    items = [prepare_play(str(v)) for v in ids[:10]]
+    code = 200 if all(i['status'] == 'ready' for i in items) else 202
+    return jsonify({'items': items}), code
+
+@app.route('/api/play/<vid>/status')
+def play_status(vid):
+    if not VID_RE.match(vid or ''):
+        return jsonify({'error': 'id no válido'}), 400
+    return jsonify(_play_status(vid))
+
 @app.route('/api/play/<vid>')
 def play(vid):
-    f = os.path.join(CACHE, vid + '.mp4')
+    if not VID_RE.match(vid or ''):
+        return jsonify({'error': 'id no válido'}), 400
+    f = _play_file(vid)
     if os.path.exists(f) and os.path.getsize(f) > 100000:
         return send_file(f, mimetype='video/mp4', conditional=True)
-    job_id = 'play-' + vid
-    if job_id not in JOBS or JOBS[job_id]['status'] == 'error':
-        JOBS[job_id] = {'id': job_id, 'status': 'preparando', 'progress': 0, 'title': ''}
-        def dl():
-            try:
-                opts = {'quiet': True, 'no_warnings': True, 'outtmpl': CACHE + '/%(id)s.%(ext)s',
-                        'format': 'bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/best[height<=1080][vcodec^=avc1]/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]',
-                        'merge_output_format': 'mp4'}
-                with yt_dlp.YoutubeDL(opts) as y:
-                    y.extract_info(f'https://www.youtube.com/watch?v={vid}', download=True)
-                JOBS[job_id]['status'] = 'listo'
-            except Exception as ex:
-                JOBS[job_id].update(status='error', error=str(ex)[:200])
-        threading.Thread(target=dl, daemon=True).start()
-    return jsonify({'status': JOBS[job_id]['status']}), 202
+    st = prepare_play(vid)
+    return jsonify(st), 202 if st['status'] != 'error' else 502
+
+# --- Shorts de YouTube: verticales cortos para pasar con flechas ---
+SHORTS_CACHE = {}
+@app.route('/api/youtube/shorts')
+def youtube_shorts():
+    q = (request.args.get('q') or '').strip()
+    try:
+        limit = max(1, min(30, int(request.args.get('limit') or 20)))
+    except ValueError:
+        limit = 20
+    key = (q.lower(), limit)
+    hit = SHORTS_CACHE.get(key)
+    if hit and time.time() - hit[0] < 600:
+        return jsonify(hit[1])
+    query = f'{q} #shorts' if q else '#shorts'
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True})) as y:
+            info = y.extract_info(f'ytsearch{limit*3}:{query}', download=False)
+        out = []
+        for e in info.get('entries') or []:
+            if not e or not e.get('id'): continue
+            dur = e.get('duration') or 0
+            if dur and dur > 180: continue
+            w, h = e.get('width') or 0, e.get('height') or 0
+            if w and h and w > h: continue
+            out.append({'id': e['id'], 'title': e.get('title') or '?',
+                        'channel': e.get('channel') or e.get('uploader') or '',
+                        'channel_id': e.get('channel_id') or '',
+                        'duration': dur, 'width': w, 'height': h,
+                        'is_short': True,
+                        'thumbnail': f"https://i.ytimg.com/vi/{e['id']}/hqdefault.jpg"})
+            if len(out) >= limit: break
+        SHORTS_CACHE[key] = (time.time(), out)
+        return jsonify(out)
+    except Exception as ex:
+        return jsonify({'error': str(ex)[:300]}), 502
+
+# --- Letra sincronizada (LRCLIB, API pública sin clave) ---
+LYRICS_CACHE = {}
+LRC_RE = re.compile(r'\[(\d+):(\d+(?:[.,]\d+)?)\]\s*(.*)')
+def parse_lrc(text):
+    lines = []
+    for raw in (text or '').splitlines():
+        m = LRC_RE.match(raw.strip())
+        if not m: continue
+        t = int(m.group(1)) * 60 + float(m.group(2).replace(',', '.'))
+        lines.append({'time': round(t, 2), 'text': m.group(3).strip()})
+    lines.sort(key=lambda x: x['time'])
+    return lines
+
+def _lrclib_get(path, params):
+    url = 'https://lrclib.net/api/' + path + '?' + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={
+        'User-Agent': 'MusicaRadioTV/0.6 (app tvOS de casa)'})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.loads(r.read().decode())
+
+@app.route('/api/lyrics')
+def api_lyrics():
+    artist = (request.args.get('artist') or '').strip()
+    title = (request.args.get('title') or '').strip()
+    album = (request.args.get('album') or '').strip()
+    try:
+        duration = int(float(request.args.get('duration') or 0))
+    except ValueError:
+        duration = 0
+    if not title:
+        return jsonify({'error': 'Falta title'}), 400
+    key = (artist.lower(), title.lower(), album.lower(), duration)
+    hit = LYRICS_CACHE.get(key)
+    if hit and time.time() - hit[0] < 86400:
+        return jsonify(hit[1])
+    rec = None
+    try:
+        params = {'track_name': title}
+        if artist: params['artist_name'] = artist
+        if album: params['album_name'] = album
+        if duration: params['duration'] = duration
+        try:
+            rec = _lrclib_get('get', params)
+        except Exception:
+            rec = None
+        if not rec:
+            found = _lrclib_get('search', {'track_name': title,
+                                           'artist_name': artist} if artist
+                                else {'track_name': title})
+            if isinstance(found, list) and found:
+                def score(r):
+                    s = 0
+                    if r.get('syncedLyrics'): s -= 1000
+                    if duration and r.get('duration'):
+                        s += abs(r['duration'] - duration)
+                    return s
+                rec = sorted(found, key=score)[0]
+    except Exception as ex:
+        return jsonify({'error': 'LRCLIB no responde: ' + str(ex)[:200]}), 502
+    if not rec:
+        out = {'found': False, 'synced': False, 'lines': [], 'plain': ''}
+        LYRICS_CACHE[key] = (time.time(), out)
+        return jsonify(out)
+    lines = parse_lrc(rec.get('syncedLyrics') or '')
+    plain = rec.get('plainLyrics') or '\n'.join(l['text'] for l in lines)
+    out = {'found': bool(lines or plain), 'synced': bool(lines),
+           'lines': lines, 'plain': plain, 'source': 'lrclib',
+           'artist': rec.get('artistName') or artist,
+           'title': rec.get('trackName') or title,
+           'album': rec.get('albumName') or album,
+           'duration': rec.get('duration') or duration}
+    LYRICS_CACHE[key] = (time.time(), out)
+    return jsonify(out)
 
 
 # --- Comentarios y subtítulos de YouTube para la ficha/streaming ---
