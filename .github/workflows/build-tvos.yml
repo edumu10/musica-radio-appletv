@@ -47,6 +47,13 @@ jobs:
         run: brew install xcodegen
       - name: Generar proyecto Xcode
         run: xcodegen generate
+      - name: Asegurar SDK de tvOS
+        run: |
+          xcodebuild -version
+          if ! xcodebuild -showsdks | grep -q appletvos; then
+            echo "Falta el SDK de tvOS en este Xcode: descargándolo…"
+            xcodebuild -downloadPlatform tvOS
+          fi
       - name: Compilar sin firma
         run: |
           xcodebuild -project MusicaRadioTV.xcodeproj -scheme MusicaRadioTV \
@@ -62,4 +69,5 @@ jobs:
         with:
           name: MusicaRadioTV-unsigned-ipa
           path: MusicaRadioTV-unsigned.ipa
+          if-no-files-found: error
           retention-days: 14
