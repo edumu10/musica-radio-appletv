@@ -3011,6 +3011,37 @@ struct VideoPlayerView: View {
     }
 }
 
+
+extension VideoPlayerView {
+    static func parseCuesStatic(_ text: String) -> [Cue] {
+        var result: [Cue] = []
+        func parseTime(_ s: String) -> Double {
+            let clean = s.trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: ",", with: ".")
+                .split(separator: " ").first.map(String.init) ?? "0"
+            let parts = clean.split(separator: ":").compactMap { Double($0) }
+            if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
+            if parts.count == 2 { return parts[0] * 60 + parts[1] }
+            return parts.first ?? 0
+        }
+        let blocks = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n\n")
+        for block in blocks {
+            let lines = block.split(separator: "\n").map(String.init)
+            guard let timing = lines.first(where: { $0.contains("-->") }) else { continue }
+            let parts = timing.components(separatedBy: "-->")
+            guard parts.count == 2 else { continue }
+            let body = lines.filter { !$0.contains("-->") && Int($0) == nil }
+                .joined(separator: "\n")
+            if !body.isEmpty {
+                result.append(Cue(start: parseTime(parts[0]),
+                                  end: parseTime(parts[1]), text: body))
+            }
+        }
+        return result
+    }
+}
+
 // MARK: - Limpiar vistos y duplicados (borrado solo tras lista y confirmación)
 
 enum CleanupAPI {
@@ -3831,6 +3862,9 @@ struct YTPlayerView: View {
     @State var observer: Any?
     @State var seconds: Double = 0
     @State var failed = ""
+    @State var cues: [Cue] = []
+    @State var subLang: String = UserDefaults.standard.string(forKey: "subtitleLang") ?? "es"
+    @State var showCC = false
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -3858,6 +3892,36 @@ struct YTPlayerView: View {
                         if player.timeControlStatus == .playing { player.pause() } else { player.play() }
                     }
             }
+            if subLang != "off",
+               let cue = cues.first(where: { seconds >= $0.start && seconds <= $0.end }) {
+                VStack { Spacer()
+                    Text(cue.text)
+                        .font(.system(size: 34, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                        .padding(12).background(Color.black.opacity(0.7)).cornerRadius(8)
+                }.padding(.bottom, 90)
+            }
+            if showCC {
+                VStack(spacing: 18) {
+                    Text("Subtítulos").font(.title2.bold()).foregroundStyle(.white)
+                    Button(subLang == "off" ? "✓ Desactivados" : "Desactivados") { selectCC("off") }
+                    Button(subLang == "es" ? "✓ Español" : "Español") { selectCC("es") }
+                    Button(subLang == "en" ? "✓ English" : "English") { selectCC("en") }
+                    Button("Cerrar") { showCC = false }
+                }
+                .padding(40).background(Color.black.opacity(0.85)).cornerRadius(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onExitCommand { showCC = false }
+            }
+            VStack {
+                HStack { Spacer()
+                    Button(subLang == "off" ? "CC" : "CC \(subLang.uppercased())") {
+                        showCC = true
+                    }
+                }
+                Spacer()
+            }.padding(40)
             if !notice.isEmpty {
                 VStack { Spacer()
                     Text(notice).font(.headline).padding()
@@ -3871,7 +3935,30 @@ struct YTPlayerView: View {
             player?.pause()
         }
     }
+    func selectCC(_ lang: String) {
+        subLang = lang
+        UserDefaults.standard.set(lang, forKey: "subtitleLang")
+        showCC = false
+        Task { await loadCC() }
+    }
+    func loadCC() async {
+        if subLang == "off" { cues = []; return }
+        guard let u = URL(string: base + "/api/youtube/subtitles/" + videoId
+                          + "?lang=" + subLang) else { return }
+        var req = URLRequest(url: u); req.timeoutInterval = 60
+        if let (data, resp) = try? await URLSession.shared.data(for: req),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let text = String(data: data, encoding: .utf8) {
+            cues = VideoPlayerView.parseCuesStatic(text)
+            if cues.isEmpty { notice = "Sin subtítulos en \(subLang.uppercased())" }
+        } else {
+            cues = []
+            notice = "Sin subtítulos en \(subLang.uppercased()) para este vídeo"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { notice = "" }
+        }
+    }
     func start() {
+        Task { await loadCC() }
         let p = AVPlayer(url: url)
         player = p
         p.play()
@@ -3906,6 +3993,72 @@ struct YTPlayerView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { notice = "" }
                 break
             }
+        }
+    }
+}
+
+
+struct YTCommentsView: View {
+    let result: YTResult
+    let base: String
+    @State var comments: [(author: String, text: String, likes: Int, time: String)] = []
+    @State var status = "Cargando comentarios…"
+    var body: some View {
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    AsyncImage(url: URL(string: result.thumbnail)) { $0.resizable() }
+                        placeholder: { Color.gray }
+                        .frame(width: 240, height: 135).cornerRadius(12)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(result.title).font(.headline)
+                        Text(result.channel).foregroundStyle(.secondary)
+                        Text(status).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section("Comentarios") {
+                ForEach(Array(comments.enumerated()), id: \.offset) { _, c in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            Text(c.author).font(.headline)
+                            Text("♥ \(c.likes)").foregroundStyle(.secondary)
+                            if !c.time.isEmpty {
+                                Text(c.time).foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(c.text)
+                    }
+                    .listRowBackground(Color.primary.opacity(0.07))
+                }
+            }
+        }
+        .navigationTitle("Comentarios")
+        .task { await load() }
+    }
+    func load() async {
+        guard let u = URL(string: base + "/api/youtube/comments/" + result.id) else { return }
+        var req = URLRequest(url: u); req.timeoutInterval = 120
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = obj["comments"] as? [[String: Any]] else {
+                status = "Sin comentarios (HTTP \(code))."
+                return
+            }
+            comments = rows.compactMap { r in
+                guard let text = r["text"] as? String, !text.isEmpty else { return nil }
+                return (author: r["author"] as? String ?? "?",
+                        text: text,
+                        likes: r["likes"] as? Int ?? 0,
+                        time: r["time"] as? String ?? "")
+            }
+            status = comments.isEmpty ? "Este vídeo no tiene comentarios."
+                                       : "\(comments.count) comentarios"
+        } catch {
+            status = "El descargador no responde: \(error.localizedDescription)"
         }
     }
 }
@@ -3995,6 +4148,9 @@ struct YouTubeView: View {
                             resultHeader(r)
                                 .listRowBackground(Color.primary.opacity(0.07))
                             Button("▶ Ver") { Task { await play(r) } }
+                            NavigationLink { YTCommentsView(result: r, base: base) } label: {
+                                Text("💬 Comentarios")
+                            }
                             Button("⬇ Descargar") {
                                 Task { await download(url: nil, key: r.id, title: r.title) }
                             }
@@ -4038,6 +4194,9 @@ struct YouTubeView: View {
         resultHeader(r)
             .listRowBackground(Color.primary.opacity(0.07))
         Button("▶ Ver") { Task { await play(r) } }
+        NavigationLink { YTCommentsView(result: r, base: base) } label: {
+            Text("💬 Comentarios")
+        }
         Button("⬇ Descargar") { Task { await download(url: nil, key: r.id, title: r.title) } }
         Button("🎵 Audio") { Task { await download(url: nil, key: r.id, title: r.title, audio: true) } }
         Button("🕐 Después") {
