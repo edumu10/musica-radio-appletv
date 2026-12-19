@@ -20,6 +20,8 @@ struct PlexItem: Identifiable, Hashable, Codable {
     let durationMs: Int
     var artist: String = ""
     var album: String = ""
+    var year: Int = 0
+    var index: Int = 0      // número de pista en el álbum
 }
 
 struct QueueItem: Identifiable, Hashable {
@@ -72,7 +74,7 @@ enum RepeatMode: String, CaseIterable {
     }
 }
 
-// MARK: - Datos compartidos con la extensión Top Shelf
+// MARK: - «Continuar viendo» (local)
 
 struct ContinueItem: Codable, Identifiable, Hashable {
     var id: String        // href del vídeo
@@ -83,7 +85,6 @@ struct ContinueItem: Codable, Identifiable, Hashable {
 }
 
 enum SharedStore {
-    static let suite = "group.es.edumu.musicaradiotv"
     static func continueItems() -> [ContinueItem] {
         guard let d = UserDefaults.standard.data(forKey: "continueItems"),
               let items = try? JSONDecoder().decode([ContinueItem].self, from: d)
@@ -104,18 +105,9 @@ enum SharedStore {
         UserDefaults.standard.set(try? JSONEncoder().encode(items), forKey: "continueItems")
         writeTopShelf()
     }
-    // JSON en el contenedor compartido para la extensión Top Shelf.
-    static func writeTopShelf() {
-        let defaults = UserDefaults(suiteName: suite)
-        let stations = RadioView.load().filter { $0.favorite }
-            .map { ["name": $0.name, "url": $0.url] }
-        let videos = continueItems().prefix(10)
-            .map { ["name": $0.name, "id": $0.id] }
-        let payload: [String: Any] = ["favorites": stations, "continue": Array(videos)]
-        if let data = try? JSONSerialization.data(withJSONObject: payload) {
-            defaults?.set(data, forKey: "topShelf")
-        }
-    }
+    // La extensión Top Shelf y el App Group se retiraron (la firma
+    // gratuita los rechaza). Se deja la función vacía por compatibilidad.
+    static func writeTopShelf() {}
 }
 
 // MARK: - Vídeos YouTube del disco del router (WebDAV)
