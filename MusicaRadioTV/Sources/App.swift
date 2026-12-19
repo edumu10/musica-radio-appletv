@@ -94,7 +94,7 @@ struct ContentView: View {
         }
         .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
         .dynamicTypeSize(fontScale == "xlarge" ? .xxLarge : (fontScale == "large" ? .xLarge : .large))
-        .onPlayPauseCommand { player.toggle() }
+        .onPlayPauseCommand { if !player.pausedByVideo { player.toggle() } }
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .fullScreenCover(isPresented: $showQueue) {
             QueueView { showQueue = false }
@@ -150,6 +150,7 @@ struct ContentView: View {
                 Button("Letra") { showLyrics = true }
             }
             Button("Reproductor") { showNowPlaying = true }
+            Button("⏹ Parar") { player.stop() }
         }
         .padding(.horizontal, 32)
         .frame(height: 104)
