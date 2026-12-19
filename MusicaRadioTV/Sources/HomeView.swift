@@ -185,19 +185,20 @@ struct HomeView: View {
                 .padding(.horizontal, 60)
                 .padding(.vertical, 40)
             }
-            .navigationTitle("Inicio")
+            .tabHeader("Inicio") { Task { await load() } }
             .task { await load() }
-            .toolbar { Button("Recargar") { Task { await load() } } }
             .fullScreenCover(item: $playing) { video in
                 VideoPlayerView(entry: video, siblings: siblings) { next in
                     playing = next
                 }
+                .id(video.id)
             }
             .fullScreenCover(isPresented: Binding(
                 get: { ytPlayingURL != nil },
                 set: { if !$0 { ytPlayingURL = nil; ytPlaying = nil } })) {
                 if let u = ytPlayingURL, let r = ytPlaying {
-                    YTPlayerView(url: u, videoId: r.id, base: CleanupAPI.base)
+                    YTPlayerView(url: u, videoId: r.id, base: CleanupAPI.base,
+                                 title: r.title, channel: r.channel)
                         .ignoresSafeArea()
                 }
             }
