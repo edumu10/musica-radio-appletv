@@ -1,8 +1,6 @@
 name: Compilar tvOS (sin firmar)
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 jobs:
   service-tests:
     name: Tests del servicio (pytest)
