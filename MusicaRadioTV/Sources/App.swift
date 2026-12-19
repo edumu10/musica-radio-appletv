@@ -2419,17 +2419,14 @@ struct YouTubeView: View {
                 if !watchLater.isEmpty {
                     Section("Ver después") {
                         ForEach(watchLater) { r in
-                            VStack(alignment: .leading, spacing: 8) {
-                                resultHeader(r)
-                                HStack {
-                                    Button("▶ Ver") { Task { await play(r) } }
-                                    Button("⬇ Descargar") {
-                                        Task { await download(url: nil, key: r.id, title: r.title) }
-                                    }
-                                    Button("Quitar") {
-                                        watchLater.removeAll { $0.id == r.id }; saveLater()
-                                    }
-                                }
+                            resultHeader(r)
+                                .listRowBackground(Color.primary.opacity(0.08))
+                            Button("▶ Ver") { Task { await play(r) } }
+                            Button("⬇ Descargar") {
+                                Task { await download(url: nil, key: r.id, title: r.title) }
+                            }
+                            Button("Quitar de Ver después") {
+                                watchLater.removeAll { $0.id == r.id }; saveLater()
                             }
                         }
                     }
@@ -2462,27 +2459,25 @@ struct YouTubeView: View {
             }
         }
     }
+    // Cada acción en su propia fila: en tvOS el foco va fila a fila y así
+    // Ver, Descargar, Audio, Después y Seguir se eligen con las flechas.
     @ViewBuilder func resultRow(_ r: YTResult) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            resultHeader(r)
-            HStack {
-                Button("▶ Ver") { Task { await play(r) } }
-                Button("⬇ Descargar") { Task { await download(url: nil, key: r.id, title: r.title) } }
-                Button("🎵 Audio") { Task { await download(url: nil, key: r.id, title: r.title, audio: true) } }
-                Button("🕐 Después") {
-                    if !watchLater.contains(where: { $0.id == r.id }) {
-                        watchLater.append(r); saveLater()
-                    }
-                    status = "Guardado en Ver después"
-                }
-                if !r.channelId.isEmpty && !channels.contains(where: { $0.id == r.channelId }) {
-                    Button("➕ Seguir canal") {
-                        Task { await follow(url: "", channelId: r.channelId, name: r.channel) }
-                    }
-                }
+        resultHeader(r)
+            .listRowBackground(Color.primary.opacity(0.08))
+        Button("▶ Ver") { Task { await play(r) } }
+        Button("⬇ Descargar") { Task { await download(url: nil, key: r.id, title: r.title) } }
+        Button("🎵 Audio") { Task { await download(url: nil, key: r.id, title: r.title, audio: true) } }
+        Button("🕐 Después") {
+            if !watchLater.contains(where: { $0.id == r.id }) {
+                watchLater.append(r); saveLater()
+            }
+            status = "Guardado en Ver después"
+        }
+        if !r.channelId.isEmpty && !channels.contains(where: { $0.id == r.channelId }) {
+            Button("➕ Seguir canal") {
+                Task { await follow(url: "", channelId: r.channelId, name: r.channel) }
             }
         }
-        .listRowBackground(Color.primary.opacity(0.08))
     }
     func api(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> Any? {
         var req = URLRequest(url: URL(string: base + path)!)
