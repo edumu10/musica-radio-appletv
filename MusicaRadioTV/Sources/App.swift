@@ -556,6 +556,7 @@ struct ContentView: View {
                 DownloadsView().tabItem { Label("Descargas", systemImage: "arrow.down.circle") }
                 SettingsView().tabItem { Label("Ajustes", systemImage: "gearshape") }
             }
+            .padding(.bottom, (!player.black && !player.title.isEmpty) ? 120 : 0)
             if player.black {
                 // Pantalla en negro: ◀ ▶ anterior/siguiente sin encender;
                 // cualquier otra tecla (OK, menú…) despierta.
@@ -795,9 +796,7 @@ struct HomeView: View {
                 if !albums.isEmpty {
                     Section("Últimos álbumes") {
                         ForEach(albums) { album in
-                            Button {
-                                Task { await playAlbum(album) }
-                            } label: {
+                            NavigationLink { AlbumTracksView(album: album) } label: {
                                 HStack {
                                     if let u = plex.thumbURL(album) {
                                         AsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
@@ -888,6 +887,72 @@ struct HomeView: View {
     }
 }
 
+
+struct AlbumTracksView: View {
+    let album: PlexItem
+    @EnvironmentObject var plex: Plex
+    @EnvironmentObject var player: Player
+    @State var tracks: [PlexItem] = []
+    @State var loading = true
+    var body: some View {
+        List {
+            Section {
+                if loading { Text("Cargando canciones…") }
+                if !tracks.isEmpty {
+                    Button("▶ Reproducir todo") { play(from: 0) }
+                }
+                ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
+                    Button { play(from: i) } label: {
+                        HStack(spacing: 20) {
+                            Text("\(i + 1).").foregroundStyle(.secondary)
+                                .frame(width: 60, alignment: .trailing)
+                            VStack(alignment: .leading) {
+                                Text(track.title)
+                                if !track.subtitle.isEmpty {
+                                    Text(track.subtitle).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if track.durationMs > 0 {
+                                Text(durationLabel(track.durationMs)).foregroundStyle(.secondary)
+                            }
+                            if player.currentRatingKey == track.id && player.isPlaying {
+                                Text("▶").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.primary.opacity(0.08))
+                }
+                if tracks.isEmpty && !loading {
+                    Text("Este álbum no tiene canciones o no se pudo cargar.")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(album.title)
+                    if !album.subtitle.isEmpty { Text(album.subtitle) }
+                }
+            }
+        }
+        .navigationTitle(album.title)
+        .task {
+            tracks = album.type == "playlist"
+                ? await plex.get("/playlists/\(album.id)/items")
+                : await plex.get("/library/metadata/\(album.id)/children")
+            loading = false
+        }
+    }
+    func durationLabel(_ ms: Int) -> String {
+        let sec = ms / 1000
+        return "\(sec / 60):\(String(format: "%02d", sec % 60))"
+    }
+    func play(from index: Int) {
+        let queue = tracks.compactMap { plex.queueItem($0, fallbackSubtitle: album.title) }
+        guard queue.indices.contains(index) else { return }
+        player.playQueue(queue, start: index)
+    }
+}
+
 struct PlexView: View {
     @AppStorage("focusMode") var focusMode = false
     @EnvironmentObject var plex: Plex
@@ -943,9 +1008,17 @@ struct PlexView: View {
         }
     }
     @ViewBuilder func row(_ item: PlexItem) -> some View {
+        if item.type == "album" || item.type == "playlist" {
+            NavigationLink { AlbumTracksView(album: item) } label: { rowLabel(item) }
+                .listRowBackground(Color.primary.opacity(0.08))
+        } else {
         Button {
             Task { await open(item) }
-        } label: {
+        } label: { rowLabel(item) }
+        .listRowBackground(Color.primary.opacity(0.08))
+        }
+    }
+    @ViewBuilder func rowLabel(_ item: PlexItem) -> some View {
             HStack {
                 if let u = plex.thumbURL(item) {
                     AsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
@@ -996,12 +1069,7 @@ struct PlexView: View {
             pathTitle = item.title
             items = await plex.get("/library/metadata/\(item.id)/children")
         case "album", "playlist":
-            let tracks = item.type == "album"
-                ? await plex.get("/library/metadata/\(item.id)/children")
-                : await plex.get("/playlists/\(item.id)/items")
-            let queue = tracks.compactMap { plex.queueItem($0, fallbackSubtitle: item.title) }
-            if !queue.isEmpty { player.playQueue(queue) }
-            items = tracks; pathTitle = item.title
+            break // se abre la lista de canciones con NavigationLink
         case "track":
             if let q = plex.queueItem(item, fallbackSubtitle: item.subtitle) {
                 player.playQueue([q])
