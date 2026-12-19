@@ -9,7 +9,6 @@ struct ContentView: View {
     @AppStorage("focusMode") var focusMode = false
     @EnvironmentObject var player: Player
     @EnvironmentObject var plex: Plex
-    @FocusState private var blackFocused: Bool
     @State var showLyrics = false
     @State var showQueue = false
     @State var showNowPlaying = false
@@ -45,53 +44,45 @@ struct ContentView: View {
         }
     }
     var mainBody: some View {
-        ZStack {
+        ZStack(alignment: .bottom) {
             LinearGradient(colors: [Color.accentColor.opacity(0.14),
                                     Color.clear, Color.accentColor.opacity(0.06)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
             TabView {
-                HomeView().tabItem { Label("Inicio", systemImage: "house") }
+                HomeView().playerBarSpace()
+                    .tabItem { Label("Inicio", systemImage: "house") }
                 // Buscador global: desaparece con el modo sin distracciones.
                 if !focusMode {
-                    GlobalSearchView().tabItem { Label("Buscar", systemImage: "magnifyingglass") }
+                    GlobalSearchView().playerBarSpace()
+                        .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
                 }
-                PlexView().tabItem { Label("Música Plex", systemImage: "music.note.list") }
-                RadioView().tabItem { Label("Radio", systemImage: "radio") }
-                VideosView().tabItem { Label("Vídeos", systemImage: "play.rectangle") }
-                YouTubeView().tabItem { Label("YouTube", systemImage: "play.tv") }
-                PodcastsView().tabItem { Label("Podcasts", systemImage: "mic") }
-                TVView().tabItem { Label("TV", systemImage: "tv") }
-                DownloadsView().tabItem { Label("Descargas", systemImage: "arrow.down.circle") }
-                SettingsView().tabItem { Label("Ajustes", systemImage: "gearshape") }
+                PlexView().playerBarSpace()
+                    .tabItem { Label("Música", systemImage: "music.note.list") }
+                RadioView().playerBarSpace()
+                    .tabItem { Label("Radio", systemImage: "radio") }
+                VideosView().playerBarSpace()
+                    .tabItem { Label("Vídeos", systemImage: "play.rectangle") }
+                YouTubeView().playerBarSpace()
+                    .tabItem { Label("YouTube", systemImage: "play.tv") }
+                TVView().playerBarSpace()
+                    .tabItem { Label("TV", systemImage: "tv") }
+                PodcastsView().playerBarSpace()
+                    .tabItem { Label("Podcasts", systemImage: "mic") }
+                DownloadsView().playerBarSpace()
+                    .tabItem { Label("Descargas", systemImage: "arrow.down.circle") }
+                SettingsView().playerBarSpace()
+                    .tabItem { Label("Ajustes", systemImage: "gearshape") }
             }
-            // Barra compacta de altura fija: reserva su espacio abajo
-            // (safeAreaInset) y no tapa el contenido de ninguna pestaña.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !player.black && !player.title.isEmpty {
-                    playerBar
-                }
-            }
-            if player.black {
-                // Pantalla en negro: ◀ ▶ anterior/siguiente sin encender;
-                // cualquier otra tecla (OK, menú…) despierta.
-                Color.black.ignoresSafeArea()
-                    .focusable(true)
-                    .focused($blackFocused)
-                    .onMoveCommand { direction in
-                        switch direction {
-                        case .left:
-                            if player.isPodcast { player.seekBy(-30) } else { player.previous() }
-                        case .right:
-                            if player.isPodcast { player.seekBy(30) } else { player.next() }
-                        default: player.wake()
-                        }
-                    }
-                    .onTapGesture { player.wake() }
-                    .onExitCommand { player.wake() }
-                    .onAppear { blackFocused = true }
+            // Barra compacta de altura fija encima de todo; cada pestaña
+            // deja libre ese hueco abajo (playerBarSpace) para que la barra
+            // no tape listas ni fichas.
+            if !player.title.isEmpty {
+                playerBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: player.title.isEmpty)
         .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
         .dynamicTypeSize(fontScale == "xlarge" ? .xxLarge : (fontScale == "large" ? .xLarge : .large))
         .onPlayPauseCommand { if !player.pausedByVideo { player.toggle() } }
@@ -129,7 +120,7 @@ struct ContentView: View {
                         .font(.headline)
                         .lineLimit(1).truncationMode(.tail)
                     Text(barSubtitle)
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).opacity(0.75)
                         .lineLimit(1).truncationMode(.tail)
                 }
                 .frame(minWidth: 280, maxWidth: 460, alignment: .leading)
@@ -141,11 +132,17 @@ struct ContentView: View {
                     .foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 12)
-            Button("⏮") { player.previous() }
-            Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
-                .font(.title2)
-            Button("⏭") { player.next() }
-            Button("Cola") { showQueue = true }
+            if !player.isRadio {
+                Button { player.previous() } label: { Image(systemName: "backward.fill") }
+            }
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+            }
+            .font(.title2)
+            if !player.isRadio {
+                Button { player.next() } label: { Image(systemName: "forward.fill") }
+            }
+            if !player.isRadio { Button("Cola") { showQueue = true } }
             if player.currentRatingKey != nil || !player.currentArtist.isEmpty {
                 Button("Letra") { showLyrics = true }
             }
@@ -154,11 +151,15 @@ struct ContentView: View {
             Button("⏹ Parar") { player.stop() }
         }
         .padding(.horizontal, 32)
-        .frame(height: 104)
+        .frame(height: ContentView.playerBarHeight)
         .background(.ultraThinMaterial)
         .shadow(radius: 18, y: -4)
+        .focusSection()
     }
+    static let playerBarHeight: CGFloat = 104
     var barSubtitle: String {
+        if !player.errorMessage.isEmpty { return "⚠️ " + player.errorMessage }
+        if player.buffering && player.isPlaying { return "Cargando…" }
         let base = player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying
         if player.pausedByVideo && !player.isPlaying {
             return base.isEmpty ? "Pausado por el vídeo"
@@ -166,6 +167,19 @@ struct ContentView: View {
         }
         return base
     }
+}
+
+// Hueco abajo del tamaño de la barra de reproducción, solo cuando suena
+// algo. Así el final de las listas y las fichas queda siempre a la vista.
+struct PlayerBarSpace: ViewModifier {
+    @EnvironmentObject var player: Player
+    func body(content: Content) -> some View {
+        content.padding(.bottom, player.title.isEmpty ? 0 : ContentView.playerBarHeight + 12)
+    }
+}
+
+extension View {
+    func playerBarSpace() -> some View { modifier(PlayerBarSpace()) }
 }
 
 @main
