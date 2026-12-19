@@ -2728,6 +2728,7 @@ enum Podcasts {
     static func fetchFeed(_ feed: String) async -> (String, String, [PodcastEpisode])? {
         guard let u = URL(string: feed) else { return nil }
         var req = URLRequest(url: u)
+        req.timeoutInterval = 20
         req.setValue("MusicaRadioTV/1.0", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
@@ -2784,9 +2785,9 @@ struct PodcastsView: View {
     @State var results: [PodcastSub] = []
     @State var searching = false
     @State var status = ""
-    @State var openSub: PodcastSub?
     @State var episodes: [PodcastEpisode] = []
     @State var loadingEps = false
+    @State var epStatus = ""
     @State var fresh: [(PodcastSub, PodcastEpisode)] = []
     @State var jobStatus: [String: String] = [:]
     var base: String {
@@ -2803,13 +2804,7 @@ struct PodcastsView: View {
                         }
                     }
                 }
-                if let sub = openSub {
-                    Section(sub.name) {
-                        Button("⬅ Mis podcasts") { openSub = nil; episodes = [] }
-                        if loadingEps { Text("Cargando episodios…") }
-                        ForEach(episodes.prefix(60)) { ep in episodeRow(ep, sub: sub) }
-                    }
-                } else {
+                Group {
                     if !focusMode {
                         Section("Buscar podcasts") {
                             TextField("Nombre del podcast", text: $query)
@@ -2846,14 +2841,18 @@ struct PodcastsView: View {
                         }
                         ForEach(subs) { sub in
                             HStack(spacing: 16) {
-                                artwork(sub.artwork)
-                                Button {
-                                    Task { await open(sub) }
+                                NavigationLink {
+                                    detailView(sub)
                                 } label: {
-                                    VStack(alignment: .leading) {
-                                        Text(sub.name).font(.headline)
-                                        if !sub.author.isEmpty {
-                                            Text(sub.author).foregroundStyle(.secondary)
+                                    HStack(spacing: 16) {
+                                        artwork(sub.artwork)
+                                        VStack(alignment: .leading) {
+                                            Text(sub.name).font(.headline)
+                                            if !sub.author.isEmpty {
+                                                Text(sub.author).foregroundStyle(.secondary)
+                                            }
+                                            Text("Ver episodios ›")
+                                                .foregroundStyle(.secondary)
                                         }
                                     }
                                 }
@@ -2949,14 +2948,43 @@ struct PodcastsView: View {
         results = await Podcasts.search(q)
         if results.isEmpty { status = "Sin resultados" }
     }
+    @ViewBuilder func detailView(_ sub: PodcastSub) -> some View {
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    artwork(sub.artwork)
+                    VStack(alignment: .leading) {
+                        Text(sub.name).font(.headline)
+                        if !sub.author.isEmpty {
+                            Text(sub.author).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if loadingEps { Text("Cargando episodios…") }
+                if !epStatus.isEmpty { Text(epStatus).foregroundStyle(.secondary) }
+                if !loadingEps && episodes.isEmpty {
+                    Button("Reintentar") { Task { await open(sub) } }
+                }
+            }
+            Section("Episodios") {
+                ForEach(episodes.prefix(60)) { ep in episodeRow(ep, sub: sub) }
+            }
+        }
+        .navigationTitle(sub.name)
+        .task { await open(sub) }
+    }
     func open(_ sub: PodcastSub) async {
-        openSub = sub; loadingEps = true; episodes = []
+        loadingEps = true; episodes = []; epStatus = ""
         if let (_, _, eps) = await Podcasts.fetchFeed(sub.feed) {
             episodes = eps
+            epStatus = eps.isEmpty
+                ? "Este podcast no trae episodios con audio en su feed."
+                : "\(eps.count) episodios"
             PodcastStore.markKnown(eps.prefix(5).map { $0.id })
             fresh.removeAll { $0.0.feed == sub.feed }
         } else {
-            status = "No se pudo cargar el podcast"
+            epStatus = "No se pudo cargar el feed de este podcast. "
+                + "Revisa la conexión y pulsa Reintentar."
         }
         loadingEps = false
     }
