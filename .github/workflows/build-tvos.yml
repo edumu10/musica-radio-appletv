@@ -25,7 +25,7 @@ jobs:
           fi
   logic-tests:
     name: Tests Swift de lógica pura (macOS)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Instalar XcodeGen
@@ -40,7 +40,7 @@ jobs:
             CODE_SIGN_IDENTITY="" test
   build:
     needs: [service-tests, logic-tests]
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Instalar XcodeGen
