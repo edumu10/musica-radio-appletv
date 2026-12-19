@@ -117,7 +117,6 @@ struct DownloadsView: View {
                         TextField("Buscar en tus torrents", text: $rdQuery)
                             .onSubmit { Task { await loadTorrents() } }
                     }
-                    Text(folderText).foregroundStyle(.secondary)
                     Toggle("Renombrar para Plex", isOn: $plexRename)
                     Toggle("Identificar película", isOn: $identify)
                     Button(loading ? "Cargando…" : "⟳ Actualizar torrents") {
@@ -174,23 +173,34 @@ struct DownloadsView: View {
                         Button("Cerrar archivos") { detailTorrent = nil; detailFiles = [] }
                     }
                 }
-                Section("Mis torrents (\(filteredTorrents.count))") {
+                // Lo que tienes en Real-Debrid, lo último primero. OK descarga
+                // al PC; mantener pulsado OK para elegir archivos sueltos.
+                Section("En tu Real-Debrid (\(filteredTorrents.count)) · OK descarga · mantén pulsado para elegir archivos") {
+                    if loading && torrents.isEmpty { Text("Cargando tus torrents…").foregroundStyle(.secondary) }
                     ForEach(filteredTorrents) { t in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(t.filename).font(.headline)
-                            Text("\(human(t.bytes)) · \(t.status == "downloaded" ? "listo" : t.status) · \(t.links) enlaces")
-                                .foregroundStyle(.secondary)
-                            if t.status == "downloaded" {
-                                HStack {
-                                    Button("⬇ Descargar") {
-                                        Task { await downloadTorrent(id: t.id, fileIndexes: nil,
-                                                                     movie: nil, skipIdentify: false) }
-                                    }
-                                    Button("Archivos…") { Task { await loadFiles(t) } }
+                        Button {
+                            guard t.status == "downloaded" else {
+                                rdMessage = "«\(t.filename)» aún no está listo en Real-Debrid (\(t.status))."
+                                return
+                            }
+                            Task { await downloadTorrent(id: t.id, fileIndexes: nil,
+                                                         movie: nil, skipIdentify: false) }
+                        } label: {
+                            HStack(spacing: 16) {
+                                Image(systemName: t.status == "downloaded" ? "arrow.down.circle.fill" : "hourglass")
+                                    .font(.title3)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(t.filename).font(.headline).lineLimit(1)
+                                    Text("\(human(t.bytes)) · \(t.status == "downloaded" ? "listo" : t.status)\(t.added.isEmpty ? "" : " · " + String(t.added.prefix(10)))")
+                                        .font(.caption).opacity(0.7)
                                 }
                             }
                         }
-                        .listRowBackground(Color.primary.opacity(0.07))
+                        .buttonStyle(FocusRowStyle())
+                        .listRowBackground(Color.clear)
+                        .contextMenu {
+                            Button("Elegir archivos…") { Task { await loadFiles(t) } }
+                        }
                     }
                 }
                 }
@@ -240,6 +250,11 @@ struct DownloadsView: View {
             }
             .tabHeader("Descargas")
             .task { await loadStatus(); await loadJobs() }
+            .task(id: kind) {
+                if (kind == "pelis" || kind == "series") && torrents.isEmpty {
+                    await loadTorrents()
+                }
+            }
         }
     }
     func api(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> (Int, Any?) {
