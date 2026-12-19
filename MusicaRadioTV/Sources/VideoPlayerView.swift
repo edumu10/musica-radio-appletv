@@ -33,6 +33,7 @@ struct VideoPlayerView: View {
         return v == 0 ? 34 : v
     }()
     @FocusState var playerFocused: Bool
+    @FocusState var ccFocused: Bool
     @EnvironmentObject var musicPlayer: Player
     @Environment(\.dismiss) var dismiss
     var currentCue: String {
@@ -46,14 +47,14 @@ struct VideoPlayerView: View {
                     .ignoresSafeArea()
                     .focusable(true)
                     .focused($playerFocused)
-                    .onMoveCommand { direction in
+                    .modifier(ConditionalMoveCommand(active: !showCC) { direction in
                         showControls()
                         switch direction {
                         case .left: seek(by: -15)
                         case .right: seek(by: 15)
                         default: break
                         }
-                    }
+                    })
                     .onPlayPauseCommand {
                         showControls()
                         if avPlayer.timeControlStatus == .playing { avPlayer.pause() }
@@ -133,6 +134,7 @@ struct VideoPlayerView: View {
                     Button(subLang == "off" ? "✓ Desactivados" : "Desactivados") {
                         selectSubtitle("off")
                     }
+                    .focused($ccFocused)
                     ForEach(subOptions, id: \.lang) { opt in
                         Button((subLang == opt.lang ? "✓ " : "") + opt.label) {
                             selectSubtitle(opt.lang)
@@ -149,7 +151,12 @@ struct VideoPlayerView: View {
                 .background(Color.black.opacity(0.85))
                 .cornerRadius(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onExitCommand { showCC = false; showControls() }
+                .onExitCommand { showCC = false; showControls(); playerFocused = true }
+                .onAppear {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        ccFocused = true
+                    }
+                }
             }
         }
         .onAppear { musicPlayer.pauseForVideo(); start(); playerFocused = true; showControls() }
