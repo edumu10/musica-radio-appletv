@@ -33,6 +33,7 @@ struct YTPlayerView: View {
     @State var subLang: String = UserDefaults.standard.string(forKey: "subtitleLang") ?? "es"
     @State var showCC = false
     @EnvironmentObject var musicPlayer: Player
+    @Environment(\.dismiss) var dismiss
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -87,6 +88,7 @@ struct YTPlayerView: View {
                     Button(subLang == "off" ? "CC" : "CC \(subLang.uppercased())") {
                         showCC = true
                     }
+                    Button("⏹ Cerrar") { player?.pause(); dismiss() }
                 }
                 Spacer()
             }.padding(40)
@@ -97,6 +99,7 @@ struct YTPlayerView: View {
                 }.padding(.bottom, 60)
             }
         }
+        .onExitCommand { player?.pause(); dismiss() }
         .onAppear { musicPlayer.pauseForVideo(); start() }
         .onDisappear {
             if let observer, let player { player.removeTimeObserver(observer) }
