@@ -290,12 +290,11 @@ struct PodcastsView: View {
                 }
                 if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
             }
-            .navigationTitle("Podcasts")
+            .tabHeader("Podcasts") { Task { fresh = await Podcasts.newEpisodes() } }
             .task {
                 subs = PodcastStore.load()
                 fresh = await Podcasts.newEpisodes()
             }
-            .toolbar { Button("Recargar") { Task { fresh = await Podcasts.newEpisodes() } } }
         }
     }
     @ViewBuilder func artwork(_ url: String) -> some View {
