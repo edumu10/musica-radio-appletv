@@ -30,24 +30,3 @@ targets:
         SWIFT_VERSION: "5.0"
         CODE_SIGNING_ALLOWED: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        CODE_SIGN_ENTITLEMENTS: MusicaRadioTV/MusicaRadioTV.entitlements
-    dependencies:
-      - target: TopShelf
-        embed: true
-  TopShelf:
-    type: app-extension
-    platform: tvOS
-    sources:
-      - TopShelf/TopShelfProvider.swift
-    info:
-      path: TopShelf/Info.plist
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: es.edumu.musicaradiotv.topshelf
-        MARKETING_VERSION: "0.4.0"
-        CURRENT_PROJECT_VERSION: "4"
-        TARGETED_DEVICE_FAMILY: "3"
-        SWIFT_VERSION: "5.0"
-        CODE_SIGNING_ALLOWED: "NO"
-        CODE_SIGN_ENTITLEMENTS: TopShelf/TopShelf.entitlements
-        SKIP_INSTALL: "YES"
