@@ -3320,7 +3320,21 @@ struct DownloadsView: View {
     @State var candidates: [RDCandidate] = []
     @State var pendingTorrentId = ""
     @State var pendingFileIndexes: [Int]?
-    @State var jobLines: [String] = []
+    @State var jobLines: [(kind: String, line: String)] = []
+    @State var kind = "youtube"
+    var folderText: String {
+        switch kind {
+        case "pelis": return "📁 Carpeta: //192.168.8.113/Pelis"
+        case "series": return "📁 Carpeta: //192.168.8.113/Series"
+        case "spotify": return "📁 Carpeta: //192.168.8.113/Musica/<álbum>"
+        case "podcast": return "📁 Carpeta: disco del router · Musica/Podcasts/<podcast>"
+        default: return "📁 Carpeta: disco del router · Videos/Youtube/<canal>/Season 01"
+        }
+    }
+    var kindJobs: [String] {
+        let want = kind == "pelis" ? "rd-pelis" : kind == "series" ? "rd-series" : kind
+        return jobLines.filter { $0.kind == want }.map { $0.line }
+    }
 
     @State var spQuery = ""
     @State var spArtists: [SPArtist] = []
@@ -3352,17 +3366,35 @@ struct DownloadsView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Real-Debrid") {
+                Section("Tipo de descarga") {
+                    Picker("Tipo", selection: $kind) {
+                        Text("YouTube").tag("youtube")
+                        Text("Películas RD").tag("pelis")
+                        Text("Series RD").tag("series")
+                        Text("Canciones Spotify").tag("spotify")
+                        Text("Podcasts").tag("podcast")
+                    }
+                    .onChange(of: kind) { _, v in
+                        if v == "pelis" || v == "series" { destination = v }
+                    }
+                    Text(folderText).foregroundStyle(.secondary)
+                    if kind == "youtube" {
+                        Text("Busca y descarga vídeos en la pestaña YouTube; aquí ves sus trabajos.")
+                            .foregroundStyle(.secondary)
+                    }
+                    if kind == "podcast" {
+                        Text("Descarga episodios desde la pestaña Podcasts; aquí ves sus trabajos.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if kind == "pelis" || kind == "series" {
+                Section(kind == "pelis" ? "Películas Real-Debrid" : "Series Real-Debrid") {
                     if !rdStatus.isEmpty { Text(rdStatus).foregroundStyle(.secondary) }
                     if !focusMode {
                         TextField("Buscar en tus torrents", text: $rdQuery)
                             .onSubmit { Task { await loadTorrents() } }
                     }
-                    Picker("Destino", selection: $destination) {
-                        Text("Películas").tag("pelis")
-                        Text("Series").tag("series")
-                        Text("Otra").tag("otra")
-                    }
+                    Text(folderText).foregroundStyle(.secondary)
                     Toggle("Renombrar para Plex", isOn: $plexRename)
                     Toggle("Identificar película", isOn: $identify)
                     Button(loading ? "Cargando…" : "⟳ Actualizar torrents") {
@@ -3438,7 +3470,9 @@ struct DownloadsView: View {
                         .listRowBackground(Color.primary.opacity(0.08))
                     }
                 }
-                Section("Música Spotify") {
+                }
+                if kind == "spotify" {
+                Section("Canciones Spotify") {
                     if !focusMode {
                         TextField("Nombre del artista", text: $spQuery)
                             .onSubmit { Task { await searchArtist() } }
@@ -3469,13 +3503,16 @@ struct DownloadsView: View {
                         }
                     }
                 }
-                if !jobLines.isEmpty {
-                    Section("Trabajos") {
-                        ForEach(jobLines, id: \.self) { line in
-                            Text(line).foregroundStyle(.secondary)
-                        }
-                        Button("⟳ Actualizar trabajos") { Task { await loadJobs() } }
+                }
+                Section("Trabajos") {
+                    if kindJobs.isEmpty {
+                        Text("Ningún trabajo de este tipo todavía.")
+                            .foregroundStyle(.secondary)
                     }
+                    ForEach(kindJobs, id: \.self) { line in
+                        Text(line).foregroundStyle(.secondary)
+                    }
+                    Button("⟳ Actualizar trabajos") { Task { await loadJobs() } }
                 }
             }
             .navigationTitle("Descargas")
@@ -3639,7 +3676,7 @@ struct DownloadsView: View {
     func loadJobs() async {
         let (_, obj) = await api("/api/jobs")
         guard let arr = obj as? [[String: Any]] else { return }
-        jobLines = arr.suffix(15).reversed().map { j in
+        jobLines = arr.suffix(30).reversed().map { j in
             var line = "\(j["title"] as? String ?? "") — \(j["status"] as? String ?? "") \(j["progress"] as? Int ?? 0)%"
             if let speed = j["speed"] as? Int, speed > 0 {
                 line += " · \(human(Int64(speed)))/s"
@@ -3649,7 +3686,10 @@ struct DownloadsView: View {
             }
             if let e = j["error"] as? String, !e.isEmpty { line += " · \(e)" }
             if let n = j["note"] as? String, !n.isEmpty { line += " · \(n)" }
-            return line
+            if let f = j["file"] as? String, !f.isEmpty {
+                line += "\n📁 \(j["folder"] as? String ?? "") · \(f)"
+            }
+            return (kind: j["kind"] as? String ?? "youtube", line: line)
         }
     }
 }
