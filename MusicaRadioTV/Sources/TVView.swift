@@ -82,6 +82,7 @@ struct TVPlayerView: View {
                 if let ch = channel, ch.streams.count > 1 {
                     HStack {
                         Spacer()
+                        Button("⏹ Cerrar") { avPlayer?.pause(); dismiss() }
                         Button("Otra señal (\(streamIndex + 1)/\(ch.streams.count))") {
                             streamIndex = (streamIndex + 1) % ch.streams.count
                             start()
