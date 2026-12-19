@@ -462,6 +462,7 @@ struct ContentView: View {
                 PlexView().tabItem { Label("Música Plex", systemImage: "music.note.list") }
                 RadioView().tabItem { Label("Radio", systemImage: "radio") }
                 VideosView().tabItem { Label("Vídeos", systemImage: "play.rectangle") }
+                YouTubeView().tabItem { Label("YouTube", systemImage: "play.tv") }
                 SettingsView().tabItem { Label("Ajustes", systemImage: "gearshape") }
             }
             if player.black {
@@ -1461,6 +1462,7 @@ struct SettingsView: View {
     @EnvironmentObject var player: Player
     @State var server = ""
     @State var token = ""
+    @State var ytdlBase = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
     @State var davBase = UserDefaults.standard.string(forKey: "davBase") ?? ""
     @State var davUser = UserDefaults.standard.string(forKey: "davUser") ?? ""
     @State var davPass = UserDefaults.standard.string(forKey: "davPass") ?? ""
@@ -1484,6 +1486,12 @@ struct SettingsView: View {
                     if let left = player.sleepRemaining {
                         Text("Se parará en \(left / 60):\(String(format: "%02d", left % 60))")
                             .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Descargador YouTube") {
+                    TextField("http://192.168.8.165:8090", text: $ytdlBase)
+                    Button("Guardar descargador") {
+                        UserDefaults.standard.set(ytdlBase, forKey: "ytdlBase")
                     }
                 }
                 Section("Vídeos WebDAV (disco del router)") {
@@ -1517,6 +1525,147 @@ struct MusicaRadioTVApp: App {
                 .environmentObject(player)
                 .environmentObject(plex)
                 .onAppear { player.plex = plex }
+        }
+    }
+}
+
+struct YTResult: Identifiable {
+    let id: String
+    let title: String
+    let channel: String
+    let duration: Int
+    let thumbnail: String
+}
+
+struct YouTubeView: View {
+    @State var query = ""
+    @State var link = ""
+    @State var results: [YTResult] = []
+    @State var status = ""
+    @State var searching = false
+    @State var playingURL: URL?
+    @State var jobStatus: [String: String] = [:]
+    var base: String {
+        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.165:8090" : v
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Buscar en YouTube") {
+                    TextField("Qué quieres ver", text: $query)
+                        .onSubmit { Task { await search() } }
+                    if searching { Text("Buscando…") }
+                }
+                Section("Descargar desde enlace") {
+                    TextField("https://youtube.com/watch?v=…", text: $link)
+                        .onSubmit { Task { await download(url: link, key: link, title: link) } }
+                }
+                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                ForEach(results) { r in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 16) {
+                            AsyncImage(url: URL(string: r.thumbnail)) { $0.resizable() }
+                                placeholder: { Color.gray }
+                                .frame(width: 160, height: 90).cornerRadius(8)
+                            VStack(alignment: .leading) {
+                                Text(r.title).font(.headline)
+                                Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
+                                    .foregroundStyle(.secondary)
+                                if let s = jobStatus[r.id] { Text(s).foregroundStyle(.secondary) }
+                            }
+                        }
+                        HStack {
+                            Button("▶ Ver") { Task { await play(r) } }
+                            Button("⬇ Descargar al disco") {
+                                Task { await download(url: nil, key: r.id, title: r.title) }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("YouTube")
+            .fullScreenCover(isPresented: Binding(
+                get: { playingURL != nil },
+                set: { if !$0 { playingURL = nil } })) {
+                if let u = playingURL {
+                    VideoPlayer(player: AVPlayer(url: u))
+                        .ignoresSafeArea()
+                        .onDisappear { playingURL = nil }
+                }
+            }
+        }
+    }
+    func search() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        searching = true; status = ""
+        defer { searching = false }
+        var comps = URLComponents(string: base + "/api/search")!
+        comps.queryItems = [URLQueryItem(name: "q", value: q)]
+        do {
+            let (data, _) = try await URLSession.shared.data(from: comps.url!)
+            let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
+            results = arr.compactMap { r in
+                guard let id = r["id"] as? String else { return nil }
+                return YTResult(id: id, title: r["title"] as? String ?? "?",
+                                channel: r["channel"] as? String ?? "",
+                                duration: r["duration"] as? Int ?? 0,
+                                thumbnail: r["thumbnail"] as? String ?? "")
+            }
+            if results.isEmpty { status = "Sin resultados" }
+        } catch {
+            status = "El descargador no responde en \(base). ¿Está encendido el servidor de casa?"
+        }
+    }
+    func play(_ r: YTResult) async {
+        status = "Preparando vídeo…"
+        for _ in 0..<60 {
+            do {
+                let (data, resp) = try await URLSession.shared.data(
+                    from: URL(string: base + "/api/play/" + r.id)!)
+                if (resp as? HTTPURLResponse)?.statusCode == 206
+                    || (resp as? HTTPURLResponse)?.statusCode == 200 {
+                    playingURL = URL(string: base + "/api/play/" + r.id)
+                    status = ""
+                    return
+                }
+                _ = data
+            } catch {
+                status = "El descargador no responde en \(base)"
+                return
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+        status = "Tarda demasiado en preparar el vídeo"
+    }
+    func download(url: String?, key: String, title: String) async {
+        var req = URLRequest(url: URL(string: base + "/api/download")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var body: [String: String] = ["title": title]
+        if let url, !url.isEmpty { body["url"] = url } else { body["id"] = key }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        do {
+            let (data, _) = try await URLSession.shared.data(for: req)
+            let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            let jobId = obj["id"] as? String ?? ""
+            jobStatus[key] = "En cola…"
+            for _ in 0..<90 {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                let (d, _) = try await URLSession.shared.data(from: URL(string: base + "/api/jobs")!)
+                let jobs = try JSONSerialization.jsonObject(with: d) as? [[String: Any]] ?? []
+                if let j = jobs.first(where: { ($0["id"] as? String) == jobId }) {
+                    let st = j["status"] as? String ?? ""
+                    let pr = j["progress"] as? Int ?? 0
+                    jobStatus[key] = st == "error"
+                        ? "Error: \(j["error"] as? String ?? "")"
+                        : "\(st) \(pr)%"
+                    if ["hecho", "error", "ya existe"].contains(st) { break }
+                }
+            }
+        } catch {
+            jobStatus[key] = "El descargador no responde en \(base)"
         }
     }
 }
