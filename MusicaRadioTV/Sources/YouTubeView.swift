@@ -233,6 +233,168 @@ struct YTCommentsView: View {
     }
 }
 
+
+// Shorts en vertical: pantalla completa centrada, bucle, flechas
+// arriba/abajo para pasar, siguiente y anterior precargados en el servicio.
+struct ShortsPlayerView: View {
+    @State var items: [YTResult]
+    @State var index: Int
+    let base: String
+    let onDownload: (YTResult) -> Void
+    let onRemove: (YTResult) -> Void
+    @Environment(\.dismiss) var dismiss
+    @State var player: AVPlayer?
+    @State var status = "Preparando…"
+    @State var loadTask: Task<Void, Never>?
+    @State var endObserver: Any?
+    @FocusState var playerFocused: Bool
+    var current: YTResult? { items.indices.contains(index) ? items[index] : nil }
+    var body: some View {
+        GeometryReader { geo in
+            let w = min(geo.size.width, geo.size.height * 9 / 16)
+            let h = w * 16 / 9
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let player {
+                    CleanPlayerView(player: player)
+                        .frame(width: w, height: h)
+                        .clipped()
+                        .focusable(true)
+                        .focused($playerFocused)
+                        .onMoveCommand { direction in
+                            switch direction {
+                            case .down: move(1)
+                            case .up: move(-1)
+                            default: break
+                            }
+                        }
+                        .onPlayPauseCommand {
+                            if player.timeControlStatus == .playing { player.pause() }
+                            else { player.play() }
+                        }
+                }
+                if player == nil {
+                    VStack(spacing: 16) {
+                        ProgressView()
+                        Text(status).foregroundStyle(.white).font(.headline)
+                    }
+                }
+                if let r = current {
+                    VStack {
+                        HStack {
+                            Text("📱 Shorts  \(index + 1)/\(items.count)")
+                                .font(.headline).foregroundStyle(.white)
+                            Spacer()
+                            Button("✕ Cerrar") { dismiss() }
+                        }
+                        Spacer()
+                        HStack(alignment: .bottom) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(r.title).font(.headline).foregroundStyle(.white)
+                                    .lineLimit(3)
+                                Text(r.channel).foregroundStyle(.white.opacity(0.8))
+                                if player != nil && !status.isEmpty {
+                                    Text(status).foregroundStyle(.white.opacity(0.8))
+                                        .font(.caption)
+                                }
+                            }
+                            .frame(maxWidth: 700, alignment: .leading)
+                            Spacer()
+                            VStack(spacing: 14) {
+                                Button("⬆ Anterior") { move(-1) }
+                                Button("⬇ Siguiente") { move(1) }
+                                Button("⬇ Descargar") { onDownload(r); status = "Descargando…" }
+                                Button("Quitar") {
+                                    onRemove(r)
+                                    items.removeAll { $0.id == r.id }
+                                    if items.isEmpty { dismiss() }
+                                    else {
+                                        index = min(index, items.count - 1)
+                                        load()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(48)
+                }
+            }
+        }
+        .onAppear { load(); playerFocused = true }
+        .onDisappear {
+            loadTask?.cancel(); player?.pause()
+            if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        }
+        .onExitCommand { dismiss() }
+    }
+    func move(_ delta: Int) {
+        let next = index + delta
+        guard items.indices.contains(next) else {
+            status = delta > 0 ? "No hay más Shorts" : "Es el primero"
+            return
+        }
+        index = next
+        load()
+    }
+    func prepare(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        Task {
+            var req = URLRequest(url: URL(string: base + "/api/play/prepare")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["ids": ids])
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+    func load() {
+        guard let r = current else { return }
+        loadTask?.cancel()
+        player?.pause(); player = nil
+        status = "Preparando…"
+        // Precarga del siguiente y el anterior mientras se ve este.
+        var neighbours: [String] = []
+        if items.indices.contains(index + 1) { neighbours.append(items[index + 1].id) }
+        if items.indices.contains(index - 1) { neighbours.append(items[index - 1].id) }
+        prepare([r.id] + neighbours)
+        loadTask = Task {
+            for _ in 0..<90 {
+                if Task.isCancelled { return }
+                if let u = URL(string: base + "/api/play/" + r.id + "/status"),
+                   let (data, _) = try? await URLSession.shared.data(from: u),
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let st = obj["status"] as? String ?? ""
+                    if st == "ready" {
+                        if Task.isCancelled { return }
+                        let p = AVPlayer(url: URL(string: base + "/api/play/" + r.id)!)
+                        p.actionAtItemEnd = .none
+                        player = p
+                        status = ""
+                        if let endObserver {
+                            NotificationCenter.default.removeObserver(endObserver)
+                        }
+                        endObserver = NotificationCenter.default.addObserver(
+                            forName: .AVPlayerItemDidPlayToEndTime,
+                            object: p.currentItem, queue: .main) { _ in
+                            p.seek(to: .zero); p.play()   // bucle
+                        }
+                        p.play()
+                        playerFocused = true
+                        return
+                    }
+                    if st == "error" {
+                        status = "No se pudo preparar: \(obj["error"] as? String ?? "")"
+                        return
+                    }
+                    let pr = obj["progress"] as? Int ?? 0
+                    status = pr > 0 ? "Preparando… \(pr)%" : "Preparando…"
+                }
+                try? await Task.sleep(nanoseconds: 700_000_000)
+            }
+            status = "Tarda demasiado en preparar el Short"
+        }
+    }
+}
+
 struct YouTubeView: View {
     @AppStorage("focusMode") var focusMode = false
     @State var query = ""
@@ -246,6 +408,10 @@ struct YouTubeView: View {
     @State var playing: YTResult?
     @State var playingURL: URL?
     @State var jobStatus: [String: String] = [:]
+    @State var shorts: [YTResult] = []
+    @State var shortsStatus = ""
+    @State var showShorts = false
+    @State var shortsIndex = 0
     @State var quality = UserDefaults.standard.string(forKey: "ytQuality") ?? "1080"
     var base: String {
         let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
@@ -282,6 +448,38 @@ struct YouTubeView: View {
                         Text("Mejor").tag("best")
                     }.onChange(of: quality) { _, v in
                         UserDefaults.standard.set(v, forKey: "ytQuality")
+                    }
+                }
+                Section("📱 Shorts") {
+                    if shorts.isEmpty {
+                        Button("Ver Shorts" + (query.isEmpty ? "" : " de «\(query)»")) {
+                            Task { await loadShorts(open: true) }
+                        }
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 20) {
+                                ForEach(Array(shorts.enumerated()), id: \.element.id) { i, r in
+                                    Button {
+                                        shortsIndex = i; showShorts = true
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            CachedAsyncImage(url: URL(string: r.thumbnail)) { $0.resizable() }
+                                                placeholder: { Color.gray }
+                                                .frame(width: 180, height: 320)
+                                                .clipped().cornerRadius(14)
+                                            Text(r.title).font(.caption).lineLimit(2)
+                                                .frame(width: 180, alignment: .leading)
+                                        }
+                                    }
+                                    .buttonStyle(.card)
+                                }
+                            }
+                            .padding(.vertical, 8)
+                        }
+                        Button("Actualizar Shorts") { Task { await loadShorts(open: false) } }
+                    }
+                    if !shortsStatus.isEmpty {
+                        Text(shortsStatus).foregroundStyle(.secondary)
                     }
                 }
                 Section("Enlace de vídeo o playlist") {
@@ -334,7 +532,18 @@ struct YouTubeView: View {
                 ForEach(results) { r in resultRow(r) }
             }
             .navigationTitle("YouTube")
-            .task { await loadChannels() }
+            .task { await loadChannels(); await loadShorts(open: false) }
+            .fullScreenCover(isPresented: $showShorts) {
+                ShortsPlayerView(items: shorts, index: shortsIndex, base: base,
+                                 onDownload: { r in
+                                     Task { await download(url: nil, key: r.id, title: r.title) }
+                                 },
+                                 onRemove: { r in
+                                     shorts.removeAll { $0.id == r.id }
+                                     watchLater.removeAll { $0.id == r.id }; saveLater()
+                                 })
+                    .ignoresSafeArea()
+            }
             .fullScreenCover(isPresented: Binding(
                 get: { playingURL != nil },
                 set: { if !$0 { playingURL = nil; playing = nil } })) {
@@ -466,24 +675,83 @@ struct YouTubeView: View {
             let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
             results = parseResults(arr)
             if results.isEmpty { status = "Sin resultados" }
+            // Precarga del primer resultado: al pulsar Ver ya estará listo.
+            if let first = results.first { prepare([first.id]) }
         } catch {
             status = "El descargador no responde en \(base). ¿Está encendido el servidor de casa?"
             ClientLog.report(tab: "YouTube", category: "busqueda",
                              message: "El descargador no responde al buscar en YouTube")
         }
     }
+    // Pide al servicio que prepare vídeos en caché (precarga).
+    func prepare(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        Task {
+            var req = URLRequest(url: URL(string: base + "/api/play/prepare")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: ["ids": ids])
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+    func loadShorts(open: Bool) async {
+        shortsStatus = "Buscando Shorts…"
+        var comps = URLComponents(string: base + "/api/youtube/shorts")!
+        comps.queryItems = [URLQueryItem(name: "q", value: query),
+                            URLQueryItem(name: "limit", value: "20")]
+        do {
+            var req = URLRequest(url: comps.url!); req.timeoutInterval = 60
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard code == 200,
+                  let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+            else {
+                shortsStatus = "Sin Shorts (HTTP \(code))"
+                return
+            }
+            shorts = parseResults(arr)
+            shortsStatus = shorts.isEmpty ? "Sin Shorts para eso" : ""
+            if let first = shorts.first { prepare([first.id]) }
+            if open && !shorts.isEmpty { shortsIndex = 0; showShorts = true }
+        } catch {
+            shortsStatus = "El descargador no responde en \(base)"
+            ClientLog.report(tab: "YouTube", category: "shorts",
+                             message: "El descargador no responde al buscar Shorts")
+        }
+    }
     func play(_ r: YTResult) async {
+        // Precarga también del siguiente de la lista mientras se ve este.
+        var ids = [r.id]
+        if let i = results.firstIndex(where: { $0.id == r.id }),
+           results.indices.contains(i + 1) {
+            ids.append(results[i + 1].id)
+        }
+        prepare(ids)
         status = "Preparando vídeo…"
-        for _ in 0..<60 {
+        let started = Date()
+        for _ in 0..<120 {
             do {
-                let (_, resp) = try await URLSession.shared.data(
-                    from: URL(string: base + "/api/play/" + r.id)!)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if code == 206 || code == 200 {
-                    playing = r
-                    playingURL = URL(string: base + "/api/play/" + r.id)
-                    status = ""
-                    return
+                var req = URLRequest(url: URL(string: base + "/api/play/" + r.id + "/status")!)
+                req.timeoutInterval = 10
+                let (data, _) = try await URLSession.shared.data(for: req)
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let st = obj["status"] as? String ?? ""
+                    if st == "ready" {
+                        playing = r
+                        playingURL = URL(string: base + "/api/play/" + r.id)
+                        status = ""
+                        return
+                    }
+                    if st == "error" {
+                        status = "No se pudo preparar: \(obj["error"] as? String ?? "")"
+                        ClientLog.report(tab: "YouTube", category: "reproduccion",
+                                         message: "Error preparando vídeo de YouTube")
+                        return
+                    }
+                    let pr = obj["progress"] as? Int ?? 0
+                    let secs = Int(Date().timeIntervalSince(started))
+                    status = pr > 0 ? "Preparando vídeo… \(pr)% (\(secs) s)"
+                                    : "Preparando vídeo… (\(secs) s)"
                 }
             } catch {
                 status = "El descargador no responde en \(base)"
@@ -491,7 +759,7 @@ struct YouTubeView: View {
                                  message: "El descargador no responde al preparar vídeo")
                 return
             }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 700_000_000)
         }
         status = "Tarda demasiado en preparar el vídeo"
         ClientLog.report(tab: "YouTube", category: "reproduccion",
