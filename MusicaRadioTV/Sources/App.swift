@@ -1,67 +1,98 @@
 import SwiftUI
 import AVFoundation
+import AVKit
 
-// Música y Radio para Apple TV: FrameAmp (Plex) + Radio Frame en una app.
-// v0.1 preparada sin compilar (sin Mac local): se compila en GitHub Actions
-// sin firma y se instala/firma con atvloadly, igual que Nuvio y MonkTV.
+// Música y Radio para Apple TV: FrameAmp (Plex) + Radio Frame + Vídeos YouTube.
+// Se compila en GitHub Actions sin firma y se instala/firma con atvloadly.
 
 struct Station: Codable, Identifiable, Hashable {
     var id = UUID()
     var name: String
     var url: String
+    var favorite: Bool = false
 }
 
 struct PlexItem: Identifiable, Hashable {
-    let id: String          // ratingKey
+    let id: String
     let title: String
     let subtitle: String
-    let thumb: String?      // ruta relativa en el servidor
-    let type: String        // artist / album / track / playlist
-    let partKey: String?    // solo pistas
+    let thumb: String?
+    let type: String
+    let partKey: String?
+    let durationMs: Int
+}
+
+struct QueueItem {
+    let title: String
+    let subtitle: String
+    let url: URL
+    var ratingKey: String? = nil
+    var durationMs: Int = 0
+    var isRadio: Bool = false
 }
 
 @MainActor
-final class Player: ObservableObject {
+final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDelegate {
     @Published var title = ""
     @Published var subtitle = ""
+    @Published var nowPlaying = ""        // metadatos ICY de la radio
     @Published var isPlaying = false
     @Published var black = false
     private var av: AVPlayer?
-    private var queue: [(title: String, subtitle: String, url: URL)] = []
+    private var queue: [QueueItem] = []
     private var index = 0
     private var blackTask: Task<Void, Never>?
+    private var timelineTask: Task<Void, Never>?
+    var plex: Plex?
     var blackDelay: Double {
         let v = UserDefaults.standard.double(forKey: "blackDelay")
         return v == 0 ? 8 : v
     }
 
-    func playQueue(_ items: [(String, String, URL)], start: Int = 0) {
-        queue = items.map { ($0.0, $0.1, $0.2) }
-        index = start
-        playCurrent()
+    func playQueue(_ items: [QueueItem], start: Int = 0) {
+        queue = items; index = start; playCurrent()
     }
     func playRadio(_ s: Station) {
         guard let u = URL(string: s.url) else { return }
-        queue = [(s.name, "Radio", u)]; index = 0; playCurrent()
+        UserDefaults.standard.set(s.url, forKey: "lastStationURL")
+        queue = [QueueItem(title: s.name, subtitle: "Radio", url: u, isRadio: true)]
+        index = 0; playCurrent()
     }
     private func playCurrent() {
         guard queue.indices.contains(index) else { return }
+        reportTimeline(state: "stopped")
         let item = queue[index]
-        title = item.title; subtitle = item.subtitle
+        title = item.title; subtitle = item.subtitle; nowPlaying = ""
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        av = AVPlayer(url: item.url)
+        let avItem = AVPlayerItem(url: item.url)
+        if item.isRadio {
+            let output = AVPlayerItemMetadataOutput(identifiers: nil)
+            output.setDelegate(self, queue: .main)
+            avItem.add(output)
+        }
+        av = AVPlayer(playerItem: avItem)
         av?.play(); isPlaying = true
         NotificationCenter.default.removeObserver(self)
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
-            object: av?.currentItem, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.next() }
+            object: avItem, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.finished() }
         }
         scheduleBlack()
+        startTimeline()
+    }
+    private func finished() {
+        if let key = queue[safe: index]?.ratingKey { plex?.scrobble(ratingKey: key) }
+        next()
     }
     func toggle() {
-        if isPlaying { av?.pause(); isPlaying = false; black = false; blackTask?.cancel() }
-        else { av?.play(); isPlaying = true; scheduleBlack() }
+        if isPlaying {
+            av?.pause(); isPlaying = false; black = false; blackTask?.cancel()
+            reportTimeline(state: "paused")
+        } else {
+            av?.play(); isPlaying = true; scheduleBlack()
+            reportTimeline(state: "playing")
+        }
     }
     func next() { if index + 1 < queue.count { index += 1; playCurrent() } }
     func previous() { if index > 0 { index -= 1; playCurrent() } }
@@ -75,6 +106,41 @@ final class Player: ObservableObject {
             if !Task.isCancelled { self?.black = true }
         }
     }
+    // Registro de escuchas en Plex: timeline cada 10 s y al pausar/parar.
+    private func startTimeline() {
+        timelineTask?.cancel()
+        guard queue[safe: index]?.ratingKey != nil else { return }
+        reportTimeline(state: "playing")
+        timelineTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard let self, self.isPlaying else { continue }
+                self.reportTimeline(state: "playing")
+            }
+        }
+    }
+    private func reportTimeline(state: String) {
+        guard let item = queue[safe: index], let key = item.ratingKey, let plex else { return }
+        let seconds = av?.currentTime().seconds ?? 0
+        let timeMs = seconds.isFinite ? Int(seconds * 1000) : 0
+        plex.timeline(ratingKey: key, state: state, timeMs: timeMs, durationMs: item.durationMs)
+    }
+    // Metadatos ICY (título de la canción en la radio).
+    nonisolated func metadataOutput(_ output: AVPlayerItemMetadataOutput,
+                                    didOutputTimedMetadataGroups groups: [AVTimedMetadataGroup],
+                                    from track: AVPlayerItemTrack?) {
+        for group in groups {
+            for meta in group.items {
+                if let value = meta.stringValue, !value.isEmpty {
+                    Task { @MainActor in self.nowPlaying = value }
+                }
+            }
+        }
+    }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }
 
 @MainActor
@@ -100,7 +166,6 @@ final class Plex: ObservableObject {
         UserDefaults.standard.set(token, forKey: "plexToken")
         status = "Guardado"
     }
-    // Enlace con código en plex.tv/link, como FrameAmp.
     func startPIN() async {
         var req = URLRequest(url: URL(string: "https://plex.tv/api/v2/pins?strong=true")!)
         req.httpMethod = "POST"; headers(&req)
@@ -130,7 +195,6 @@ final class Plex: ObservableObject {
         for res in arr where (res["provides"] as? String)?.contains("server") == true {
             if let t = res["accessToken"] as? String { token = t }
             let conns = res["connections"] as? [[String: Any]] ?? []
-            // Preferir conexión local (misma red que el Mac mini).
             let sorted = conns.sorted { (($0["local"] as? Bool) ?? false) && !(($1["local"] as? Bool) ?? false) }
             if let uri = sorted.first?["uri"] as? String {
                 saveManual(server: uri, token: token); pinCode = ""; status = "Conectado a tu Plex"; return
@@ -144,19 +208,44 @@ final class Plex: ObservableObject {
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let mc = root["MediaContainer"] as? [String: Any] else { return [] }
-        let rows = (mc["Metadata"] as? [[String: Any]]) ?? (mc["Directory"] as? [[String: Any]]) ?? []
+        var rows = (mc["Metadata"] as? [[String: Any]]) ?? (mc["Directory"] as? [[String: Any]]) ?? []
+        // /hubs/search devuelve Hub con Metadata dentro.
+        if rows.isEmpty, let hubs = mc["Hub"] as? [[String: Any]] {
+            rows = hubs.flatMap { ($0["Metadata"] as? [[String: Any]]) ?? [] }
+        }
         return rows.map { r in
             let part = ((r["Media"] as? [[String: Any]])?.first?["Part"] as? [[String: Any]])?.first?["key"] as? String
             return PlexItem(id: "\(r["ratingKey"] ?? r["key"] ?? UUID().uuidString)",
                 title: r["title"] as? String ?? "?",
                 subtitle: (r["parentTitle"] as? String) ?? (r["grandparentTitle"] as? String) ?? "",
-                thumb: r["thumb"] as? String,
+                thumb: (r["thumb"] as? String) ?? (r["parentThumb"] as? String) ?? (r["grandparentThumb"] as? String),
                 type: r["type"] as? String ?? "",
-                partKey: part)
+                partKey: part,
+                durationMs: r["duration"] as? Int ?? 0)
         }
     }
     func sections() async -> [PlexItem] {
         await get("/library/sections").filter { $0.type == "artist" }
+    }
+    func search(_ query: String) async -> [PlexItem] {
+        let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        let items = await get("/hubs/search?query=\(q)&limit=50")
+        return items.filter { ["artist", "album", "track", "playlist"].contains($0.type) }
+    }
+    func timeline(ratingKey: String, state: String, timeMs: Int, durationMs: Int) {
+        guard connected else { return }
+        let path = "/:/timeline?ratingKey=\(ratingKey)&key=%2Flibrary%2Fmetadata%2F\(ratingKey)"
+            + "&state=\(state)&time=\(timeMs)&duration=\(durationMs)"
+        guard let url = URL(string: serverURL + path) else { return }
+        var req = URLRequest(url: url); headers(&req)
+        Task { _ = try? await URLSession.shared.data(for: req) }
+    }
+    func scrobble(ratingKey: String) {
+        guard connected,
+              let url = URL(string: "\(serverURL)/:/scrobble?key=\(ratingKey)&identifier=com.plexapp.plugins.library")
+        else { return }
+        var req = URLRequest(url: url); headers(&req)
+        Task { _ = try? await URLSession.shared.data(for: req) }
     }
     func streamURL(for item: PlexItem) -> URL? {
         guard let key = item.partKey else { return nil }
@@ -166,28 +255,52 @@ final class Plex: ObservableObject {
         guard let t = item.thumb else { return nil }
         return URL(string: "\(serverURL)\(t)?X-Plex-Token=\(token)")
     }
+    func queueItem(_ t: PlexItem, fallbackSubtitle: String) -> QueueItem? {
+        streamURL(for: t).map {
+            QueueItem(title: t.title,
+                      subtitle: t.subtitle.isEmpty ? fallbackSubtitle : t.subtitle,
+                      url: $0, ratingKey: t.id, durationMs: t.durationMs)
+        }
+    }
 }
 
 struct ContentView: View {
     @EnvironmentObject var player: Player
+    @FocusState private var blackFocused: Bool
     var body: some View {
         ZStack {
             TabView {
                 PlexView().tabItem { Label("Música Plex", systemImage: "music.note.list") }
                 RadioView().tabItem { Label("Radio", systemImage: "radio") }
+                VideosView().tabItem { Label("Vídeos", systemImage: "play.rectangle") }
                 SettingsView().tabItem { Label("Ajustes", systemImage: "gearshape") }
             }
             if player.black {
+                // Pantalla en negro: ◀ ▶ anterior/siguiente sin encender;
+                // cualquier otra tecla (OK, menú…) despierta.
                 Color.black.ignoresSafeArea()
+                    .focusable(true)
+                    .focused($blackFocused)
+                    .onMoveCommand { direction in
+                        switch direction {
+                        case .left: player.previous()
+                        case .right: player.next()
+                        default: player.wake()
+                        }
+                    }
                     .onTapGesture { player.wake() }
+                    .onExitCommand { player.wake() }
+                    .onAppear { blackFocused = true }
             } else if !player.title.isEmpty {
                 VStack { Spacer()
                     HStack {
                         VStack(alignment: .leading) {
                             Text(player.title).font(.headline)
-                            Text(player.subtitle).font(.subheadline).foregroundStyle(.secondary)
+                            Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
+                                .font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
+                        Button("⏮") { player.previous() }
                         Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
                         Button("⏭") { player.next() }
                     }.padding().background(.thinMaterial)
@@ -202,7 +315,9 @@ struct PlexView: View {
     @EnvironmentObject var plex: Plex
     @EnvironmentObject var player: Player
     @State var items: [PlexItem] = []
+    @State var recent: [PlexItem] = []
     @State var pathTitle = "Artistas"
+    @State var query = ""
     var body: some View {
         NavigationStack {
             Group {
@@ -219,44 +334,81 @@ struct PlexView: View {
                         Text("O conexión manual en Ajustes.").foregroundStyle(.secondary)
                     }
                 } else {
-                    List(items) { item in
-                        Button {
-                            Task { await open(item) }
-                        } label: {
-                            HStack {
-                                if let u = plex.thumbURL(item) {
-                                    AsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
-                                        .frame(width: 80, height: 80).cornerRadius(8)
-                                }
-                                VStack(alignment: .leading) {
-                                    Text(item.title)
-                                    if !item.subtitle.isEmpty { Text(item.subtitle).foregroundStyle(.secondary) }
-                                }
+                    // Fondo liso oscuro, sin carátula de fondo: legible desde el sofá.
+                    List {
+                        Section("Buscar") {
+                            TextField("Artista, álbum o canción", text: $query)
+                                .onSubmit { Task { await doSearch() } }
+                        }
+                        if !recent.isEmpty {
+                            Section("Añadidos recientemente") {
+                                ForEach(recent) { row($0) }
                             }
                         }
+                        Section(pathTitle) {
+                            ForEach(items) { row($0) }
+                        }
                     }
+                    .scrollContentBackground(.hidden)
+                    .background(Color(red: 0.05, green: 0.05, blue: 0.08))
                 }
             }
-            .navigationTitle(pathTitle)
+            .navigationTitle("Música Plex")
             .task { await loadHome() }
             .toolbar {
                 Button("Artistas") { Task { await loadHome() } }
                 Button("Álbumes") { Task { await loadAlbums() } }
                 Button("Listas") { Task { items = await plex.get("/playlists?playlistType=audio"); pathTitle = "Listas" } }
+                Button("🔀 Aleatorio") { Task { await shuffle() } }
             }
         }
+    }
+    @ViewBuilder func row(_ item: PlexItem) -> some View {
+        Button {
+            Task { await open(item) }
+        } label: {
+            HStack {
+                if let u = plex.thumbURL(item) {
+                    AsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
+                        .frame(width: 80, height: 80).cornerRadius(8)
+                }
+                VStack(alignment: .leading) {
+                    Text(item.title).foregroundStyle(.white)
+                    if !item.subtitle.isEmpty {
+                        Text(item.subtitle).foregroundStyle(Color(white: 0.75))
+                    }
+                }
+            }
+        }
+        .listRowBackground(Color.white.opacity(0.08))
+    }
+    func doSearch() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        items = await plex.search(q)
+        pathTitle = "Resultados: \(q)"
     }
     func loadHome() async {
         guard plex.connected else { return }
         pathTitle = "Artistas"
         if let s = await plex.sections().first {
             items = await plex.get("/library/sections/\(s.id)/all?type=8")
+            recent = await plex.get("/library/sections/\(s.id)/recentlyAdded?type=9")
         }
     }
     func loadAlbums() async {
         pathTitle = "Álbumes"
         if let s = await plex.sections().first {
             items = await plex.get("/library/sections/\(s.id)/all?type=9")
+        }
+    }
+    func shuffle() async {
+        guard let s = await plex.sections().first else { return }
+        let tracks = await plex.get("/library/sections/\(s.id)/all?type=10&sort=random&limit=100")
+        let queue = tracks.compactMap { plex.queueItem($0, fallbackSubtitle: "Aleatorio") }
+        if !queue.isEmpty {
+            player.playQueue(queue)
+            items = tracks; pathTitle = "Mezcla aleatoria"
         }
     }
     func open(_ item: PlexItem) async {
@@ -268,14 +420,12 @@ struct PlexView: View {
             let tracks = item.type == "album"
                 ? await plex.get("/library/metadata/\(item.id)/children")
                 : await plex.get("/playlists/\(item.id)/items")
-            let queue: [(String, String, URL)] = tracks.compactMap { t in
-                plex.streamURL(for: t).map { (t.title, t.subtitle.isEmpty ? item.title : t.subtitle, $0) }
-            }
+            let queue = tracks.compactMap { plex.queueItem($0, fallbackSubtitle: item.title) }
             if !queue.isEmpty { player.playQueue(queue) }
             items = tracks; pathTitle = item.title
         case "track":
-            if let u = plex.streamURL(for: item) {
-                player.playQueue([(item.title, item.subtitle, u)])
+            if let q = plex.queueItem(item, fallbackSubtitle: item.subtitle) {
+                player.playQueue([q])
             }
         default: break
         }
@@ -290,6 +440,7 @@ struct RadioView: View {
     @State var query = ""
     @State var results: [Station] = []
     @State var searching = false
+    @State var lastURL = UserDefaults.standard.string(forKey: "lastStationURL") ?? ""
     static let defaults = [
         Station(name: "Sednastream 8150", url: "http://az1.sednastream.com/radio/8150/Live"),
         Station(name: "Café del Mar Radio", url: "https://streams.radio.co/se1a320b47/listen"),
@@ -302,6 +453,8 @@ struct RadioView: View {
     func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(stations), forKey: "stations")
     }
+    var favorites: [Station] { stations.filter { $0.favorite } }
+    var others: [Station] { stations.filter { !$0.favorite } }
     func search() async {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
@@ -315,7 +468,7 @@ struct RadioView: View {
             URLQueryItem(name: "reverse", value: "true"),
         ]
         var req = URLRequest(url: comps.url!)
-        req.setValue("MusicaRadioTV/0.2", forHTTPHeaderField: "User-Agent")
+        req.setValue("MusicaRadioTV/0.3", forHTTPHeaderField: "User-Agent")
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
             results = []; return
@@ -328,20 +481,48 @@ struct RadioView: View {
             return Station(name: country.isEmpty ? name : "\(name) (\(country))", url: url)
         }
     }
+    @ViewBuilder func stationRow(_ s: Station) -> some View {
+        HStack {
+            Button {
+                player.playRadio(s); lastURL = s.url
+            } label: {
+                HStack {
+                    Text(s.name)
+                    if s.url == lastURL {
+                        Text("· última").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Spacer()
+            Button(s.favorite ? "★" : "☆") {
+                if let i = stations.firstIndex(where: { $0.id == s.id }) {
+                    stations[i].favorite.toggle(); save()
+                }
+            }
+        }
+    }
     var body: some View {
         NavigationStack {
             List {
-                ForEach(stations) { s in
-                    Button(s.name) { player.playRadio(s) }
+                if !favorites.isEmpty {
+                    Section("Favoritas") {
+                        ForEach(favorites) { stationRow($0) }
+                    }
                 }
-                .onDelete { stations.remove(atOffsets: $0); save() }
+                Section("Emisoras") {
+                    ForEach(others) { stationRow($0) }
+                        .onDelete { offsets in
+                            let ids = offsets.map { others[$0].id }
+                            stations.removeAll { ids.contains($0.id) }; save()
+                        }
+                }
                 Section("Buscar emisora") {
                     TextField("Nombre de la emisora", text: $query)
                         .onSubmit { Task { await search() } }
                     Button(searching ? "Buscando…" : "Buscar") { Task { await search() } }
                     ForEach(results) { s in
                         HStack {
-                            Button(s.name) { player.playRadio(s) }
+                            Button(s.name) { player.playRadio(s); lastURL = s.url }
                             Spacer()
                             Button("Guardar") {
                                 if !stations.contains(where: { $0.url == s.url }) {
@@ -365,10 +546,283 @@ struct RadioView: View {
     }
 }
 
+// MARK: - Vídeos YouTube del disco del router (WebDAV)
+
+struct DavEntry: Identifiable, Hashable {
+    let id: String        // href
+    let name: String
+    let isDir: Bool
+    var url: URL { URL(string: id)! }
+}
+
+final class DavParser: NSObject, XMLParserDelegate {
+    var entries: [DavEntry] = []
+    private var href = ""
+    private var inHref = false
+    private var isDir = false
+    func parse(_ data: Data) -> [DavEntry] {
+        let p = XMLParser(data: data); p.delegate = self; p.parse()
+        return entries
+    }
+    func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                qualifiedName qName: String?, attributes attributeDict: [String: String]) {
+        let tag = elementName.lowercased()
+        if tag.hasSuffix("response") { href = ""; isDir = false }
+        if tag.hasSuffix("href") { inHref = true }
+        if tag.hasSuffix("collection") { isDir = true }
+    }
+    func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if inHref { href += string }
+    }
+    func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?,
+                qualifiedName qName: String?) {
+        let tag = elementName.lowercased()
+        if tag.hasSuffix("href") { inHref = false }
+        if tag.hasSuffix("response"), !href.isEmpty {
+            let clean = href.trimmingCharacters(in: .whitespacesAndNewlines)
+            let decoded = clean.removingPercentEncoding ?? clean
+            let name = decoded.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                .split(separator: "/").last.map(String.init) ?? decoded
+            entries.append(DavEntry(id: clean, name: name, isDir: isDir))
+        }
+    }
+}
+
+enum WebDAV {
+    static var base: String {
+        let v = UserDefaults.standard.string(forKey: "davBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.1:6008/disk1_part1/Videos/Youtube/" : v
+    }
+    static func request(_ url: URL, method: String) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        let user = UserDefaults.standard.string(forKey: "davUser") ?? ""
+        let pass = UserDefaults.standard.string(forKey: "davPass") ?? ""
+        if !user.isEmpty {
+            let cred = Data("\(user):\(pass)".utf8).base64EncodedString()
+            req.setValue("Basic \(cred)", forHTTPHeaderField: "Authorization")
+        }
+        return req
+    }
+    static func list(_ url: URL) async -> [DavEntry] {
+        var req = request(url, method: "PROPFIND")
+        req.setValue("1", forHTTPHeaderField: "Depth")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 207 else { return [] }
+        let all = DavParser().parse(data)
+        // La primera entrada es la propia carpeta.
+        return Array(all.dropFirst()).sorted {
+            $0.isDir != $1.isDir ? $0.isDir : $0.name.localizedCompare($1.name) == .orderedAscending
+        }
+    }
+    static func absolute(_ entry: DavEntry) -> URL {
+        if entry.id.hasPrefix("http") { return entry.url }
+        let baseURL = URL(string: base)!
+        let origin = "\(baseURL.scheme ?? "http")://\(baseURL.host ?? "")"
+            + (baseURL.port.map { ":\($0)" } ?? "")
+        return URL(string: origin + (entry.id.hasPrefix("/") ? entry.id : "/" + entry.id))!
+    }
+}
+
+struct VideosView: View {
+    @State var path: [DavEntry] = []
+    @State var entries: [DavEntry] = []
+    @State var loading = false
+    @State var playing: DavEntry?
+    @State var siblings: [DavEntry] = []
+    let videoExt = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
+    var currentURL: URL {
+        if let last = path.last { return WebDAV.absolute(last) }
+        return URL(string: WebDAV.base)!
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                if !path.isEmpty {
+                    Button("⬅ Atrás") {
+                        path.removeLast()
+                        Task { await load() }
+                    }
+                }
+                if loading { Text("Cargando…") }
+                if entries.isEmpty && !loading {
+                    Text("Sin vídeos o sin acceso. Revisa la URL WebDAV en Ajustes "
+                         + "(si el disco pide usuario, ponlo allí).")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(entries) { e in
+                    if e.isDir {
+                        Button("📁 \(e.name)") {
+                            path.append(e)
+                            Task { await load() }
+                        }
+                    } else if videoExt.contains((e.name as NSString).pathExtension.lowercased()) {
+                        Button {
+                            siblings = entries.filter {
+                                !$0.isDir && videoExt.contains(($0.name as NSString).pathExtension.lowercased())
+                            }
+                            playing = e
+                        } label: {
+                            HStack {
+                                Text(e.name)
+                                Spacer()
+                                if UserDefaults.standard.bool(forKey: "watched:" + e.id) {
+                                    Text("✓ visto").foregroundStyle(.secondary)
+                                } else if UserDefaults.standard.double(forKey: "pos:" + e.id) > 5 {
+                                    Text("▶ seguir").foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(path.last?.name ?? "Vídeos")
+            .task { await load() }
+            .toolbar {
+                Button("Recargar") { Task { await load() } }
+            }
+            .fullScreenCover(item: $playing) { video in
+                VideoPlayerView(entry: video, siblings: siblings) { next in
+                    playing = next
+                }
+            }
+        }
+    }
+    func load() async {
+        loading = true
+        entries = await WebDAV.list(currentURL)
+        loading = false
+    }
+}
+
+struct Cue: Identifiable {
+    let id = UUID()
+    let start: Double
+    let end: Double
+    let text: String
+}
+
+struct VideoPlayerView: View {
+    let entry: DavEntry
+    let siblings: [DavEntry]
+    let onNext: (DavEntry?) -> Void
+    @State var avPlayer: AVPlayer?
+    @State var cues: [Cue] = []
+    @State var seconds: Double = 0
+    @Environment(\.dismiss) var dismiss
+    var currentCue: String {
+        cues.first { seconds >= $0.start && seconds <= $0.end }?.text ?? ""
+    }
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if let avPlayer {
+                VideoPlayer(player: avPlayer)
+                    .ignoresSafeArea()
+            }
+            if !currentCue.isEmpty {
+                Text(currentCue)
+                    .font(.title3).foregroundStyle(.white)
+                    .padding(12)
+                    .background(Color.black.opacity(0.7))
+                    .cornerRadius(8)
+                    .padding(.bottom, 60)
+            }
+        }
+        .onAppear { start() }
+        .onDisappear { savePosition(); avPlayer?.pause() }
+        .onExitCommand { savePosition(); dismiss() }
+    }
+    func start() {
+        let url = WebDAV.absolute(entry)
+        var headers: [String: String] = [:]
+        let user = UserDefaults.standard.string(forKey: "davUser") ?? ""
+        let pass = UserDefaults.standard.string(forKey: "davPass") ?? ""
+        if !user.isEmpty {
+            headers["Authorization"] = "Basic " + Data("\(user):\(pass)".utf8).base64EncodedString()
+        }
+        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let item = AVPlayerItem(asset: asset)
+        let p = AVPlayer(playerItem: item)
+        avPlayer = p
+        let saved = UserDefaults.standard.double(forKey: "pos:" + entry.id)
+        if saved > 5 {
+            p.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
+        }
+        p.play()
+        p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600),
+                                  queue: .main) { t in
+            seconds = t.seconds
+        }
+        NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
+            object: item, queue: .main) { _ in
+            UserDefaults.standard.set(true, forKey: "watched:" + entry.id)
+            UserDefaults.standard.removeObject(forKey: "pos:" + entry.id)
+            if let i = siblings.firstIndex(of: entry), i + 1 < siblings.count {
+                onNext(siblings[i + 1])
+            } else {
+                onNext(nil)
+            }
+        }
+        Task { await loadSubtitles() }
+    }
+    func savePosition() {
+        guard let p = avPlayer else { return }
+        let t = p.currentTime().seconds
+        if t.isFinite && t > 5 {
+            UserDefaults.standard.set(t, forKey: "pos:" + entry.id)
+        }
+    }
+    // Subtítulos .srt/.vtt junto al vídeo (mismo nombre, con o sin .es).
+    func loadSubtitles() async {
+        let videoURL = WebDAV.absolute(entry)
+        let baseName = videoURL.deletingPathExtension().absoluteString
+        for suffix in [".es.srt", ".srt", ".es.vtt", ".vtt"] {
+            guard let u = URL(string: baseName + suffix) else { continue }
+            let req = WebDAV.request(u, method: "GET")
+            if let (data, resp) = try? await URLSession.shared.data(for: req),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let text = String(data: data, encoding: .utf8) {
+                cues = parseCues(text)
+                if !cues.isEmpty { return }
+            }
+        }
+    }
+    func parseCues(_ text: String) -> [Cue] {
+        var result: [Cue] = []
+        let blocks = text.replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n\n")
+        for block in blocks {
+            let lines = block.split(separator: "\n").map(String.init)
+            guard let timing = lines.first(where: { $0.contains("-->") }) else { continue }
+            let parts = timing.components(separatedBy: "-->")
+            guard parts.count == 2 else { continue }
+            let start = parseTime(parts[0]), end = parseTime(parts[1])
+            let body = lines.filter { !$0.contains("-->") && Int($0) == nil }
+                .joined(separator: "\n")
+            if !body.isEmpty {
+                result.append(Cue(start: start, end: end, text: body))
+            }
+        }
+        return result
+    }
+    func parseTime(_ s: String) -> Double {
+        let clean = s.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: ",", with: ".")
+            .split(separator: " ").first.map(String.init) ?? "0"
+        let parts = clean.split(separator: ":").compactMap { Double($0) }
+        if parts.count == 3 { return parts[0] * 3600 + parts[1] * 60 + parts[2] }
+        if parts.count == 2 { return parts[0] * 60 + parts[1] }
+        return parts.first ?? 0
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var plex: Plex
     @State var server = ""
     @State var token = ""
+    @State var davBase = UserDefaults.standard.string(forKey: "davBase") ?? ""
+    @State var davUser = UserDefaults.standard.string(forKey: "davUser") ?? ""
+    @State var davPass = UserDefaults.standard.string(forKey: "davPass") ?? ""
     @State var delay = UserDefaults.standard.double(forKey: "blackDelay") == 0 ? 8.0
         : UserDefaults.standard.double(forKey: "blackDelay")
     var body: some View {
@@ -378,6 +832,16 @@ struct SettingsView: View {
                     Picker("Segundos", selection: $delay) {
                         ForEach([5.0, 8, 15, 30, 60], id: \.self) { Text("\(Int($0))").tag($0) }
                     }.onChange(of: delay) { _, v in UserDefaults.standard.set(v, forKey: "blackDelay") }
+                }
+                Section("Vídeos WebDAV (disco del router)") {
+                    TextField("http://192.168.8.1:6008/disk1_part1/Videos/Youtube/", text: $davBase)
+                    TextField("Usuario (si pide)", text: $davUser)
+                    SecureField("Contraseña (si pide)", text: $davPass)
+                    Button("Guardar WebDAV") {
+                        UserDefaults.standard.set(davBase, forKey: "davBase")
+                        UserDefaults.standard.set(davUser, forKey: "davUser")
+                        UserDefaults.standard.set(davPass, forKey: "davPass")
+                    }
                 }
                 Section("Plex manual") {
                     TextField("http://192.168.8.x:32400", text: $server)
@@ -396,7 +860,10 @@ struct MusicaRadioTVApp: App {
     @StateObject var plex = Plex()
     var body: some Scene {
         WindowGroup {
-            ContentView().environmentObject(player).environmentObject(plex)
+            ContentView()
+                .environmentObject(player)
+                .environmentObject(plex)
+                .onAppear { player.plex = plex }
         }
     }
 }
