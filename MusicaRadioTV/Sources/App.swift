@@ -287,6 +287,9 @@ struct RadioView: View {
     @State var stations: [Station] = RadioView.load()
     @State var newName = ""
     @State var newURL = ""
+    @State var query = ""
+    @State var results: [Station] = []
+    @State var searching = false
     static let defaults = [
         Station(name: "Sednastream 8150", url: "http://az1.sednastream.com/radio/8150/Live"),
         Station(name: "Café del Mar Radio", url: "https://streams.radio.co/se1a320b47/listen"),
@@ -299,6 +302,32 @@ struct RadioView: View {
     func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(stations), forKey: "stations")
     }
+    func search() async {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        searching = true; defer { searching = false }
+        var comps = URLComponents(string: "https://de1.api.radio-browser.info/json/stations/search")!
+        comps.queryItems = [
+            URLQueryItem(name: "name", value: q),
+            URLQueryItem(name: "limit", value: "30"),
+            URLQueryItem(name: "hidebroken", value: "true"),
+            URLQueryItem(name: "order", value: "clickcount"),
+            URLQueryItem(name: "reverse", value: "true"),
+        ]
+        var req = URLRequest(url: comps.url!)
+        req.setValue("MusicaRadioTV/0.2", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            results = []; return
+        }
+        results = arr.compactMap { r in
+            guard let name = r["name"] as? String, !name.isEmpty else { return nil }
+            let url = (r["url_resolved"] as? String) ?? (r["url"] as? String) ?? ""
+            guard !url.isEmpty else { return nil }
+            let country = r["country"] as? String ?? ""
+            return Station(name: country.isEmpty ? name : "\(name) (\(country))", url: url)
+        }
+    }
     var body: some View {
         NavigationStack {
             List {
@@ -306,7 +335,22 @@ struct RadioView: View {
                     Button(s.name) { player.playRadio(s) }
                 }
                 .onDelete { stations.remove(atOffsets: $0); save() }
-                Section("Añadir emisora") {
+                Section("Buscar emisora") {
+                    TextField("Nombre de la emisora", text: $query)
+                    Button(searching ? "Buscando…" : "Buscar") { Task { await search() } }
+                    ForEach(results) { s in
+                        HStack {
+                            Button(s.name) { player.playRadio(s) }
+                            Spacer()
+                            Button("Guardar") {
+                                if !stations.contains(where: { $0.url == s.url }) {
+                                    stations.append(s); save()
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("Añadir emisora a mano") {
                     TextField("Nombre", text: $newName)
                     TextField("URL del stream", text: $newURL)
                     Button("Guardar") {
