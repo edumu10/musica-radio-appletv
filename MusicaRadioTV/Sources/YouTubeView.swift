@@ -162,6 +162,12 @@ struct YTPlayerView: View {
         subTask = Task { await loadCC() }
     }
     func loadCC() async {
+        await loadSidecarCC()
+        if let item = player?.currentItem {
+            await EmbeddedSubtitles.apply(to: item, lang: subLang, useEmbedded: cues.isEmpty)
+        }
+    }
+    func loadSidecarCC() async {
         if subLang == "off" { cues = []; return }
         let lang = subLang
         guard let u = URL(string: base + "/api/youtube/subtitles/" + videoId
@@ -180,13 +186,14 @@ struct YTPlayerView: View {
         }
     }
     func start() {
-        reloadCC()
         let p = AVPlayer(url: url)
+        p.appliesMediaSelectionCriteriaAutomatically = false
         p.defaultRate = rate
         player = p
         ui.attach(p)
         ui.rate = rate
         p.playImmediately(atRate: rate)
+        reloadCC()
         Task {
             if let u = URL(string: base + "/api/sponsorblock/" + videoId),
                let (data, _) = try? await URLSession.shared.data(from: u),

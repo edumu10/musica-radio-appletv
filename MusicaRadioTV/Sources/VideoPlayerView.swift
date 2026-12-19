@@ -344,6 +344,8 @@ struct VideoPlayerView: View {
         item.preferredForwardBufferDuration = 30
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         let p = AVPlayer(playerItem: item)
+        // Los subtítulos los decide la app, no los ajustes del sistema.
+        p.appliesMediaSelectionCriteriaAutomatically = false
         p.defaultRate = rate          // play() respeta la velocidad elegida
         avPlayer = p
         ui.attach(p)
@@ -453,6 +455,17 @@ struct VideoPlayerView: View {
         ui.flash("Letra \(Int(subFontSize))")
     }
     func loadSubtitles(refreshList: Bool = true) async {
+        await loadSidecarSubtitles(refreshList: refreshList)
+        // Pistas internas del vídeo: se añaden a ▲▼ y se aplican (o se
+        // apagan con «Desactivados»).
+        guard let item = avPlayer?.currentItem else { return }
+        for lang in await EmbeddedSubtitles.languages(of: item)
+        where !subOptions.contains(where: { $0.lang == lang }) {
+            subOptions.append((lang: lang, label: PureLogic.subtitleLabel(lang) + " (interno)"))
+        }
+        await EmbeddedSubtitles.apply(to: item, lang: subLang, useEmbedded: cues.isEmpty)
+    }
+    func loadSidecarSubtitles(refreshList: Bool) async {
         if !entry.relPath.isEmpty, refreshList || subOptions.isEmpty {
             // Idiomas disponibles junto al vídeo.
             var listComps = URLComponents(string: CleanupAPI.base + "/api/videos/subtitles")!
