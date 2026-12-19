@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import ImageIO
 
 // Fiabilidad: copia automática de ajustes en el descargador, envío de
 // errores a POST /api/client-log y caché local (listas + miniaturas).
@@ -275,19 +276,30 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         }
         .task(id: url) { await load() }
     }
+    // Memoria al instante; disco y descarga fuera del hilo principal, con
+    // la imagen reducida (las carátulas de Plex pueden ser de 3000 px y
+    // decodificarlas en el hilo principal daba tirones al mover el foco).
     private func load() async {
-        guard let url else { return }
-        if let hit = ThumbnailCache.shared.image(for: url) {
+        guard let url else { uiImage = nil; return }
+        if let hit = ThumbnailCache.shared.memoryImage(for: url) {
             uiImage = hit
+            return
+        }
+        uiImage = nil   // sin la miniatura anterior mientras carga la nueva
+        if let disk = await Task.detached(priority: .userInitiated, operation: {
+            ThumbnailCache.shared.diskImage(for: url)
+        }).value {
+            if !Task.isCancelled { uiImage = disk }
             return
         }
         var req = URLRequest(url: url)
         req.timeoutInterval = 15
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let image = UIImage(data: data) else { return }
-        ThumbnailCache.shared.store(image, data: data, for: url)
-        uiImage = image
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return }
+        let image = await Task.detached(priority: .userInitiated, operation: {
+            ThumbnailCache.shared.storeDownloaded(data, for: url)
+        }).value
+        if !Task.isCancelled, let image { uiImage = image }
     }
 }
 
@@ -301,16 +313,22 @@ extension CachedAsyncImage where Placeholder == Color {
     }
 }
 
-final class ThumbnailCache {
+final class ThumbnailCache: @unchecked Sendable {
     static let shared = ThumbnailCache()
-    private let memory = NSCache<NSString, UIImage>()
-    private var dir: URL? {
+    static let maxPixel: CGFloat = 800
+    private let memory: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 400
+        c.totalCostLimit = 150 * 1024 * 1024
+        return c
+    }()
+    private let dir: URL? = {
         guard let base = FileManager.default.urls(
             for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let d = base.appendingPathComponent("thumbnails", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
-    }
+    }()
     private func fileURL(for url: URL) -> URL? {
         var hash: UInt64 = 1469598103934665603
         for byte in url.absoluteString.utf8 {
@@ -319,18 +337,47 @@ final class ThumbnailCache {
         }
         return dir?.appendingPathComponent(String(hash, radix: 16) + ".img")
     }
-    func image(for url: URL) -> UIImage? {
-        if let hit = memory.object(forKey: url.absoluteString as NSString) {
-            return hit
-        }
+    private func remember(_ image: UIImage, for url: URL) {
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        memory.setObject(image, forKey: url.absoluteString as NSString, cost: cost)
+    }
+    // Decodifica y reduce con ImageIO (rápido y con poca memoria).
+    static func decode(_ data: Data) -> UIImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+        ]
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
+        else { return UIImage(data: data) }
+        return UIImage(cgImage: cg)
+    }
+    func memoryImage(for url: URL) -> UIImage? {
+        memory.object(forKey: url.absoluteString as NSString)
+    }
+    func diskImage(for url: URL) -> UIImage? {
         guard let file = fileURL(for: url),
               let data = try? Data(contentsOf: file),
-              let image = UIImage(data: data) else { return nil }
-        memory.setObject(image, forKey: url.absoluteString as NSString)
+              let image = ThumbnailCache.decode(data) else { return nil }
+        remember(image, for: url)
+        return image
+    }
+    // Memoria o disco (lo usa el reproductor para la carátula del sistema).
+    func image(for url: URL) -> UIImage? {
+        memoryImage(for: url) ?? diskImage(for: url)
+    }
+    func storeDownloaded(_ data: Data, for url: URL) -> UIImage? {
+        guard let image = ThumbnailCache.decode(data) else { return nil }
+        remember(image, for: url)
+        if let file = fileURL(for: url) {
+            try? data.write(to: file, options: .atomic)
+        }
         return image
     }
     func store(_ image: UIImage, data: Data, for url: URL) {
-        memory.setObject(image, forKey: url.absoluteString as NSString)
+        remember(image, for: url)
         if let file = fileURL(for: url) {
             try? data.write(to: file, options: .atomic)
         }
