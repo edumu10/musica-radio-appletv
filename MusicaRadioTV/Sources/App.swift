@@ -337,6 +337,7 @@ struct RadioView: View {
                 .onDelete { stations.remove(atOffsets: $0); save() }
                 Section("Buscar emisora") {
                     TextField("Nombre de la emisora", text: $query)
+                        .onSubmit { Task { await search() } }
                     Button(searching ? "Buscando…" : "Buscar") { Task { await search() } }
                     ForEach(results) { s in
                         HStack {
