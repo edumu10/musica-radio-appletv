@@ -238,7 +238,7 @@ struct DownloadsView: View {
                     Button("⟳ Actualizar trabajos") { Task { await loadJobs() } }
                 }
             }
-            .navigationTitle("Descargas")
+            .tabHeader("Descargas")
             .task { await loadStatus(); await loadJobs() }
         }
     }
