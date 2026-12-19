@@ -277,18 +277,35 @@ struct NowPlayingView: View {
                         }
                     }
                     HStack(spacing: 36) {
-                        Button(player.shuffleOn ? "🔀" : "🔀") { player.toggleShuffle() }
-                            .font(.title).opacity(player.shuffleOn ? 1 : 0.55)
-                        Button("⏮") { player.previous() }.font(.largeTitle)
-                        Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
-                            .font(.system(size: 72))
-                        Button("⏭") { player.next() }.font(.largeTitle)
-                        Button(player.repeatMode == .one ? "🔂" : "🔁") { player.cycleRepeat() }
-                            .font(.title).opacity(player.repeatMode == .off ? 0.55 : 1)
+                        if !player.isRadio {
+                            Button { player.toggleShuffle() } label: {
+                                Image(systemName: "shuffle")
+                            }
+                            .font(.title).opacity(player.shuffleOn ? 1 : 0.5)
+                            Button { player.previous() } label: { Image(systemName: "backward.fill") }
+                                .font(.largeTitle)
+                        }
+                        Button { player.toggle() } label: {
+                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        }
+                        .font(.system(size: 60))
+                        if !player.isRadio {
+                            Button { player.next() } label: { Image(systemName: "forward.fill") }
+                                .font(.largeTitle)
+                            Button { player.cycleRepeat() } label: {
+                                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                            }
+                            .font(.title).opacity(player.repeatMode == .off ? 0.5 : 1)
+                        }
+                    }
+                    if !player.errorMessage.isEmpty {
+                        Text(player.errorMessage).foregroundStyle(.white.opacity(0.85))
+                    } else if player.buffering && player.isPlaying {
+                        Text("Cargando…").foregroundStyle(.white.opacity(0.85))
                     }
                     HStack(spacing: 20) {
                         RoutePickerView().frame(width: 72, height: 72)
-                        Button("Cola") { showQueue = true }
+                        if !player.isRadio { Button("Cola") { showQueue = true } }
                         if player.currentRatingKey != nil || !player.currentArtist.isEmpty {
                             Button("Letra") { showLyrics = true }
                         }
@@ -354,4 +371,27 @@ struct NowPlayingView: View {
 extension View {
     // En tvOS no hay scrollContentBackground; fondo liso del sistema según tema.
     func scrollContentBackgroundHiddenIfAvailable() -> some View { self }
+
+    // Cabecera propia de cada pestaña (título + botón opcional) en lugar
+    // del título grande y la barra del sistema: en tvOS 18+ esos flotaban
+    // encima de la lista al hacer scroll y se solapaban con el contenido.
+    func tabHeader(_ title: String, buttonLabel: String = "Recargar",
+                   action: (() -> Void)? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).font(.title2.bold()).lineLimit(1)
+                Spacer()
+                if let action {
+                    Button(buttonLabel, action: action)
+                }
+            }
+            .padding(.horizontal, 80)
+            .padding(.top, 40)
+            .focusSection()
+            self
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .clipped()
+        }
+        .toolbar(.hidden, for: .navigationBar)
+    }
 }
