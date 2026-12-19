@@ -505,6 +505,7 @@ struct ContentView: View {
                 YouTubeView().tabItem { Label("YouTube", systemImage: "play.tv") }
                 PodcastsView().tabItem { Label("Podcasts", systemImage: "mic") }
                 TVView().tabItem { Label("TV", systemImage: "tv") }
+                DownloadsView().tabItem { Label("Descargas", systemImage: "arrow.down.circle") }
                 SettingsView().tabItem { Label("Ajustes", systemImage: "gearshape") }
             }
             if player.black {
@@ -3120,6 +3121,383 @@ struct TVView: View {
            (resp as? HTTPURLResponse)?.statusCode == 200,
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String: String]] {
             epg = obj
+        }
+    }
+}
+
+// MARK: - Descargas: Real-Debrid y álbumes de Spotify (servicio de casa)
+
+struct RDTorrent: Identifiable, Hashable {
+    var id: String; var filename: String; var bytes: Int64; var status: String
+    var links: Int; var added: String
+}
+struct RDFile: Identifiable, Hashable {
+    var id: Int { index }
+    var index: Int; var path: String; var bytes: Int64
+}
+struct RDCandidate: Identifiable, Hashable {
+    var id: String { source + "-" + movieId }
+    var source: String; var movieId: String; var title: String
+    var originalTitle: String; var year: Int; var overview: String; var poster: String
+    var dict: [String: Any] {
+        ["source": source, "id": movieId, "title": title,
+         "original_title": originalTitle, "year": year, "overview": overview,
+         "poster": poster]
+    }
+}
+struct SPArtist: Identifiable, Hashable {
+    var id: String; var name: String; var url: String
+}
+struct SPAlbum: Identifiable, Hashable {
+    var id: String; var name: String; var url: String; var year: Int; var tracks: Int
+}
+
+struct DownloadsView: View {
+    @AppStorage("focusMode") var focusMode = false
+    @State var rdStatus = ""
+    @State var rdQuery = ""
+    @State var torrents: [RDTorrent] = []
+    @State var destination = "pelis"
+    @State var plexRename = true
+    @State var identify = true
+    @State var rdMessage = ""
+    @State var loading = false
+    @State var detailTorrent: RDTorrent?
+    @State var detailFiles: [RDFile] = []
+    @State var selectedFiles: Set<Int> = []
+    @State var candidates: [RDCandidate] = []
+    @State var pendingTorrentId = ""
+    @State var pendingFileIndexes: [Int]?
+    @State var jobLines: [String] = []
+
+    @State var spQuery = ""
+    @State var spArtists: [SPArtist] = []
+    @State var spAlbums: [SPAlbum] = []
+    @State var spSelected: Set<String> = []
+    @State var spMessage = ""
+    @State var spLoading = false
+
+    var base: String {
+        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.165:8090" : v
+    }
+    func human(_ n: Int64) -> String {
+        if n <= 0 { return "?" }
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var v = Double(n); var i = 0
+        while v >= 1024 && i < 4 { v /= 1024; i += 1 }
+        return i == 0 ? "\(n) B" : String(format: "%.2f %@", v, units[i])
+    }
+    func normalized(_ s: String) -> String {
+        s.folding(options: .diacriticInsensitive, locale: Locale(identifier: "es_ES"))
+            .lowercased()
+    }
+    var filteredTorrents: [RDTorrent] {
+        let q = normalized(rdQuery.trimmingCharacters(in: .whitespaces))
+        if q.isEmpty { return torrents }
+        return torrents.filter { normalized($0.filename).contains(q) }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Real-Debrid") {
+                    if !rdStatus.isEmpty { Text(rdStatus).foregroundStyle(.secondary) }
+                    if !focusMode {
+                        TextField("Buscar en tus torrents", text: $rdQuery)
+                            .onSubmit { Task { await loadTorrents() } }
+                    }
+                    Picker("Destino", selection: $destination) {
+                        Text("Películas").tag("pelis")
+                        Text("Series").tag("series")
+                        Text("Otra").tag("otra")
+                    }
+                    Toggle("Renombrar para Plex", isOn: $plexRename)
+                    Toggle("Identificar película", isOn: $identify)
+                    Button(loading ? "Cargando…" : "⟳ Actualizar torrents") {
+                        Task { await loadTorrents() }
+                    }
+                    if !rdMessage.isEmpty { Text(rdMessage).foregroundStyle(.secondary) }
+                }
+                if !candidates.isEmpty {
+                    Section("¿Qué película es?") {
+                        ForEach(candidates) { c in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("\(c.title) (\(c.year))").font(.headline)
+                                if !c.originalTitle.isEmpty {
+                                    Text(c.originalTitle).foregroundStyle(.secondary)
+                                }
+                                if !c.overview.isEmpty {
+                                    Text(c.overview).foregroundStyle(.secondary).lineLimit(3)
+                                }
+                                Button("✔ Usar esta película") {
+                                    Task { await downloadTorrent(id: pendingTorrentId,
+                                                                 fileIndexes: pendingFileIndexes,
+                                                                 movie: c, skipIdentify: false) }
+                                }
+                            }
+                        }
+                        Button("Descargar sin identificar") {
+                            Task { await downloadTorrent(id: pendingTorrentId,
+                                                         fileIndexes: pendingFileIndexes,
+                                                         movie: nil, skipIdentify: true) }
+                        }
+                        Button("Cancelar") { candidates = [] }
+                    }
+                }
+                if let t = detailTorrent {
+                    Section("Archivos de \(t.filename)") {
+                        ForEach(detailFiles) { f in
+                            Toggle(isOn: Binding(
+                                get: { selectedFiles.contains(f.index) },
+                                set: { on in
+                                    if on { selectedFiles.insert(f.index) }
+                                    else { selectedFiles.remove(f.index) }
+                                })) {
+                                VStack(alignment: .leading) {
+                                    Text(f.path)
+                                    Text(human(f.bytes)).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        Button("⬇ Descargar seleccionados (\(selectedFiles.count))") {
+                            Task { await downloadTorrent(id: t.id,
+                                                         fileIndexes: Array(selectedFiles).sorted(),
+                                                         movie: nil, skipIdentify: false) }
+                        }
+                        Button("Cerrar archivos") { detailTorrent = nil; detailFiles = [] }
+                    }
+                }
+                Section("Mis torrents (\(filteredTorrents.count))") {
+                    ForEach(filteredTorrents) { t in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(t.filename).font(.headline)
+                            Text("\(human(t.bytes)) · \(t.status == "downloaded" ? "listo" : t.status) · \(t.links) enlaces")
+                                .foregroundStyle(.secondary)
+                            if t.status == "downloaded" {
+                                HStack {
+                                    Button("⬇ Descargar") {
+                                        Task { await downloadTorrent(id: t.id, fileIndexes: nil,
+                                                                     movie: nil, skipIdentify: false) }
+                                    }
+                                    Button("Archivos…") { Task { await loadFiles(t) } }
+                                }
+                            }
+                        }
+                        .listRowBackground(Color.primary.opacity(0.08))
+                    }
+                }
+                Section("Música Spotify") {
+                    if !focusMode {
+                        TextField("Nombre del artista", text: $spQuery)
+                            .onSubmit { Task { await searchArtist() } }
+                    }
+                    Button(spLoading ? "Buscando…" : "Buscar artista") {
+                        Task { await searchArtist() }
+                    }
+                    if !spMessage.isEmpty { Text(spMessage).foregroundStyle(.secondary) }
+                    ForEach(spArtists) { a in
+                        Button(a.name) { Task { await loadAlbums(a) } }
+                    }
+                    ForEach(spAlbums) { a in
+                        Toggle(isOn: Binding(
+                            get: { spSelected.contains(a.id) },
+                            set: { on in
+                                if on { spSelected.insert(a.id) } else { spSelected.remove(a.id) }
+                            })) {
+                            VStack(alignment: .leading) {
+                                Text(a.name).font(.headline)
+                                Text("\(a.year) · \(a.tracks) pistas").foregroundStyle(.secondary)
+                            }
+                        }
+                        .listRowBackground(Color.primary.opacity(0.08))
+                    }
+                    if !spAlbums.isEmpty {
+                        Button("⬇ Descargar álbumes marcados (\(spSelected.count))") {
+                            Task { await downloadAlbums() }
+                        }
+                    }
+                }
+                if !jobLines.isEmpty {
+                    Section("Trabajos") {
+                        ForEach(jobLines, id: \.self) { line in
+                            Text(line).foregroundStyle(.secondary)
+                        }
+                        Button("⟳ Actualizar trabajos") { Task { await loadJobs() } }
+                    }
+                }
+            }
+            .navigationTitle("Descargas")
+            .task { await loadStatus(); await loadJobs() }
+        }
+    }
+    func api(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> (Int, Any?) {
+        guard let url = URL(string: base + path) else { return (0, nil) }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 180
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return (0, nil) }
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0,
+                try? JSONSerialization.jsonObject(with: data))
+    }
+    func loadStatus() async {
+        let (_, obj) = await api("/api/rd/status")
+        if let o = obj as? [String: Any] {
+            if let e = o["error"] as? String {
+                rdStatus = e
+            } else {
+                let days = o["premium_days"] as? Int
+                rdStatus = "👤 \(o["username"] as? String ?? "") · \(o["type"] as? String ?? "") · caduca \(o["expiration"] as? String ?? "")"
+                    + (days != nil ? " (\(days!) días)" : "")
+            }
+        } else {
+            rdStatus = "El descargador no responde en \(base)"
+        }
+    }
+    func loadTorrents() async {
+        loading = true; defer { loading = false }
+        let (_, obj) = await api("/api/rd/torrents")
+        if let o = obj as? [String: Any], let e = o["error"] as? String {
+            rdMessage = e; torrents = []; return
+        }
+        guard let arr = obj as? [[String: Any]] else {
+            rdMessage = "El descargador no responde en \(base)"; return
+        }
+        torrents = arr.compactMap { t in
+            guard let id = t["id"] as? String else { return nil }
+            return RDTorrent(id: id, filename: t["filename"] as? String ?? "?",
+                             bytes: (t["bytes"] as? NSNumber)?.int64Value ?? 0,
+                             status: t["status"] as? String ?? "",
+                             links: t["links"] as? Int ?? 0,
+                             added: t["added"] as? String ?? "")
+        }
+        rdMessage = "\(torrents.count) torrents cargados"
+        await loadStatus()
+    }
+    func loadFiles(_ t: RDTorrent) async {
+        let (_, obj) = await api("/api/rd/torrents/" + t.id)
+        guard let o = obj as? [String: Any] else {
+            rdMessage = "El descargador no responde en \(base)"; return
+        }
+        if let e = o["error"] as? String { rdMessage = e; return }
+        detailFiles = (o["files"] as? [[String: Any]] ?? []).map { f in
+            RDFile(index: f["index"] as? Int ?? 0, path: f["path"] as? String ?? "?",
+                   bytes: (f["bytes"] as? NSNumber)?.int64Value ?? 0)
+        }
+        selectedFiles = Set(detailFiles.map { $0.index })
+        detailTorrent = t
+    }
+    func downloadTorrent(id: String, fileIndexes: [Int]?, movie: RDCandidate?, skipIdentify: Bool) async {
+        var body: [String: Any] = ["torrent_id": id, "destination": destination,
+                                   "plex": plexRename, "identificar": identify,
+                                   "skip_identify": skipIdentify]
+        if let fileIndexes { body["file_indexes"] = fileIndexes }
+        if let movie { body["movie"] = movie.dict }
+        rdMessage = "Encolando…"
+        let (code, obj) = await api("/api/rd/download", method: "POST", body: body)
+        guard let o = obj as? [String: Any] else {
+            rdMessage = "El descargador no responde en \(base)"; return
+        }
+        if code == 409, o["needs_choice"] as? Bool == true {
+            pendingTorrentId = id
+            pendingFileIndexes = fileIndexes
+            candidates = (o["candidates"] as? [[String: Any]] ?? []).prefix(10).map { c in
+                RDCandidate(source: c["source"] as? String ?? "",
+                            movieId: c["id"] as? String ?? "",
+                            title: c["title"] as? String ?? "?",
+                            originalTitle: c["original_title"] as? String ?? "",
+                            year: c["year"] as? Int ?? 0,
+                            overview: c["overview"] as? String ?? "",
+                            poster: c["poster"] as? String ?? "")
+            }
+            rdMessage = o["error"] as? String ?? "Elige la película"
+            return
+        }
+        candidates = []
+        if let e = o["error"] as? String {
+            rdMessage = "Error: \(e)"
+        } else {
+            let n = (o["jobs"] as? [[String: Any]])?.count ?? 0
+            var text = "En cola: \(n) archivo(s)"
+            if let m = o["movie"] as? [String: Any] {
+                text += " · \(m["title"] as? String ?? "") (\(m["year"] as? Int ?? 0))"
+            }
+            rdMessage = text
+        }
+        await loadJobs()
+    }
+    func searchArtist() async {
+        let q = spQuery.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        spLoading = true; defer { spLoading = false }
+        spMessage = "Buscando artista… (puede tardar unos segundos)"
+        var comps = URLComponents(string: base + "/api/spotify/search")!
+        comps.queryItems = [URLQueryItem(name: "q", value: q)]
+        guard let url = comps.url,
+              let (data, _) = try? await URLSession.shared.data(from: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) else {
+            spMessage = "El descargador no responde en \(base)"; return
+        }
+        if let o = obj as? [String: Any], let e = o["error"] as? String {
+            spMessage = e; return
+        }
+        spArtists = (obj as? [[String: Any]] ?? []).compactMap { a in
+            guard let id = a["id"] as? String else { return nil }
+            return SPArtist(id: id, name: a["name"] as? String ?? "?", url: a["url"] as? String ?? "")
+        }
+        spAlbums = []; spSelected = []
+        spMessage = spArtists.isEmpty ? "Sin resultados" : "Elige el artista"
+    }
+    func loadAlbums(_ a: SPArtist) async {
+        spLoading = true; defer { spLoading = false }
+        spMessage = "Leyendo discografía de \(a.name)…"
+        let (_, obj) = await api("/api/spotify/artist/" + a.id + "/albums")
+        if let o = obj as? [String: Any], let e = o["error"] as? String {
+            spMessage = e; return
+        }
+        spAlbums = (obj as? [[String: Any]] ?? []).compactMap { al in
+            guard let id = al["id"] as? String else { return nil }
+            return SPAlbum(id: id, name: al["name"] as? String ?? "?",
+                           url: al["url"] as? String ?? "",
+                           year: al["year"] as? Int ?? 0,
+                           tracks: al["tracks"] as? Int ?? 0)
+        }
+        spSelected = []
+        spMessage = "\(spAlbums.count) álbumes (sin lanzamientos de menos de 3 pistas)"
+    }
+    func downloadAlbums() async {
+        let sel = spAlbums.filter { spSelected.contains($0.id) }
+        guard !sel.isEmpty else { spMessage = "Marca algún álbum."; return }
+        let body: [String: Any] = ["albums": sel.map {
+            ["name": $0.name, "url": $0.url, "tracks": $0.tracks] as [String: Any]
+        }]
+        let (_, obj) = await api("/api/spotify/download", method: "POST", body: body)
+        if let o = obj as? [String: Any], let e = o["error"] as? String {
+            spMessage = "Error: \(e)"
+        } else if obj != nil {
+            spMessage = "En cola. Se verá en Trabajos."
+        } else {
+            spMessage = "El descargador no responde en \(base)"
+        }
+        await loadJobs()
+    }
+    func loadJobs() async {
+        let (_, obj) = await api("/api/jobs")
+        guard let arr = obj as? [[String: Any]] else { return }
+        jobLines = arr.suffix(15).reversed().map { j in
+            var line = "\(j["title"] as? String ?? "") — \(j["status"] as? String ?? "") \(j["progress"] as? Int ?? 0)%"
+            if let speed = j["speed"] as? Int, speed > 0 {
+                line += " · \(human(Int64(speed)))/s"
+            }
+            if let eta = j["eta"] as? Int, eta > 0 {
+                line += " · quedan \(eta / 60):\(String(format: "%02d", eta % 60))"
+            }
+            if let e = j["error"] as? String, !e.isEmpty { line += " · \(e)" }
+            if let n = j["note"] as? String, !n.isEmpty { line += " · \(n)" }
+            return line
         }
     }
 }
