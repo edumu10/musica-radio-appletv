@@ -32,6 +32,8 @@ struct YTPlayerView: View {
     @State var cues: [Cue] = []
     @State var subLang: String = UserDefaults.standard.string(forKey: "subtitleLang") ?? "es"
     @State var showCC = false
+    @FocusState var ccFocused: Bool
+    @FocusState var ytPlayerFocused: Bool
     @EnvironmentObject var musicPlayer: Player
     @Environment(\.dismiss) var dismiss
     var body: some View {
@@ -48,7 +50,8 @@ struct YTPlayerView: View {
             } else if let player {
                 CleanPlayerView(player: player).ignoresSafeArea()
                     .focusable(true)
-                    .onMoveCommand { direction in
+                    .focused($ytPlayerFocused)
+                    .modifier(ConditionalMoveCommand(active: !showCC) { direction in
                         switch direction {
                         case .left:
                             player.seek(to: CMTime(seconds: max(0, seconds - 15), preferredTimescale: 600))
@@ -56,7 +59,7 @@ struct YTPlayerView: View {
                             player.seek(to: CMTime(seconds: seconds + 15, preferredTimescale: 600))
                         default: break
                         }
-                    }
+                    })
                     .onPlayPauseCommand {
                         if player.timeControlStatus == .playing { player.pause() } else { player.play() }
                     }
@@ -75,13 +78,19 @@ struct YTPlayerView: View {
                 VStack(spacing: 18) {
                     Text("Subtítulos").font(.title2.bold()).foregroundStyle(.white)
                     Button(subLang == "off" ? "✓ Desactivados" : "Desactivados") { selectCC("off") }
+                        .focused($ccFocused)
                     Button(subLang == "es" ? "✓ Español" : "Español") { selectCC("es") }
                     Button(subLang == "en" ? "✓ English" : "English") { selectCC("en") }
-                    Button("Cerrar") { showCC = false }
+                    Button("Cerrar") { showCC = false; ytPlayerFocused = true }
                 }
                 .padding(40).background(Color.black.opacity(0.85)).cornerRadius(20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onExitCommand { showCC = false }
+                .onExitCommand { showCC = false; ytPlayerFocused = true }
+                .onAppear {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        ccFocused = true
+                    }
+                }
             }
             VStack {
                 HStack { Spacer()
