@@ -100,6 +100,9 @@ struct YTPlayerView: View {
             }
         }
         .onExitCommand { player?.pause(); dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
+            player?.pause(); dismiss()
+        }
         .onAppear { musicPlayer.pauseForVideo(); start() }
         .onDisappear {
             if let observer, let player { player.removeTimeObserver(observer) }
@@ -333,6 +336,9 @@ struct ShortsPlayerView: View {
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         }
         .onExitCommand { dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
+            player?.pause(); dismiss()
+        }
     }
     func move(_ delta: Int) {
         let next = index + delta
