@@ -99,89 +99,122 @@ struct RadioView: View {
                          message: "Búsqueda de emisoras sin respuesta (servicio y radio-browser)")
     }
     @ViewBuilder func stationRow(_ s: Station) -> some View {
-        HStack {
-            Button {
-                player.playRadio(s); lastURL = s.url
-            } label: {
-                HStack {
-                    Text(s.name)
-                    if s.url == lastURL {
-                        Text("· última").foregroundStyle(.secondary)
-                    }
+        Button {
+            player.playRadio(s); lastURL = s.url
+        } label: {
+            HStack(spacing: 18) {
+                Image(systemName: player.isRadio && player.title == s.name && player.isPlaying
+                      ? "dot.radiowaves.left.and.right" : "radio")
+                    .frame(width: 44)
+                Text(s.name).lineLimit(1)
+                if s.url == lastURL {
+                    Text("· última").opacity(0.7)
                 }
+                Spacer()
+                if s.favorite { Image(systemName: "star.fill") }
             }
-            Spacer()
-            Button(s.favorite ? "★" : "☆") {
+        }
+        .buttonStyle(FocusRowStyle())
+        // Mantener pulsado OK: favorita, subir o borrar (en tvOS no hay
+        // deslizar para borrar).
+        .contextMenu {
+            Button(s.favorite ? "Quitar de favoritas" : "Añadir a favoritas") {
                 if let i = stations.firstIndex(where: { $0.id == s.id }) {
                     stations[i].favorite.toggle(); save()
                 }
+            }
+            Button("Subir al principio") {
+                if let i = stations.firstIndex(where: { $0.id == s.id }) {
+                    let st = stations.remove(at: i)
+                    stations.insert(st, at: 0); save()
+                }
+            }
+            Button("Borrar emisora", role: .destructive) {
+                stations.removeAll { $0.id == s.id }; save()
             }
         }
     }
     var body: some View {
         NavigationStack {
-            List {
-                if !focusMode {
-                Section("Buscar emisora") {
-                    TextField("Nombre de la emisora", text: $query)
-                        .focused($searchFocused)
-                        .onSubmit { Task { await search() } }
-                        .onChange(of: query) { _, _ in
-                            // Busca solo al dejar de teclear, sin depender del botón.
-                            searchTask?.cancel()
-                            let q = query.trimmingCharacters(in: .whitespaces)
-                            guard q.count >= 2 else { return }
-                            searchTask = Task {
-                                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                                if !Task.isCancelled { await search() }
-                            }
-                        }
-                        .onChange(of: searchFocused) { _, focused in
-                            if !focused
-                                && !query.trimmingCharacters(in: .whitespaces).isEmpty
-                                && results.isEmpty && !searching {
-                                Task { await search() }
-                            }
-                        }
-                    Button(searching ? "Buscando…" : "🔍 Buscar") { Task { await search() } }
-                    if !searchStatus.isEmpty {
-                        Text(searchStatus).font(.headline)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Radio").font(.title2.bold())
+                        Spacer()
+                        Text("Mantén pulsado OK sobre una emisora para favorita o borrar")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
-                    ForEach(results) { s in
-                        HStack {
-                            Button(s.name) { player.playRadio(s); lastURL = s.url }
-                            Spacer()
-                            Button("Guardar") {
-                                if !stations.contains(where: { $0.url == s.url }) {
-                                    stations.append(s); save()
+                    if !favorites.isEmpty {
+                        sectionTitle("Favoritas")
+                        VStack(spacing: 10) { ForEach(favorites) { stationRow($0) } }
+                            .focusSection()
+                    }
+                    sectionTitle(favorites.isEmpty ? "Emisoras" : "Otras emisoras")
+                    VStack(spacing: 10) { ForEach(others) { stationRow($0) } }
+                        .focusSection()
+                    // El buscador se oculta en modo sin distracciones;
+                    // las emisoras guardadas se ven siempre.
+                    if !focusMode {
+                        sectionTitle("Buscar emisora")
+                        HStack(spacing: 20) {
+                            TextField("Nombre de la emisora", text: $query)
+                                .focused($searchFocused)
+                                .onSubmit { Task { await search() } }
+                                .onChange(of: query) { _, _ in
+                                    // Busca solo al dejar de teclear.
+                                    searchTask?.cancel()
+                                    let q = query.trimmingCharacters(in: .whitespaces)
+                                    guard q.count >= 2 else { return }
+                                    searchTask = Task {
+                                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                                        if !Task.isCancelled { await search() }
+                                    }
+                                }
+                            Button(searching ? "Buscando…" : "🔍 Buscar") { Task { await search() } }
+                        }
+                        if !searchStatus.isEmpty {
+                            Text(searchStatus).font(.headline).foregroundStyle(.secondary)
+                        }
+                        VStack(spacing: 10) {
+                            ForEach(results) { s in
+                                HStack(spacing: 20) {
+                                    Button { player.playRadio(s); lastURL = s.url } label: {
+                                        HStack {
+                                            Image(systemName: "play.fill").frame(width: 44)
+                                            Text(s.name).lineLimit(1)
+                                        }
+                                    }
+                                    .buttonStyle(FocusRowStyle())
+                                    let saved = stations.contains(where: { $0.url == s.url })
+                                    Button(saved ? "✓ Guardada" : "Guardar") {
+                                        if !saved { stations.append(s); save() }
+                                    }
+                                    .disabled(saved)
                                 }
                             }
                         }
-                    }
-                }
-                if !favorites.isEmpty {
-                    Section("Favoritas") {
-                        ForEach(favorites) { stationRow($0) }
-                    }
-                }
-                Section("Emisoras") {
-                    ForEach(others) { stationRow($0) }
-                        .onDelete { offsets in
-                            let ids = offsets.map { others[$0].id }
-                            stations.removeAll { ids.contains($0.id) }; save()
+                        .focusSection()
+                        sectionTitle("Añadir emisora a mano")
+                        HStack(spacing: 20) {
+                            TextField("Nombre", text: $newName)
+                            TextField("URL del stream", text: $newURL)
+                            Button("Guardar") {
+                                let name = newName.trimmingCharacters(in: .whitespaces)
+                                let url = newURL.trimmingCharacters(in: .whitespaces)
+                                guard !name.isEmpty, URL(string: url)?.scheme != nil else { return }
+                                stations.append(Station(name: name, url: url))
+                                newName = ""; newURL = ""; save()
+                            }
                         }
-                }
-                Section("Añadir emisora a mano") {
-                    TextField("Nombre", text: $newName)
-                    TextField("URL del stream", text: $newURL)
-                    Button("Guardar") {
-                        guard !newName.isEmpty, !newURL.isEmpty else { return }
-                        stations.append(Station(name: newName, url: newURL))
-                        newName = ""; newURL = ""; save()
                     }
                 }
-                }
-            }.navigationTitle("Radio")
+                .padding(.horizontal, 80)
+                .padding(.vertical, 40)
+            }
+            .toolbar(.hidden, for: .navigationBar)
         }
+    }
+    func sectionTitle(_ t: String) -> some View {
+        Text(t).font(.headline).foregroundStyle(.secondary).padding(.top, 10)
     }
 }
