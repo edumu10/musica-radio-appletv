@@ -255,7 +255,28 @@ struct VideoPlayerView: View {
         bufferNote = "No se pudo preparar el vídeo. "
             + "Espera un momento y pulsa Reintentar."
     }
+    // Precarga del siguiente vídeo del canal: si es MKV, el servicio
+    // empieza el remux mientras se ve el actual.
+    func preloadNextSibling() {
+        guard let i = siblings.firstIndex(where: { $0.id == entry.id }),
+              siblings.indices.contains(i + 1) else { return }
+        let next = siblings[i + 1]
+        guard !next.relPath.isEmpty,
+              var comps = URLComponents(url: next.playbackURL,
+                                        resolvingAgainstBaseURL: false)
+        else { return }
+        var items = comps.queryItems ?? []
+        items.append(URLQueryItem(name: "prepare", value: "1"))
+        items.append(URLQueryItem(name: "wait", value: "0"))
+        comps.queryItems = items
+        guard let url = comps.url else { return }
+        Task {
+            var req = URLRequest(url: url); req.timeoutInterval = 30
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
     func startPlayer(resumeAt: Double) {
+        preloadNextSibling()
         removeObservers()
         preparing = false
         prepareFailed = false
