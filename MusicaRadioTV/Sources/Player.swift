@@ -15,6 +15,8 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     @Published var queueItems: [QueueItem] = []
     @Published var currentIndex = 0
     @Published var currentArtworkURL: URL?
+    @Published var currentArtist = ""
+    @Published var currentAlbum = 
     @Published var repeatMode: RepeatMode =
         RepeatMode(rawValue: UserDefaults.standard.string(forKey: "repeatMode") ?? "off") ?? .off
     @Published var shuffleOn = UserDefaults.standard.bool(forKey: "shuffleOn")
@@ -29,6 +31,9 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     private var index = 0
     private var blackTask: Task<Void, Never>?
     private var timelineTask: Task<Void, Never>?
+    // Precarga del siguiente de la cola: su AVPlayerItem se prepara
+    // mientras suena el actual para que el cambio sea casi instantáneo.
+    private var preloaded: (url: URL, item: AVPlayerItem)?
     var plex: Plex?
 
     // Tras restaurar la copia automática de ajustes al arrancar.
@@ -102,6 +107,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         let item = queue[index]
         title = item.title; subtitle = item.subtitle; nowPlaying = ""
         currentArtworkURL = item.artworkURL
+        currentArtist = item.artist; currentAlbum = item.album
         syncQueue()
         if let key = item.ratingKey {
             History.record(HistoryItem(id: key, kind: "track", title: item.title,
@@ -111,7 +117,14 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         currentRatingKey = item.ratingKey
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        let avItem = AVPlayerItem(url: item.url)
+        let avItem: AVPlayerItem
+        if let preloaded, preloaded.url == item.url {
+            avItem = preloaded.item
+            self.preloaded = nil
+        } else {
+            avItem = AVPlayerItem(url: item.url)
+        }
+        avItem.preferredForwardBufferDuration = 30
         if item.isRadio {
             let output = AVPlayerItemMetadataOutput(identifiers: nil)
             output.setDelegate(self, queue: .main)
@@ -138,6 +151,23 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         }
         scheduleBlack()
         startTimeline()
+        preloadNext()
+    }
+    // Prepara el siguiente elemento de la cola (canción o episodio).
+    private func preloadNext() {
+        let nextIndex = index + 1 < queue.count ? index + 1
+            : (repeatMode == .all && !queue.isEmpty ? 0 : -1)
+        guard nextIndex >= 0, let next = queue[safe: nextIndex],
+              !next.isRadio else { return }
+        if preloaded?.url == next.url { return }
+        let item = AVPlayerItem(url: next.url)
+        item.preferredForwardBufferDuration = 30
+        item.asset.loadValuesAsynchronously(forKeys: ["playable", "duration"]) {}
+        preloaded = (next.url, item)
+    }
+    func seekTo(_ seconds: Double) {
+        av?.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600))
+        savePodcastPosition()
     }
     func savePodcastPosition() {
         guard let item = queue[safe: index], let key = item.podcastKey else { return }
