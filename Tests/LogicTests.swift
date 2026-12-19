@@ -116,4 +116,14 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(PureLogic.cacheIsStale(savedAt: 100, now: 150, maxAge: 100))
         XCTAssertTrue(PureLogic.cacheIsStale(savedAt: 100, now: 250, maxAge: 100))
     }
+
+    func testParseLRCYKaraoke() {
+        let lines = PureLogic.parseLRC("[00:01.50] Hola\n[01:02,25] Segunda\n[ti:Título]")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertEqual(lines[0].time, 1.5, accuracy: 0.001)
+        XCTAssertEqual(lines[1].text, "Segunda")
+        XCTAssertEqual(PureLogic.currentLyricIndex(lines: lines, elapsed: 0), -1)
+        XCTAssertEqual(PureLogic.currentLyricIndex(lines: lines, elapsed: 2), 0)
+        XCTAssertEqual(PureLogic.currentLyricIndex(lines: lines, elapsed: 70), 1)
+    }
 }
