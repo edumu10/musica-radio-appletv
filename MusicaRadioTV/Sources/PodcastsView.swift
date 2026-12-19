@@ -43,6 +43,25 @@ enum PodcastStore {
     }
 }
 
+// Episodios escuchados en la app (para descargarlos desde Descargas).
+enum PodcastListened {
+    struct Item: Codable, Identifiable, Hashable {
+        var id: String; var title: String; var podcast: String
+        var audio: String; var artwork: String; var date: Double
+    }
+    static let key = "podcastListened"
+    static func load() -> [Item] {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let v = try? JSONDecoder().decode([Item].self, from: d) else { return [] }
+        return v
+    }
+    static func record(_ item: Item) {
+        var items = load().filter { $0.id != item.id }
+        items.insert(item, at: 0)
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(items.prefix(100))), forKey: key)
+    }
+}
+
 final class RSSParser: NSObject, XMLParserDelegate {
     var channelTitle = ""
     var channelImage = ""

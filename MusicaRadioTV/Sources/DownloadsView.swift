@@ -69,6 +69,10 @@ struct DownloadsView: View {
     @State var spMessage = ""
     @State var spLoading = false
     @State var ytWatched: [YTResult] = []
+    @State var podListened: [PodcastListened.Item] = []
+    @State var selected: Set<String> = []
+    @State var podJob: [String: String] = [:]
+    @ObservedObject var podLib = PodcastLibrary.shared
     @State var ytJob: [String: String] = [:]
 
     var base: String {
@@ -100,6 +104,7 @@ struct DownloadsView: View {
                         Text("Podcasts").tag("podcast")
                     }
                     .onChange(of: kind) { _, v in
+                        selected = []
                         if v == "pelis" || v == "series" { destination = v }
                     }
                     Text(folderText).foregroundStyle(.secondary)
@@ -107,8 +112,8 @@ struct DownloadsView: View {
                         Text("Aquí saldrán los vídeos que veas en la pestaña YouTube, para descargarlos.")
                             .foregroundStyle(.secondary)
                     }
-                    if kind == "podcast" {
-                        Text("Descarga episodios desde la pestaña Podcasts; aquí ves sus trabajos.")
+                    if kind == "podcast" && podListened.isEmpty && podLib.subs.isEmpty {
+                        Text("Aquí saldrán los episodios que escuches y tus podcasts suscritos.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -177,19 +182,22 @@ struct DownloadsView: View {
                 }
                 // Lo que tienes en Real-Debrid, lo último primero. OK descarga
                 // al PC; mantener pulsado OK para elegir archivos sueltos.
-                Section("En tu Real-Debrid (\(filteredTorrents.count)) · OK descarga · mantén pulsado para elegir archivos") {
+                Section("En tu Real-Debrid (\(filteredTorrents.count)) · OK marca · mantén pulsado para elegir archivos") {
                     if loading && torrents.isEmpty { Text("Cargando tus torrents…").foregroundStyle(.secondary) }
+                    selectionRows(filteredTorrents.filter { $0.status == "downloaded" }.map(\.id)) {
+                        await downloadSelectedTorrents()
+                    }
                     ForEach(filteredTorrents) { t in
                         Button {
                             guard t.status == "downloaded" else {
                                 rdMessage = "«\(t.filename)» aún no está listo en Real-Debrid (\(t.status))."
                                 return
                             }
-                            Task { await downloadTorrent(id: t.id, fileIndexes: nil,
-                                                         movie: nil, skipIdentify: false) }
+                            toggle(t.id)
                         } label: {
                             HStack(spacing: 16) {
-                                Image(systemName: t.status == "downloaded" ? "arrow.down.circle.fill" : "hourglass")
+                                Image(systemName: t.status != "downloaded" ? "hourglass"
+                                      : (selected.contains(t.id) ? "checkmark.circle.fill" : "circle"))
                                     .font(.title3)
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(t.filename).font(.headline).lineLimit(1)
@@ -209,12 +217,20 @@ struct DownloadsView: View {
                 if kind == "youtube" && !ytWatched.isEmpty {
                     // Lo visto en la app, lo último primero. OK descarga el
                     // vídeo al disco; mantener pulsado para solo el audio.
-                    Section("Vistos (\(ytWatched.count)) · OK descarga · mantén pulsado para audio") {
+                    Section("Vistos (\(ytWatched.count)) · OK marca · mantén pulsado para solo audio") {
+                        selectionRows(ytWatched.map(\.id)) {
+                            for v in ytWatched where selected.contains(v.id) {
+                                selected.remove(v.id)
+                                Task { await downloadYT(v, audio: false) }
+                            }
+                        }
                         ForEach(ytWatched) { v in
                             Button {
-                                Task { await downloadYT(v, audio: false) }
+                                toggle(v.id)
                             } label: {
                                 HStack(spacing: 20) {
+                                    Image(systemName: selected.contains(v.id) ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3)
                                     CachedAsyncImage(url: URL(string: v.thumbnail)) {
                                         $0.resizable().scaledToFill()
                                     } placeholder: { Color.secondary.opacity(0.25) }
@@ -234,6 +250,58 @@ struct DownloadsView: View {
                                     ytWatched.removeAll { $0.id == v.id }
                                     UserDefaults.standard.set(try? JSONEncoder().encode(ytWatched),
                                                               forKey: YTWatched.key)
+                                }
+                            }
+                        }
+                    }
+                }
+                if kind == "podcast" && !podListened.isEmpty {
+                    Section("Escuchados (\(podListened.count)) · OK marca") {
+                        selectionRows(podListened.map(\.id)) {
+                            for e in podListened where selected.contains(e.id) {
+                                selected.remove(e.id)
+                                Task { await downloadPod(e) }
+                            }
+                        }
+                        ForEach(podListened) { e in
+                            Button { toggle(e.id) } label: {
+                                HStack(spacing: 20) {
+                                    Image(systemName: selected.contains(e.id) ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3)
+                                    CachedAsyncImage(url: URL(string: e.artwork)) {
+                                        $0.resizable().scaledToFill()
+                                    } placeholder: { Color.secondary.opacity(0.25) }
+                                        .frame(width: 90, height: 90)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(e.title).font(.headline).lineLimit(1)
+                                        Text(podJob[e.id] ?? e.podcast).font(.caption).opacity(0.7)
+                                    }
+                                }
+                            }
+                            .buttonStyle(FocusRowStyle())
+                            .listRowBackground(Color.clear)
+                            .contextMenu {
+                                Button("Quitar de la lista") {
+                                    podListened.removeAll { $0.id == e.id }
+                                    UserDefaults.standard.set(try? JSONEncoder().encode(podListened),
+                                                              forKey: PodcastListened.key)
+                                }
+                            }
+                        }
+                    }
+                }
+                if kind == "podcast" && !podLib.subs.isEmpty {
+                    Section("Lista completa · elige un podcast y mantén pulsado un episodio para descargarlo") {
+                        ForEach(podLib.subs) { sub in
+                            NavigationLink(value: sub) {
+                                HStack(spacing: 20) {
+                                    CachedAsyncImage(url: URL(string: sub.artwork)) {
+                                        $0.resizable().scaledToFill()
+                                    } placeholder: { Color.secondary.opacity(0.25) }
+                                        .frame(width: 90, height: 90)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    Text(sub.name).font(.headline).lineLimit(1)
                                 }
                             }
                         }
@@ -285,7 +353,8 @@ struct DownloadsView: View {
             }
             .tabHeader("Descargas")
             .task { await loadStatus(); await loadJobs() }
-            .onAppear { ytWatched = YTWatched.load() }
+            .onAppear { ytWatched = YTWatched.load(); podListened = PodcastListened.load() }
+            .navigationDestination(for: PodcastSub.self) { GlobalPodcastDetailView(sub: $0) }
             .task(id: kind) {
                 if (kind == "pelis" || kind == "series") && torrents.isEmpty {
                     await loadTorrents()
@@ -305,6 +374,53 @@ struct DownloadsView: View {
         guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return (0, nil) }
         return ((resp as? HTTPURLResponse)?.statusCode ?? 0,
                 try? JSONSerialization.jsonObject(with: data))
+    }
+    func toggle(_ id: String) {
+        if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
+    }
+    // Dos filas propias (una por botón) para que el foco no se atasque.
+    @ViewBuilder func selectionRows(_ ids: [String],
+                                    download: @escaping () async -> Void) -> some View {
+        let all = !ids.isEmpty && ids.allSatisfy { selected.contains($0) }
+        let n = ids.filter { selected.contains($0) }.count
+        Button(all ? "Quitar toda la selección" : "Seleccionar todo (\(ids.count))") {
+            if all { selected.subtract(ids) } else { selected.formUnion(ids) }
+        }
+        Button("⬇ Descargar seleccionados (\(n))") { Task { await download() } }
+            .disabled(n == 0)
+    }
+    // De una en una: si alguna película pide elegir título, se espera a
+    // que la elijas antes de seguir con la siguiente.
+    func downloadSelectedTorrents() async {
+        let ids = filteredTorrents.filter { selected.contains($0.id) }.map(\.id)
+        for id in ids {
+            selected.remove(id)
+            await downloadTorrent(id: id, fileIndexes: nil, movie: nil, skipIdentify: false)
+            while !candidates.isEmpty {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+    }
+    func downloadPod(_ e: PodcastListened.Item) async {
+        podJob[e.id] = "Enviando…"
+        let (_, obj) = await api("/api/podcast/download", method: "POST",
+                                 body: ["url": e.audio, "title": e.title,
+                                        "podcast": e.podcast, "artwork": e.artwork])
+        guard let o = obj as? [String: Any], let jobId = o["id"] as? String else {
+            podJob[e.id] = "El descargador no responde en \(base)"; return
+        }
+        podJob[e.id] = "En cola…"
+        for _ in 0..<600 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            let (_, jo) = await api("/api/jobs")
+            guard let jobs = jo as? [[String: Any]],
+                  let j = jobs.first(where: { ($0["id"] as? String) == jobId }) else { continue }
+            let st = j["status"] as? String ?? ""
+            let pr = j["progress"] as? Int ?? 0
+            podJob[e.id] = st == "error" ? "Error: \(j["error"] as? String ?? "")"
+                : (st == "hecho" ? "✓ En el disco" : "\(st) \(pr)%")
+            if ["hecho", "error", "ya existe"].contains(st) { break }
+        }
     }
     func downloadYT(_ v: YTResult, audio: Bool) async {
         let quality = UserDefaults.standard.string(forKey: "ytQuality") ?? "1080"

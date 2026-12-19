@@ -441,6 +441,7 @@ struct GlobalPodcastDetailView: View {
     @State var status = ""
     @State var jobStatus: [String: String] = [:]
     @State var refresh = 0
+    @State var selected: Set<String> = []
     var base: String {
         let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
         return v.isEmpty ? "http://192.168.8.165:8090" : v
@@ -480,8 +481,29 @@ struct GlobalPodcastDetailView: View {
                     }
                 }
                 .focusSection()
-                VStack(spacing: 12) {
-                    ForEach(episodes.prefix(60)) { ep in row(ep) }
+                if !episodes.isEmpty {
+                    let ids = episodes.map(\.id)
+                    let all = ids.allSatisfy { selected.contains($0) }
+                    HStack(spacing: 24) {
+                        Button(all ? "Quitar toda la selección" : "Seleccionar todo (\(ids.count))") {
+                            if all { selected.removeAll() } else { selected = Set(ids) }
+                        }
+                        Button("⬇ Descargar seleccionados (\(selected.count))") {
+                            for ep in episodes where selected.contains(ep.id) {
+                                Task { await download(ep) }
+                            }
+                            selected.removeAll()
+                        }
+                        .disabled(selected.isEmpty)
+                    }
+                    .focusSection()
+                    if !selected.isEmpty {
+                        Text("Modo selección: OK marca o desmarca episodios.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                LazyVStack(spacing: 12) {
+                    ForEach(episodes) { ep in row(ep) }
                 }
                 .focusSection()
                 .id(refresh)
@@ -496,9 +518,18 @@ struct GlobalPodcastDetailView: View {
     func row(_ ep: PodcastEpisode) -> some View {
         let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
         let pos = UserDefaults.standard.double(forKey: "podpos:" + ep.id)
-        return Button { play(ep) } label: {
+        return Button {
+            if selected.isEmpty { play(ep) }
+            else if selected.contains(ep.id) { selected.remove(ep.id) }
+            else { selected.insert(ep.id) }
+        } label: {
             VStack(alignment: .leading, spacing: 6) {
-                Text(ep.title).font(.headline).lineLimit(1)
+                HStack(spacing: 12) {
+                    if !selected.isEmpty {
+                        Image(systemName: selected.contains(ep.id) ? "checkmark.circle.fill" : "circle")
+                    }
+                    Text(ep.title).font(.headline).lineLimit(1)
+                }
                 HStack(spacing: 14) {
                     if let d = ep.date { Text(d, style: .date) }
                     if !ep.duration.isEmpty { Text(ep.duration) }
@@ -515,6 +546,9 @@ struct GlobalPodcastDetailView: View {
         .buttonStyle(FocusRowStyle())
         .contextMenu {
             Button("Descargar al disco") { Task { await download(ep) } }
+            Button(selected.contains(ep.id) ? "Desmarcar" : "Seleccionar") {
+                if selected.contains(ep.id) { selected.remove(ep.id) } else { selected.insert(ep.id) }
+            }
             Button(heard ? "Marcar no escuchado" : "Marcar escuchado") {
                 UserDefaults.standard.set(!heard, forKey: "podheard:" + ep.id)
                 refresh += 1
