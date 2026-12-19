@@ -99,14 +99,19 @@ final class Plex: ObservableObject {
                 partKey: part,
                 durationMs: r["duration"] as? Int ?? 0,
                 artist: (r["grandparentTitle"] as? String) ?? "",
-                album: (r["parentTitle"] as? String) ?? "")
+                album: (r["parentTitle"] as? String) ?? "",
+                year: (r["year"] as? Int) ?? 0,
+                index: (r["index"] as? Int) ?? 0)
         }
     }
     func sections() async -> [PlexItem] {
         await get("/library/sections").filter { $0.type == "artist" }
     }
     func search(_ query: String) async -> [PlexItem] {
-        let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        // «Simon & Garfunkel», «AC/DC»: & / + ? # deben ir codificados.
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#/")
+        let q = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
         let items = await get("/hubs/search?query=\(q)&limit=50")
         return items.filter { ["artist", "album", "track", "playlist"].contains($0.type) }
     }
@@ -132,6 +137,21 @@ final class Plex: ObservableObject {
     func thumbURL(_ item: PlexItem) -> URL? {
         guard let t = item.thumb else { return nil }
         return URL(string: "\(serverURL)\(t)?X-Plex-Token=\(token)")
+    }
+    // Carátula reducida por el propio Plex (transcodificador de fotos):
+    // las cuadrículas cargan mucho más rápido que con la imagen original.
+    func thumbURL(_ item: PlexItem, size: Int) -> URL? {
+        guard let t = item.thumb, var comps = URLComponents(string: serverURL + "/photo/:/transcode")
+        else { return nil }
+        comps.queryItems = [
+            URLQueryItem(name: "width", value: String(size)),
+            URLQueryItem(name: "height", value: String(size)),
+            URLQueryItem(name: "minSize", value: "1"),
+            URLQueryItem(name: "upscale", value: "1"),
+            URLQueryItem(name: "url", value: t),
+            URLQueryItem(name: "X-Plex-Token", value: token),
+        ]
+        return comps.url
     }
     // Letra de la pista si el servidor la tiene (stream de letras en la metadata).
     func lyrics(ratingKey: String) async -> String? {
