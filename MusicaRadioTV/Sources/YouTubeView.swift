@@ -12,6 +12,24 @@ struct YTResult: Identifiable, Codable, Hashable {
     var channelId: String = ""
 }
 
+// Vídeos de YouTube vistos en la app (para descargarlos luego desde Descargas).
+enum YTWatched {
+    static let key = "ytWatched"
+    static func load() -> [YTResult] {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let v = try? JSONDecoder().decode([YTResult].self, from: d) else { return [] }
+        return v
+    }
+    static func record(id: String, title: String, channel: String) {
+        guard !id.isEmpty else { return }
+        var items = load().filter { $0.id != id }
+        items.insert(YTResult(id: id, title: title.isEmpty ? id : title, channel: channel,
+                              duration: 0,
+                              thumbnail: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), at: 0)
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(items.prefix(100))), forKey: key)
+    }
+}
+
 struct YTChannel: Identifiable {
     let id: String
     let name: String
@@ -186,6 +204,7 @@ struct YTPlayerView: View {
         }
     }
     func start() {
+        YTWatched.record(id: videoId, title: title, channel: channel)
         let p = AVPlayer(url: url)
         p.appliesMediaSelectionCriteriaAutomatically = false
         p.defaultRate = rate

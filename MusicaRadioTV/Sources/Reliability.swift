@@ -60,7 +60,7 @@ enum SettingsBackup {
     // contraseñas (davPass) ni token de Plex.
     static let dataKeys = ["stations", "ytWatchLater", "historyItems",
                            "continueItems", "knownVideoIDs", "podcastSubs",
-                           "iptvFavorites", "podcastKnown"]
+                           "iptvFavorites", "podcastKnown", "ytWatched"]
     static let scalarKeys = ["blackDelay", "repeatMode", "shuffleOn",
                              "ytQuality", "videoRate", "ytdlBase", "davBase",
                              "lastStationURL", "focusMode", "themeMode", "fontScale",

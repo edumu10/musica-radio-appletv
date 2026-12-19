@@ -68,6 +68,8 @@ struct DownloadsView: View {
     @State var spSelected: Set<String> = []
     @State var spMessage = ""
     @State var spLoading = false
+    @State var ytWatched: [YTResult] = []
+    @State var ytJob: [String: String] = [:]
 
     var base: String {
         let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
@@ -101,8 +103,8 @@ struct DownloadsView: View {
                         if v == "pelis" || v == "series" { destination = v }
                     }
                     Text(folderText).foregroundStyle(.secondary)
-                    if kind == "youtube" {
-                        Text("Busca y descarga vídeos en la pestaña YouTube; aquí ves sus trabajos.")
+                    if kind == "youtube" && ytWatched.isEmpty {
+                        Text("Aquí saldrán los vídeos que veas en la pestaña YouTube, para descargarlos.")
                             .foregroundStyle(.secondary)
                     }
                     if kind == "podcast" {
@@ -204,6 +206,39 @@ struct DownloadsView: View {
                     }
                 }
                 }
+                if kind == "youtube" && !ytWatched.isEmpty {
+                    // Lo visto en la app, lo último primero. OK descarga el
+                    // vídeo al disco; mantener pulsado para solo el audio.
+                    Section("Vistos (\(ytWatched.count)) · OK descarga · mantén pulsado para audio") {
+                        ForEach(ytWatched) { v in
+                            Button {
+                                Task { await downloadYT(v, audio: false) }
+                            } label: {
+                                HStack(spacing: 20) {
+                                    CachedAsyncImage(url: URL(string: v.thumbnail)) {
+                                        $0.resizable().scaledToFill()
+                                    } placeholder: { Color.secondary.opacity(0.25) }
+                                        .frame(width: 160, height: 90)
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(v.title).font(.headline).lineLimit(1)
+                                        Text(ytJob[v.id] ?? v.channel).font(.caption).opacity(0.7)
+                                    }
+                                }
+                            }
+                            .buttonStyle(FocusRowStyle())
+                            .listRowBackground(Color.clear)
+                            .contextMenu {
+                                Button("Descargar solo audio") { Task { await downloadYT(v, audio: true) } }
+                                Button("Quitar de la lista") {
+                                    ytWatched.removeAll { $0.id == v.id }
+                                    UserDefaults.standard.set(try? JSONEncoder().encode(ytWatched),
+                                                              forKey: YTWatched.key)
+                                }
+                            }
+                        }
+                    }
+                }
                 if kind == "spotify" {
                 Section("Canciones Spotify") {
                     if !focusMode {
@@ -250,6 +285,7 @@ struct DownloadsView: View {
             }
             .tabHeader("Descargas")
             .task { await loadStatus(); await loadJobs() }
+            .onAppear { ytWatched = YTWatched.load() }
             .task(id: kind) {
                 if (kind == "pelis" || kind == "series") && torrents.isEmpty {
                     await loadTorrents()
@@ -269,6 +305,28 @@ struct DownloadsView: View {
         guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return (0, nil) }
         return ((resp as? HTTPURLResponse)?.statusCode ?? 0,
                 try? JSONSerialization.jsonObject(with: data))
+    }
+    func downloadYT(_ v: YTResult, audio: Bool) async {
+        let quality = UserDefaults.standard.string(forKey: "ytQuality") ?? "1080"
+        ytJob[v.id] = "Enviando…"
+        let (_, obj) = await api("/api/download", method: "POST",
+                                 body: ["id": v.id, "title": v.title,
+                                        "quality": quality, "audio": audio])
+        guard let o = obj as? [String: Any], let jobId = o["id"] as? String else {
+            ytJob[v.id] = "El descargador no responde en \(base)"; return
+        }
+        ytJob[v.id] = "En cola…"
+        for _ in 0..<900 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            let (_, jo) = await api("/api/jobs")
+            guard let jobs = jo as? [[String: Any]],
+                  let j = jobs.first(where: { ($0["id"] as? String) == jobId }) else { continue }
+            let st = j["status"] as? String ?? ""
+            let pr = j["progress"] as? Int ?? 0
+            ytJob[v.id] = st == "error" ? "Error: \(j["error"] as? String ?? "")"
+                : (st == "hecho" ? "✓ Descargado" : "\(st) \(pr)%")
+            if ["hecho", "error", "ya existe"].contains(st) { break }
+        }
     }
     func loadStatus() async {
         let (_, obj) = await api("/api/rd/status")
