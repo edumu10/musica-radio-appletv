@@ -38,6 +38,9 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     @Published var nowPlaying = ""        // metadatos ICY de la radio
     @Published var isPlaying = false
     @Published var black = false
+    @Published var currentRatingKey: String?
+    @Published var sleepRemaining: Int?   // segundos del temporizador
+    private var sleepTask: Task<Void, Never>?
     private var av: AVPlayer?
     private var queue: [QueueItem] = []
     private var index = 0
@@ -62,7 +65,8 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         guard queue.indices.contains(index) else { return }
         reportTimeline(state: "stopped")
         let item = queue[index]
-        title = item.title; subtitle = item.subtitle; nowPlaying = ""
+                title = item.title; subtitle = item.subtitle; nowPlaying = ""
+        currentRatingKey = item.ratingKey
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         try? AVAudioSession.sharedInstance().setActive(true)
         let avItem = AVPlayerItem(url: item.url)
@@ -97,6 +101,25 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     func next() { if index + 1 < queue.count { index += 1; playCurrent() } }
     func previous() { if index > 0 { index -= 1; playCurrent() } }
     func wake() { black = false; scheduleBlack() }
+    func setSleep(minutes: Int?) {
+        sleepTask?.cancel(); sleepRemaining = nil
+        guard let minutes, minutes > 0 else { return }
+        sleepRemaining = minutes * 60
+        sleepTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, let left = self.sleepRemaining else { return }
+                if left <= 1 {
+                    self.sleepRemaining = nil
+                    if self.isPlaying { self.toggle() }
+                    self.black = false
+                    NotificationCenter.default.post(name: .sleepTimerFired, object: nil)
+                    return
+                }
+                self.sleepRemaining = left - 1
+            }
+        }
+    }
     private func scheduleBlack() {
         blackTask?.cancel()
         guard isPlaying else { return }
@@ -137,6 +160,10 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
             }
         }
     }
+}
+
+extension Notification.Name {
+    static let sleepTimerFired = Notification.Name("sleepTimerFired")
 }
 
 extension Array {
@@ -255,6 +282,42 @@ final class Plex: ObservableObject {
         guard let t = item.thumb else { return nil }
         return URL(string: "\(serverURL)\(t)?X-Plex-Token=\(token)")
     }
+    // Letra de la pista si el servidor la tiene (stream de letras en la metadata).
+    func lyrics(ratingKey: String) async -> String? {
+        guard connected,
+              let url = URL(string: "\(serverURL)/library/metadata/\(ratingKey)?includeStreams=1")
+        else { return nil }
+        var req = URLRequest(url: url); headers(&req)
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let mc = root["MediaContainer"] as? [String: Any],
+              let meta = (mc["Metadata"] as? [[String: Any]])?.first,
+              let media = (meta["Media"] as? [[String: Any]])?.first,
+              let part = (media["Part"] as? [[String: Any]])?.first,
+              let streams = part["Stream"] as? [[String: Any]] else { return nil }
+        // streamType 4 = letras; también por códec lrc/txt.
+        let lyric = streams.first {
+            ($0["streamType"] as? Int) == 4
+                || ["lrc", "txt"].contains(($0["codec"] as? String ?? "").lowercased())
+        }
+        guard let key = lyric?["key"] as? String,
+              let lurl = URL(string: serverURL + key) else { return nil }
+        var lreq = URLRequest(url: lurl); headers(&lreq)
+        lreq.setValue("text/plain", forHTTPHeaderField: "Accept")
+        guard let (ldata, resp) = try? await URLSession.shared.data(for: lreq),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let text = String(data: ldata, encoding: .utf8), !text.isEmpty else { return nil }
+        // Quitar marcas de tiempo [mm:ss.xx] del formato LRC.
+        let lines = text.components(separatedBy: .newlines).map { line -> String in
+            var l = line
+            while l.hasPrefix("["), let close = l.firstIndex(of: "]") {
+                l = String(l[l.index(after: close)...])
+            }
+            return l.trimmingCharacters(in: .whitespaces)
+        }
+        let cleaned = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
     func queueItem(_ t: PlexItem, fallbackSubtitle: String) -> QueueItem? {
         streamURL(for: t).map {
             QueueItem(title: t.title,
@@ -264,9 +327,32 @@ final class Plex: ObservableObject {
     }
 }
 
+struct EqualizerView: View {
+    let playing: Bool
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 0.12, paused: !playing)) { ctx in
+            let t = ctx.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(0..<7, id: \.self) { i in
+                    let h = playing
+                        ? 10 + 22 * abs(sin(t * 2.2 + Double(i) * 0.9))
+                        : 6.0
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color.accentColor)
+                        .frame(width: 6, height: h)
+                }
+            }.frame(height: 36)
+        }
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject var player: Player
+    @EnvironmentObject var plex: Plex
     @FocusState private var blackFocused: Bool
+    @State var showLyrics = false
+    @State var lyricsText: String?
+    @State var lyricsLoading = false
     var body: some View {
         ZStack {
             TabView {
@@ -294,12 +380,28 @@ struct ContentView: View {
             } else if !player.title.isEmpty {
                 VStack { Spacer()
                     HStack {
+                        EqualizerView(playing: player.isPlaying)
                         VStack(alignment: .leading) {
                             Text(player.title).font(.headline)
                             Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
+                        if let left = player.sleepRemaining {
+                            Text("💤 \(left / 60):\(String(format: "%02d", left % 60))")
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
+                        if player.currentRatingKey != nil {
+                            Button("Letra") {
+                                showLyrics = true; lyricsLoading = true; lyricsText = nil
+                                Task {
+                                    if let key = player.currentRatingKey {
+                                        lyricsText = await plex.lyrics(ratingKey: key)
+                                    }
+                                    lyricsLoading = false
+                                }
+                            }
+                        }
                         Button("⏮") { player.previous() }
                         Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
                         Button("⏭") { player.next() }
@@ -308,6 +410,29 @@ struct ContentView: View {
             }
         }
         .onPlayPauseCommand { player.toggle() }
+        .fullScreenCover(isPresented: $showLyrics) {
+            ZStack {
+                Color(red: 0.05, green: 0.05, blue: 0.08).ignoresSafeArea()
+                VStack(spacing: 24) {
+                    Text(player.title).font(.title).foregroundStyle(.white)
+                    if lyricsLoading {
+                        Text("Buscando letra…").foregroundStyle(.secondary)
+                    } else if let lyricsText {
+                        ScrollView {
+                            Text(lyricsText)
+                                .font(.title2).foregroundStyle(.white)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 1100)
+                        }
+                    } else {
+                        Text("Tu servidor no tiene la letra de esta canción.")
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Cerrar") { showLyrics = false }
+                }.padding(60)
+            }
+            .onExitCommand { showLyrics = false }
+        }
     }
 }
 
@@ -451,6 +576,7 @@ struct RadioView: View {
     }
     func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(stations), forKey: "stations")
+        SharedStore.writeTopShelf()
     }
     var favorites: [Station] { stations.filter { $0.favorite } }
     var others: [Station] { stations.filter { !$0.favorite } }
@@ -545,6 +671,52 @@ struct RadioView: View {
     }
 }
 
+// MARK: - Datos compartidos con la extensión Top Shelf
+
+struct ContinueItem: Codable, Identifiable, Hashable {
+    var id: String        // href del vídeo
+    var name: String
+    var position: Double
+    var duration: Double
+    var updated: Double
+}
+
+enum SharedStore {
+    static let suite = "group.es.edumu.musicaradiotv"
+    static func continueItems() -> [ContinueItem] {
+        guard let d = UserDefaults.standard.data(forKey: "continueItems"),
+              let items = try? JSONDecoder().decode([ContinueItem].self, from: d)
+        else { return [] }
+        return items.sorted { $0.updated > $1.updated }
+    }
+    static func recordContinue(_ item: ContinueItem) {
+        var items = continueItems().filter { $0.id != item.id }
+        if item.position > 5 && (item.duration <= 0 || item.position < item.duration - 30) {
+            items.insert(item, at: 0)
+        }
+        items = Array(items.prefix(20))
+        UserDefaults.standard.set(try? JSONEncoder().encode(items), forKey: "continueItems")
+        writeTopShelf()
+    }
+    static func removeContinue(id: String) {
+        let items = continueItems().filter { $0.id != id }
+        UserDefaults.standard.set(try? JSONEncoder().encode(items), forKey: "continueItems")
+        writeTopShelf()
+    }
+    // JSON en el contenedor compartido para la extensión Top Shelf.
+    static func writeTopShelf() {
+        let defaults = UserDefaults(suiteName: suite)
+        let stations = RadioView.load().filter { $0.favorite }
+            .map { ["name": $0.name, "url": $0.url] }
+        let videos = continueItems().prefix(10)
+            .map { ["name": $0.name, "id": $0.id] }
+        let payload: [String: Any] = ["favorites": stations, "continue": Array(videos)]
+        if let data = try? JSONSerialization.data(withJSONObject: payload) {
+            defaults?.set(data, forKey: "topShelf")
+        }
+    }
+}
+
 // MARK: - Vídeos YouTube del disco del router (WebDAV)
 
 struct DavEntry: Identifiable, Hashable {
@@ -629,6 +801,10 @@ struct VideosView: View {
     @State var loading = false
     @State var playing: DavEntry?
     @State var siblings: [DavEntry] = []
+    @State var query = ""
+    @State var searchResults: [DavEntry] = []
+    @State var searching = false
+    @State var continueItems: [ContinueItem] = SharedStore.continueItems()
     let videoExt = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
     var currentURL: URL {
         if let last = path.last { return WebDAV.absolute(last) }
@@ -637,6 +813,35 @@ struct VideosView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("Buscar") {
+                    TextField("Canal o título", text: $query)
+                        .onSubmit { Task { await search() } }
+                    if searching { Text("Buscando…") }
+                    if !searchResults.isEmpty {
+                        Button("Limpiar búsqueda") { searchResults = []; query = "" }
+                        ForEach(searchResults) { e in entryRow(e) }
+                    }
+                }
+                if path.isEmpty && !continueItems.isEmpty && searchResults.isEmpty {
+                    Section("Continuar viendo") {
+                        ForEach(continueItems) { item in
+                            Button {
+                                let entry = DavEntry(id: item.id, name: item.name, isDir: false)
+                                siblings = [entry]
+                                playing = entry
+                            } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(item.name)
+                                    if item.duration > 0 {
+                                        ProgressView(value: min(item.position / item.duration, 1))
+                                    }
+                                    Text("▶ seguir en \(Int(item.position) / 60) min")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
                 if !path.isEmpty {
                     Button("⬅ Atrás") {
                         path.removeLast()
@@ -649,31 +854,7 @@ struct VideosView: View {
                          + "(si el disco pide usuario, ponlo allí).")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(entries) { e in
-                    if e.isDir {
-                        Button("📁 \(e.name)") {
-                            path.append(e)
-                            Task { await load() }
-                        }
-                    } else if videoExt.contains((e.name as NSString).pathExtension.lowercased()) {
-                        Button {
-                            siblings = entries.filter {
-                                !$0.isDir && videoExt.contains(($0.name as NSString).pathExtension.lowercased())
-                            }
-                            playing = e
-                        } label: {
-                            HStack {
-                                Text(e.name)
-                                Spacer()
-                                if UserDefaults.standard.bool(forKey: "watched:" + e.id) {
-                                    Text("✓ visto").foregroundStyle(.secondary)
-                                } else if UserDefaults.standard.double(forKey: "pos:" + e.id) > 5 {
-                                    Text("▶ seguir").foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
+                ForEach(entries) { e in entryRow(e) }
             }
             .navigationTitle(path.last?.name ?? "Vídeos")
             .task { await load() }
@@ -687,9 +868,62 @@ struct VideosView: View {
             }
         }
     }
+    @ViewBuilder func entryRow(_ e: DavEntry) -> some View {
+        if e.isDir {
+            Button("📁 \(e.name)") {
+                searchResults = []
+                path.append(e)
+                Task { await load() }
+            }
+        } else if videoExt.contains((e.name as NSString).pathExtension.lowercased()) {
+            Button {
+                siblings = entries.filter {
+                    !$0.isDir && videoExt.contains(($0.name as NSString).pathExtension.lowercased())
+                }
+                if !siblings.contains(e) { siblings = [e] }
+                playing = e
+            } label: {
+                HStack {
+                    Text(e.name)
+                    Spacer()
+                    if UserDefaults.standard.bool(forKey: "watched:" + e.id) {
+                        Text("✓ visto").foregroundStyle(.secondary)
+                    } else if UserDefaults.standard.double(forKey: "pos:" + e.id) > 5 {
+                        Text("▶ seguir").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+    }
+    // Búsqueda recursiva limitada (canales y sus vídeos), sin tildes.
+    func search() async {
+        let q = VideosView.fold(query.trimmingCharacters(in: .whitespaces))
+        guard !q.isEmpty else { return }
+        searching = true; defer { searching = false }
+        var found: [DavEntry] = []
+        let root = await WebDAV.list(URL(string: WebDAV.base)!)
+        for entry in root {
+            if VideosView.fold(entry.name).contains(q) { found.append(entry) }
+            if entry.isDir {
+                let children = await WebDAV.list(WebDAV.absolute(entry))
+                for child in children where !child.isDir
+                    && videoExt.contains((child.name as NSString).pathExtension.lowercased())
+                    && (VideosView.fold(child.name).contains(q)
+                        || VideosView.fold(entry.name).contains(q)) {
+                    found.append(child)
+                }
+            }
+            if found.count >= 100 { break }
+        }
+        searchResults = Array(found.prefix(100))
+    }
     func load() async {
         loading = true
         entries = await WebDAV.list(currentURL)
+        continueItems = SharedStore.continueItems()
         loading = false
     }
 }
@@ -707,7 +941,9 @@ struct VideoPlayerView: View {
     let onNext: (DavEntry?) -> Void
     @State var avPlayer: AVPlayer?
     @State var cues: [Cue] = []
-    @State var seconds: Double = 0
+@State var seconds: Double = 0
+    @State var stallCount = 0
+    @State var bufferNote = ""
     @Environment(\.dismiss) var dismiss
     var currentCue: String {
         cues.first { seconds >= $0.start && seconds <= $0.end }?.text ?? ""
@@ -717,6 +953,14 @@ struct VideoPlayerView: View {
             if let avPlayer {
                 VideoPlayer(player: avPlayer)
                     .ignoresSafeArea()
+            }
+            if !bufferNote.isEmpty {
+                VStack {
+                    Text(bufferNote)
+                        .font(.headline).foregroundStyle(.white)
+                        .padding(12).background(Color.black.opacity(0.7)).cornerRadius(8)
+                    Spacer()
+                }.padding(.top, 40)
             }
             if !currentCue.isEmpty {
                 Text(currentCue)
@@ -730,6 +974,9 @@ struct VideoPlayerView: View {
         .onAppear { start() }
         .onDisappear { savePosition(); avPlayer?.pause() }
         .onExitCommand { savePosition(); dismiss() }
+        .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
+            savePosition(); avPlayer?.pause(); dismiss()
+        }
     }
     func start() {
         let url = WebDAV.absolute(entry)
@@ -741,6 +988,9 @@ struct VideoPlayerView: View {
         }
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
+        // Buffer amplio para archivos grandes si el WiFi flojea.
+        item.preferredForwardBufferDuration = 30
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
         let p = AVPlayer(playerItem: item)
         avPlayer = p
         let saved = UserDefaults.standard.double(forKey: "pos:" + entry.id)
@@ -751,11 +1001,22 @@ struct VideoPlayerView: View {
         p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 600),
                                   queue: .main) { t in
             seconds = t.seconds
+            if Int(t.seconds) % 10 == 0 { savePosition() }
+        }
+        NotificationCenter.default.addObserver(forName: .AVPlayerItemPlaybackStalled,
+            object: item, queue: .main) { _ in
+            stallCount += 1
+            if stallCount >= 2 {
+                item.preferredForwardBufferDuration = 90
+                bufferNote = "Red lenta: cargando con más buffer…"
+                p.play()
+            }
         }
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime,
             object: item, queue: .main) { _ in
             UserDefaults.standard.set(true, forKey: "watched:" + entry.id)
             UserDefaults.standard.removeObject(forKey: "pos:" + entry.id)
+            SharedStore.removeContinue(id: entry.id)
             if let i = siblings.firstIndex(of: entry), i + 1 < siblings.count {
                 onNext(siblings[i + 1])
             } else {
@@ -769,6 +1030,11 @@ struct VideoPlayerView: View {
         let t = p.currentTime().seconds
         if t.isFinite && t > 5 {
             UserDefaults.standard.set(t, forKey: "pos:" + entry.id)
+            let dur = p.currentItem?.duration.seconds ?? 0
+            SharedStore.recordContinue(ContinueItem(
+                id: entry.id, name: entry.name, position: t,
+                duration: dur.isFinite ? dur : 0,
+                updated: Date().timeIntervalSince1970))
         }
     }
     // Subtítulos .srt/.vtt junto al vídeo (mismo nombre, con o sin .es).
@@ -817,6 +1083,7 @@ struct VideoPlayerView: View {
 
 struct SettingsView: View {
     @EnvironmentObject var plex: Plex
+    @EnvironmentObject var player: Player
     @State var server = ""
     @State var token = ""
     @State var davBase = UserDefaults.standard.string(forKey: "davBase") ?? ""
@@ -831,6 +1098,18 @@ struct SettingsView: View {
                     Picker("Segundos", selection: $delay) {
                         ForEach([5.0, 8, 15, 30, 60], id: \.self) { Text("\(Int($0))").tag($0) }
                     }.onChange(of: delay) { _, v in UserDefaults.standard.set(v, forKey: "blackDelay") }
+                }
+                Section("Temporizador de apagado") {
+                    HStack {
+                        Button("No") { player.setSleep(minutes: nil) }
+                        Button("15 min") { player.setSleep(minutes: 15) }
+                        Button("30 min") { player.setSleep(minutes: 30) }
+                        Button("60 min") { player.setSleep(minutes: 60) }
+                    }
+                    if let left = player.sleepRemaining {
+                        Text("Se parará en \(left / 60):\(String(format: "%02d", left % 60))")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Section("Vídeos WebDAV (disco del router)") {
                     TextField("http://192.168.8.1:6008/disk1_part1/Videos/Youtube/", text: $davBase)
