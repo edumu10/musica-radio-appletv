@@ -27,6 +27,16 @@ final class PlayerLayerUIView: UIView {
 // Música y Radio para Apple TV: FrameAmp (Plex) + Radio Frame + Vídeos YouTube.
 // Se compila en GitHub Actions sin firma y se instala/firma con atvloadly.
 
+// onMoveCommand solo cuando está activo: con el menú CC abierto las
+// flechas deben mover el foco entre opciones, no saltar segundos.
+struct ConditionalMoveCommand: ViewModifier {
+    let active: Bool
+    let action: (MoveCommandDirection) -> Void
+    func body(content: Content) -> some View {
+        if active { content.onMoveCommand { action($0) } } else { content }
+    }
+}
+
 struct ExitBackModifier: ViewModifier {
     let active: Bool
     let action: () -> Void
