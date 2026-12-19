@@ -288,9 +288,10 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         }
     }
     private func scheduleBlack() {
+        // Sin pantalla en negro automática en ningún sitio (Plex, Radio, Podcasts).
         blackTask?.cancel()
-        // Plex: sin pantalla en negro, la reproducción queda visible.
-        if queue[safe: index]?.ratingKey != nil { black = false; return }
+        black = false
+        return
         guard isPlaying else { return }
         let d = blackDelay
         blackTask = Task { [weak self] in
@@ -1031,7 +1032,6 @@ struct PlexView: View {
                     }
                 }
             }
-        }
         .listRowBackground(Color.primary.opacity(0.08))
     }
     func doSearch() async {
@@ -1112,6 +1112,29 @@ struct RadioView: View {
         guard !q.isEmpty else { searchStatus = "Escribe el nombre de la emisora"; return }
         searching = true; searchStatus = "Buscando «\(q)»…"
         defer { searching = false }
+        // Primero por el servicio de casa, que consulta radio-browser.
+        let ytdl = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        let base = ytdl.isEmpty ? "http://192.168.8.165:8090" : ytdl
+        if var comps = URLComponents(string: base + "/api/radio/search") {
+            comps.queryItems = [URLQueryItem(name: "q", value: q)]
+            if let url = comps.url {
+                var req = URLRequest(url: url); req.timeoutInterval = 20
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
+                   let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                    results = arr.compactMap { r in
+                        guard let name = r["name"] as? String, let url = r["url"] as? String,
+                              !name.isEmpty, !url.isEmpty else { return nil }
+                        return Station(name: name, url: url)
+                    }
+                    searchStatus = results.isEmpty
+                        ? "Sin resultados para «\(q)». Prueba con menos palabras."
+                        : "\(results.count) emisoras encontradas"
+                    return
+                }
+            }
+        }
+        searchStatus = "El servicio de casa no respondió; probando directo…"
         for host in ["de1.api.radio-browser.info", "de2.api.radio-browser.info",
                      "all.api.radio-browser.info"] {
         var comps = URLComponents(string: "https://\(host)/json/stations/search")!
