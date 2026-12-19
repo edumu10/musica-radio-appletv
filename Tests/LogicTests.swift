@@ -140,4 +140,44 @@ final class LogicTests: XCTestCase {
             PureLogic.cleanVideoTitle(name: "Vídeo suelto.mp4"),
             "Vídeo suelto")
     }
+
+    // v0.6: subtítulos con ▲ ▼ en el reproductor de vídeo.
+    func testCycleSubtitle() {
+        let langs = ["es", "en"]
+        XCTAssertEqual(PureLogic.cycleSubtitle(current: "off", options: langs, step: 1), "es")
+        XCTAssertEqual(PureLogic.cycleSubtitle(current: "es", options: langs, step: 1), "en")
+        XCTAssertEqual(PureLogic.cycleSubtitle(current: "en", options: langs, step: 1), "off")
+        XCTAssertEqual(PureLogic.cycleSubtitle(current: "off", options: langs, step: -1), "en")
+        XCTAssertEqual(PureLogic.cycleSubtitle(current: "fr", options: langs, step: 1), "es")
+        XCTAssertEqual(PureLogic.cycleSubtitle(current: "es", options: [], step: 1), "off")
+    }
+
+    func testSubtitleLabel() {
+        XCTAssertEqual(PureLogic.subtitleLabel("es"), "Español")
+        XCTAssertEqual(PureLogic.subtitleLabel("en"), "Inglés")
+        XCTAssertEqual(PureLogic.subtitleLabel("off"), "Desactivados")
+        XCTAssertEqual(PureLogic.subtitleLabel("ja"), "JA")
+    }
+
+    func testClock() {
+        XCTAssertEqual(PureLogic.clock(0), "0:00")
+        XCTAssertEqual(PureLogic.clock(65), "1:05")
+        XCTAssertEqual(PureLogic.clock(3725), "1:02:05")
+        XCTAssertEqual(PureLogic.clock(.nan), "0:00")
+    }
+
+    func testPreviousRestartsTrack() {
+        XCTAssertTrue(PureLogic.previousRestartsTrack(elapsed: 10, index: 3))
+        XCTAssertFalse(PureLogic.previousRestartsTrack(elapsed: 1, index: 3))
+        XCTAssertTrue(PureLogic.previousRestartsTrack(elapsed: 1, index: 0))
+    }
+
+    func testAccumulateSeek() {
+        XCTAssertEqual(PureLogic.accumulateSeek(previous: 0, lastAt: nil, now: 100, step: 10), 10)
+        XCTAssertEqual(PureLogic.accumulateSeek(previous: 10, lastAt: 100, now: 100.5, step: 10), 20)
+        XCTAssertEqual(PureLogic.accumulateSeek(previous: 20, lastAt: 100, now: 105, step: 10), 10)
+        XCTAssertEqual(PureLogic.accumulateSeek(previous: 20, lastAt: 100, now: 100.5, step: -10), -10)
+        XCTAssertEqual(PureLogic.seekLabel(30), "+30 s")
+        XCTAssertEqual(PureLogic.seekLabel(-20), "−20 s")
+    }
 }
