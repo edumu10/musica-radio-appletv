@@ -198,6 +198,62 @@ enum PureLogic {
         return t.trimmingCharacters(in: .whitespaces)
     }
 
+    // Subtítulos con arriba/abajo en el reproductor de vídeo: recorre
+    // "off" + idiomas disponibles. step +1 = siguiente, -1 = anterior;
+    // da la vuelta en los extremos. Si el actual no está, empieza en "off".
+    static func cycleSubtitle(current: String, options: [String], step: Int) -> String {
+        let all = ["off"] + options.filter { $0 != "off" }
+        guard all.count > 1 else { return "off" }
+        let i = all.firstIndex(of: current) ?? 0
+        let n = all.count
+        return all[((i + step) % n + n) % n]
+    }
+
+    // Etiqueta legible de un idioma de subtítulos.
+    static func subtitleLabel(_ lang: String) -> String {
+        switch lang.lowercased() {
+        case "off", "": return "Desactivados"
+        case "es", "spa", "es-es": return "Español"
+        case "en", "eng", "en-us", "en-gb": return "Inglés"
+        case "fr", "fre", "fra": return "Francés"
+        case "de", "ger", "deu": return "Alemán"
+        case "it", "ita": return "Italiano"
+        case "pt", "por", "pt-br": return "Portugués"
+        case "ca", "cat": return "Catalán"
+        case "und": return "Sin idioma"
+        default: return lang.uppercased()
+        }
+    }
+
+    // Tiempo "m:ss" o "h:mm:ss" para barras de progreso.
+    static func clock(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0:00" }
+        let s = Int(seconds.rounded(.down))
+        let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
+        return String(format: "%d:%02d", m, sec)
+    }
+
+    // «Anterior» como en Spotify/Plexamp: si la pista lleva más de 3 s,
+    // vuelve a su inicio; si no, salta a la anterior.
+    static func previousRestartsTrack(elapsed: Double, index: Int) -> Bool {
+        elapsed > 3 || index == 0
+    }
+
+    // Saltos acumulados con ◀ ▶ (como YouTube): pulsaciones seguidas en
+    // menos de 1,2 s suman; la etiqueta muestra el total ("+30 s").
+    static func accumulateSeek(previous: Double, lastAt: Double?, now: Double,
+                               step: Double) -> Double {
+        if let lastAt, now - lastAt < 1.2, (previous > 0) == (step > 0) {
+            return previous + step
+        }
+        return step
+    }
+    static func seekLabel(_ total: Double) -> String {
+        let v = Int(total)
+        return v >= 0 ? "+\(v) s" : "−\(abs(v)) s"
+    }
+
     // Índice de la línea que suena en `elapsed` (-1 si aún no empezó).
     static func currentLyricIndex(lines: [LyricLine], elapsed: Double) -> Int {
         var current = -1
@@ -209,7 +265,10 @@ enum PureLogic {
 }
 
 struct LyricLine: Identifiable, Equatable {
-    var id: Double { time }
+    let id = UUID()
     let time: Double
     let text: String
+    static func == (a: LyricLine, b: LyricLine) -> Bool {
+        a.time == b.time && a.text == b.text
+    }
 }
