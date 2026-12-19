@@ -1365,7 +1365,7 @@ struct VideoPlayerView: View {
         p.play()
         if rate != 1 { p.rate = rate }
         Task {
-            if let groups = try? await asset.load(.chapterMetadataGroups) {
+            if let groups = try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: ["es", "en"]) {
                 chapterStarts = groups.map { $0.timeRange.start.seconds }
                     .filter { $0.isFinite && $0 > 1 }.sorted()
             }
