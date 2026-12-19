@@ -18,6 +18,8 @@ struct PlexItem: Identifiable, Hashable, Codable {
     let type: String
     let partKey: String?
     let durationMs: Int
+    var artist: String = ""
+    var album: String = ""
 }
 
 struct QueueItem: Identifiable, Hashable {
@@ -31,6 +33,8 @@ struct QueueItem: Identifiable, Hashable {
     var podcastKey: String? = nil
     var startAt: Double = 0
     var artworkURL: URL? = nil   // carátula para el reproductor (no para fondos de listas)
+    var artist: String = ""
+    var album: String = ""
 }
 
 struct HistoryItem: Codable, Identifiable, Hashable {
