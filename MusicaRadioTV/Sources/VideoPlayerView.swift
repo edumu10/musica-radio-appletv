@@ -110,6 +110,8 @@ struct VideoPlayerView: View {
                     Button(subLang == "off" ? "CC" : "CC \(subLang.uppercased())") {
                         showCC = true; showControls()
                     }.font(.title3)
+                    Button("⏹ Cerrar") { savePosition(); avPlayer?.pause(); dismiss() }
+                        .font(.title3)
                     Text("◀ ▶ en el vídeo: salto 15 s, mantener = rápido")
                         .font(.caption).foregroundStyle(.white.opacity(0.8))
                 }
