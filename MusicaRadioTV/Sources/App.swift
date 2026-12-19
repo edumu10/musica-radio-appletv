@@ -448,6 +448,8 @@ struct EqualizerView: View {
 }
 
 struct ContentView: View {
+    @AppStorage("themeMode") var themeMode = "dark"
+    @AppStorage("fontScale") var fontScale = "normal"
     @EnvironmentObject var player: Player
     @EnvironmentObject var plex: Plex
     @FocusState private var blackFocused: Bool
@@ -516,6 +518,8 @@ struct ContentView: View {
                 }
             }
         }
+        .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
+        .dynamicTypeSize(fontScale == "xlarge" ? .xxLarge : (fontScale == "large" ? .xLarge : .large))
         .onPlayPauseCommand { player.toggle() }
         .fullScreenCover(isPresented: $showQueue) {
             ZStack {
@@ -580,6 +584,11 @@ struct ContentView: View {
     }
 }
 
+extension View {
+    // En tvOS no hay scrollContentBackground; fondo liso del sistema según tema.
+    func scrollContentBackgroundHiddenIfAvailable() -> some View { self }
+}
+
 struct HomeView: View {
     @EnvironmentObject var plex: Plex
     @EnvironmentObject var player: Player
@@ -607,7 +616,7 @@ struct HomeView: View {
                                 Text(r.title).foregroundStyle(.white)
                                 Text(r.channel).foregroundStyle(Color(white: 0.75))
                             }
-                            .listRowBackground(Color.white.opacity(0.08))
+                            .listRowBackground(Color.primary.opacity(0.08))
                         }
                         Text("Ábrelos en la pestaña YouTube.")
                             .foregroundStyle(.secondary)
@@ -653,7 +662,7 @@ struct HomeView: View {
                                     }
                                 }
                             }
-                            .listRowBackground(Color.white.opacity(0.08))
+                            .listRowBackground(Color.primary.opacity(0.08))
                         }
                     }
                 }
@@ -683,7 +692,7 @@ struct HomeView: View {
                                     }
                                 }
                             }
-                            .listRowBackground(Color.white.opacity(0.08))
+                            .listRowBackground(Color.primary.opacity(0.08))
                         }
                     }
                 }
@@ -759,6 +768,7 @@ struct HomeView: View {
 }
 
 struct PlexView: View {
+    @AppStorage("focusMode") var focusMode = false
     @EnvironmentObject var plex: Plex
     @EnvironmentObject var player: Player
     @State var items: [PlexItem] = []
@@ -783,9 +793,11 @@ struct PlexView: View {
                 } else {
                     // Fondo liso oscuro, sin carátula de fondo: legible desde el sofá.
                     List {
-                        Section("Buscar") {
-                            TextField("Artista, álbum o canción", text: $query)
-                                .onSubmit { Task { await doSearch() } }
+                        if !focusMode {
+                            Section("Buscar") {
+                                TextField("Artista, álbum o canción", text: $query)
+                                    .onSubmit { Task { await doSearch() } }
+                            }
                         }
                         if !recent.isEmpty {
                             Section("Añadidos recientemente") {
@@ -796,7 +808,7 @@ struct PlexView: View {
                             ForEach(items) { row($0) }
                         }
                     }
-                    .background(Color(red: 0.05, green: 0.05, blue: 0.08))
+                    .scrollContentBackgroundHiddenIfAvailable()
                 }
             }
             .navigationTitle("Música Plex")
@@ -819,14 +831,14 @@ struct PlexView: View {
                         .frame(width: 80, height: 80).cornerRadius(8)
                 }
                 VStack(alignment: .leading) {
-                    Text(item.title).foregroundStyle(.white)
+                    Text(item.title)
                     if !item.subtitle.isEmpty {
-                        Text(item.subtitle).foregroundStyle(Color(white: 0.75))
+                        Text(item.subtitle).foregroundStyle(.secondary)
                     }
                 }
             }
         }
-        .listRowBackground(Color.white.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.08))
     }
     func doSearch() async {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -879,6 +891,7 @@ struct PlexView: View {
 }
 
 struct RadioView: View {
+    @AppStorage("focusMode") var focusMode = false
     @EnvironmentObject var player: Player
     @State var stations: [Station] = RadioView.load()
     @State var newName = ""
@@ -963,6 +976,7 @@ struct RadioView: View {
                             stations.removeAll { ids.contains($0.id) }; save()
                         }
                 }
+                if !focusMode {
                 Section("Buscar emisora") {
                     TextField("Nombre de la emisora", text: $query)
                         .onSubmit { Task { await search() } }
@@ -987,6 +1001,7 @@ struct RadioView: View {
                         stations.append(Station(name: newName, url: newURL))
                         newName = ""; newURL = ""; save()
                     }
+                }
                 }
             }.navigationTitle("Radio")
         }
@@ -1148,6 +1163,7 @@ enum WebDAV {
 }
 
 struct VideosView: View {
+    @AppStorage("focusMode") var focusMode = false
     @State var path: [DavEntry] = []
     @State var entries: [DavEntry] = []
     @State var loading = false
@@ -1172,6 +1188,7 @@ struct VideosView: View {
                         ForEach(newVideos) { e in entryRow(e) }
                     }
                 }
+                if !focusMode {
                 Section("Buscar") {
                     TextField("Canal o título", text: $query)
                         .onSubmit { Task { await search() } }
@@ -1180,6 +1197,7 @@ struct VideosView: View {
                         Button("Limpiar búsqueda") { searchResults = []; query = "" }
                         ForEach(searchResults) { e in entryRow(e) }
                     }
+                }
                 }
                 if path.isEmpty && !continueItems.isEmpty && searchResults.isEmpty {
                     Section("Continuar viendo") {
@@ -1318,6 +1336,15 @@ struct VideoPlayerView: View {
             if let avPlayer {
                 VideoPlayer(player: avPlayer)
                     .ignoresSafeArea()
+                    .onMoveCommand { direction in
+                        // Con el foco en el vídeo: ◀ ▶ saltan 15 s;
+                        // manteniendo pulsado, el mando repite y avanza rápido.
+                        switch direction {
+                        case .left: seek(by: -15)
+                        case .right: seek(by: 15)
+                        default: break
+                        }
+                    }
             }
             if !bufferNote.isEmpty {
                 VStack {
@@ -1345,6 +1372,8 @@ struct VideoPlayerView: View {
                         Button("+60 s") { seek(by: 60) }.font(.title3)
                     }
                     Button("Velocidad \(rateLabel)") { cycleRate() }.font(.title3)
+                    Text("◀ ▶ en el vídeo: salto 15 s, mantener = rápido")
+                        .font(.caption).foregroundStyle(.white.opacity(0.8))
                 }
                 .padding(16)
                 .background(Color.black.opacity(0.55))
@@ -1488,6 +1517,11 @@ struct VideoPlayerView: View {
 }
 
 struct SettingsView: View {
+    @AppStorage("focusMode") var focusMode = false
+    @AppStorage("themeMode") var themeMode = "dark"
+    @AppStorage("fontScale") var fontScale = "normal"
+    @State var diskText = ""
+    @State var backupText = ""
     @EnvironmentObject var plex: Plex
     @EnvironmentObject var player: Player
     @State var server = ""
@@ -1501,6 +1535,34 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Modo sin distracciones") {
+                    Toggle("Ocultar buscadores", isOn: $focusMode)
+                    Text("Deja Inicio, Música, Radio, Vídeos y tus canales seguidos / ver después, sin buscadores. Se quita con este mismo interruptor.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Aspecto") {
+                    Picker("Tema", selection: $themeMode) {
+                        Text("Oscuro").tag("dark")
+                        Text("Claro").tag("light")
+                        Text("Sistema").tag("system")
+                    }
+                    Picker("Tamaño de letra", selection: $fontScale) {
+                        Text("Normal").tag("normal")
+                        Text("Grande").tag("large")
+                        Text("Muy grande").tag("xlarge")
+                    }
+                }
+                Section("Disco del router") {
+                    Button("Ver espacio y tamaño de vídeos") { Task { await loadDiskStats() } }
+                    if !diskText.isEmpty { Text(diskText) }
+                }
+                Section("Copia de configuración") {
+                    Button("Guardar copia en el descargador") { Task { await saveBackup() } }
+                    Button("Restaurar copia") { Task { await restoreBackup() } }
+                    if !backupText.isEmpty { Text(backupText).foregroundStyle(.secondary) }
+                    Text("Guarda favoritas, ver después, historial y ajustes. No incluye contraseñas ni el token de Plex.")
+                        .foregroundStyle(.secondary)
+                }
                 Section("Pantalla en negro (segundos)") {
                     Picker("Segundos", selection: $delay) {
                         ForEach([5.0, 8, 15, 30, 60], id: \.self) { Text("\(Int($0))").tag($0) }
@@ -1543,6 +1605,105 @@ struct SettingsView: View {
             }.navigationTitle("Ajustes")
         }
     }
+    var ytdl: String {
+        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.165:8090" : v
+    }
+    func gb(_ bytes: Double) -> String {
+        String(format: "%.1f GB", bytes / 1_000_000_000).replacingOccurrences(of: ".", with: ",")
+    }
+    func loadDiskStats() async {
+        diskText = "Consultando el disco…"
+        guard let u = URL(string: ytdl + "/api/diskstats"),
+              let (data, _) = try? await URLSession.shared.data(from: u),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            diskText = "El descargador no responde en \(ytdl)"
+            return
+        }
+        if let e = o["error"] as? String, o["videos_files"] == nil {
+            diskText = e; return
+        }
+        var lines: [String] = []
+        if let free = o["free_bytes"] as? Double {
+            lines.append("Libre: \(gb(free))")
+            if let total = o["total_bytes"] as? Double {
+                lines.append("Total: \(gb(total))")
+            }
+        }
+        if let files = o["videos_files"] as? Int, let size = o["videos_bytes"] as? Double {
+            lines.append("Carpeta de vídeos: \(files) archivos, \(gb(size))")
+        }
+        if let note = o["note"] as? String { lines.append(note) }
+        if let e = o["error"] as? String { lines.append(e) }
+        diskText = lines.isEmpty ? "Sin datos del disco." : lines.joined(separator: "\n")
+    }
+    // Copia sin credenciales: solo preferencias y listas.
+    static let backupDataKeys = ["stations", "ytWatchLater", "historyItems",
+                                 "continueItems", "knownVideoIDs"]
+    static let backupScalarKeys = ["blackDelay", "repeatMode", "shuffleOn",
+                                   "ytQuality", "videoRate", "ytdlBase", "davBase",
+                                   "lastStationURL", "focusMode", "themeMode", "fontScale"]
+    func saveBackup() async {
+        backupText = "Guardando copia…"
+        var payload: [String: Any] = [:]
+        for k in Self.backupDataKeys {
+            if let d = UserDefaults.standard.data(forKey: k),
+               let obj = try? JSONSerialization.jsonObject(with: d) {
+                payload[k] = obj
+            } else if let arr = UserDefaults.standard.stringArray(forKey: k) {
+                payload[k] = arr
+            }
+        }
+        for k in Self.backupScalarKeys {
+            if let v = UserDefaults.standard.object(forKey: k) { payload[k] = v }
+        }
+        var req = URLRequest(url: URL(string: ytdl + "/api/app-backup")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ts = o["saved_at"] as? Double else {
+            backupText = "No se pudo guardar. ¿Responde el descargador en \(ytdl)?"
+            return
+        }
+        let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short
+        backupText = "Copia guardada el \(f.string(from: Date(timeIntervalSince1970: ts)))"
+    }
+    func restoreBackup() async {
+        backupText = "Buscando copia…"
+        guard let u = URL(string: ytdl + "/api/app-backup"),
+              let (data, resp) = try? await URLSession.shared.data(from: u) else {
+            backupText = "El descargador no responde en \(ytdl)"
+            return
+        }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            backupText = "Todavía no hay copia guardada."
+            return
+        }
+        for k in Self.backupDataKeys {
+            guard let v = o[k] else { continue }
+            if let arr = v as? [String], k == "knownVideoIDs" {
+                UserDefaults.standard.set(arr, forKey: k)
+            } else if let d = try? JSONSerialization.data(withJSONObject: v) {
+                UserDefaults.standard.set(d, forKey: k)
+            }
+        }
+        for k in Self.backupScalarKeys {
+            if let v = o[k] { UserDefaults.standard.set(v, forKey: k) }
+        }
+        focusMode = UserDefaults.standard.bool(forKey: "focusMode")
+        themeMode = UserDefaults.standard.string(forKey: "themeMode") ?? themeMode
+        fontScale = UserDefaults.standard.string(forKey: "fontScale") ?? fontScale
+        var when = ""
+        if let ts = o["saved_at"] as? Double {
+            let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short
+            when = " del \(f.string(from: Date(timeIntervalSince1970: ts)))"
+        }
+        backupText = "Copia restaurada\(when). Cierra la app del todo y reábrela para verlo todo."
+    }
 }
 
 @main
@@ -1583,9 +1744,21 @@ struct YTPlayerView: View {
     @State var segments: [(Double, Double)] = []
     @State var notice = ""
     @State var observer: Any?
+    @State var seconds: Double = 0
     var body: some View {
         ZStack {
-            if let player { VideoPlayer(player: player).ignoresSafeArea() }
+            if let player {
+                VideoPlayer(player: player).ignoresSafeArea()
+                    .onMoveCommand { direction in
+                        switch direction {
+                        case .left:
+                            player.seek(to: CMTime(seconds: max(0, seconds - 15), preferredTimescale: 600))
+                        case .right:
+                            player.seek(to: CMTime(seconds: seconds + 15, preferredTimescale: 600))
+                        default: break
+                        }
+                    }
+            }
             if !notice.isEmpty {
                 VStack { Spacer()
                     Text(notice).font(.headline).padding()
@@ -1616,6 +1789,7 @@ struct YTPlayerView: View {
         observer = p.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.5, preferredTimescale: 2), queue: .main) { t in
             let now = t.seconds
+            seconds = now
             for (a, b) in segments where now >= a && now < b - 0.5 {
                 p.seek(to: CMTime(seconds: b, preferredTimescale: 2))
                 notice = "Patrocinio saltado"
@@ -1627,6 +1801,7 @@ struct YTPlayerView: View {
 }
 
 struct YouTubeView: View {
+    @AppStorage("focusMode") var focusMode = false
     @State var query = ""
     @State var link = ""
     @State var channelLink = ""
@@ -1663,6 +1838,7 @@ struct YouTubeView: View {
                         Button("Marcar todos como vistos") { Task { await markSeen() } }
                     }
                 }
+                if !focusMode {
                 Section("Buscar en YouTube") {
                     TextField("Qué quieres ver", text: $query)
                         .onSubmit { Task { await search() } }
@@ -1681,9 +1857,12 @@ struct YouTubeView: View {
                     Text("Si es una playlist se descargan todos (máx. 100).")
                         .foregroundStyle(.secondary)
                 }
+                }
                 Section("Canales seguidos") {
-                    TextField("URL del canal a seguir", text: $channelLink)
-                        .onSubmit { Task { await follow(url: channelLink, channelId: "", name: "") } }
+                    if !focusMode {
+                        TextField("URL del canal a seguir", text: $channelLink)
+                            .onSubmit { Task { await follow(url: channelLink, channelId: "", name: "") } }
+                    }
                     ForEach(channels) { c in
                         VStack(alignment: .leading, spacing: 6) {
                             Text(c.name).font(.headline)
@@ -1739,10 +1918,10 @@ struct YouTubeView: View {
                 placeholder: { Color.gray }
                 .frame(width: 160, height: 90).cornerRadius(8)
             VStack(alignment: .leading) {
-                Text(r.title).font(.headline).foregroundStyle(.white)
+                Text(r.title).font(.headline)
                 Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
-                    .foregroundStyle(Color(white: 0.75))
-                if let s = jobStatus[r.id] { Text(s).foregroundStyle(Color(white: 0.75)) }
+                    .foregroundStyle(.secondary)
+                if let s = jobStatus[r.id] { Text(s).foregroundStyle(.secondary) }
             }
         }
     }
@@ -1766,7 +1945,7 @@ struct YouTubeView: View {
                 }
             }
         }
-        .listRowBackground(Color.white.opacity(0.08))
+        .listRowBackground(Color.primary.opacity(0.08))
     }
     func api(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> Any? {
         var req = URLRequest(url: URL(string: base + path)!)
