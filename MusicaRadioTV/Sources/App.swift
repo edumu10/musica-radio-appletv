@@ -326,14 +326,19 @@ final class Plex: ObservableObject {
         if !token.isEmpty { req.setValue(token, forHTTPHeaderField: "X-Plex-Token") }
     }
     func saveManual(server: String, token: String) {
-        serverURL = server.hasSuffix("/") ? String(server.dropLast()) : server
-        self.token = token
+        // Basta la IP corta: 192.168.8.50 -> http://192.168.8.50:32400
+        var srv = server.trimmingCharacters(in: .whitespaces)
+        if !srv.isEmpty && !srv.contains("://") {
+            srv = "http://" + srv + (srv.contains(":") ? "" : ":32400")
+        }
+        serverURL = srv.hasSuffix("/") ? String(srv.dropLast()) : srv
+        if !token.trimmingCharacters(in: .whitespaces).isEmpty { self.token = token }
         UserDefaults.standard.set(serverURL, forKey: "plexServer")
-        UserDefaults.standard.set(token, forKey: "plexToken")
+        UserDefaults.standard.set(self.token, forKey: "plexToken")
         status = "Guardado"
     }
     func startPIN() async {
-        var req = URLRequest(url: URL(string: "https://plex.tv/api/v2/pins?strong=true")!)
+        var req = URLRequest(url: URL(string: "https://plex.tv/api/v2/pins")!)
         req.httpMethod = "POST"; headers(&req)
         guard let (data, _) = try? await URLSession.shared.data(for: req),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -362,8 +367,19 @@ final class Plex: ObservableObject {
             if let t = res["accessToken"] as? String { token = t }
             let conns = res["connections"] as? [[String: Any]] ?? []
             let sorted = conns.sorted { (($0["local"] as? Bool) ?? false) && !(($1["local"] as? Bool) ?? false) }
+            for conn in sorted {
+                guard let uri = conn["uri"] as? String,
+                      let u = URL(string: uri + "/identity") else { continue }
+                var probe = URLRequest(url: u); probe.timeoutInterval = 4; headers(&probe)
+                if let (_, resp) = try? await URLSession.shared.data(for: probe),
+                   (resp as? HTTPURLResponse)?.statusCode == 200 {
+                    saveManual(server: uri, token: token); pinCode = ""
+                    status = "Conectado a tu Plex"; return
+                }
+            }
             if let uri = sorted.first?["uri"] as? String {
-                saveManual(server: uri, token: token); pinCode = ""; status = "Conectado a tu Plex"; return
+                saveManual(server: uri, token: token); pinCode = ""
+                status = "Conectado a tu Plex"; return
             }
         }
         status = "Cuenta enlazada, pero no veo el servidor"
@@ -696,7 +712,8 @@ struct HomeView: View {
                     Section("Continuar viendo") {
                         ForEach(continueItems) { item in
                             Button {
-                                let entry = DavEntry(id: item.id, name: item.name, isDir: false)
+                                let entry = DavEntry(id: item.id, name: item.name, isDir: false,
+                                                     relPath: item.id.hasPrefix("http") || item.id.hasPrefix("/") ? "" : item.id)
                                 siblings = [entry]; playing = entry
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
@@ -833,7 +850,8 @@ struct HomeView: View {
             }
         }
         podNew = await Podcasts.newEpisodes()
-        let videos = await WebDAV.allVideos()
+        var videos = await WebDAV.serviceVideos()
+        if videos.isEmpty { videos = await WebDAV.allVideos() }
         latestVideos = Array(videos.sorted { $0.modified > $1.modified }.prefix(10))
     }
 }
@@ -859,7 +877,7 @@ struct PlexView: View {
                             Text(plex.pinCode).font(.system(size: 72, weight: .bold))
                         }
                         Text(plex.status).foregroundStyle(.secondary)
-                        Text("O conexión manual en Ajustes.").foregroundStyle(.secondary)
+                        Text("El código es corto: mételo en plex.tv/link desde el móvil y el servidor se encuentra solo.").foregroundStyle(.secondary)
                     }
                 } else {
                     // Fondo liso oscuro, sin carátula de fondo: legible desde el sofá.
@@ -970,6 +988,9 @@ struct RadioView: View {
     @State var query = ""
     @State var results: [Station] = []
     @State var searching = false
+    @State var searchStatus = ""
+    @State var searchTask: Task<Void, Never>?
+    @FocusState var searchFocused: Bool
     @State var lastURL = UserDefaults.standard.string(forKey: "lastStationURL") ?? ""
     static let defaults = [
         Station(name: "Sednastream 8150", url: "http://az1.sednastream.com/radio/8150/Live"),
@@ -988,9 +1009,12 @@ struct RadioView: View {
     var others: [Station] { stations.filter { !$0.favorite } }
     func search() async {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
-        searching = true; defer { searching = false }
-        var comps = URLComponents(string: "https://de1.api.radio-browser.info/json/stations/search")!
+        guard !q.isEmpty else { searchStatus = "Escribe el nombre de la emisora"; return }
+        searching = true; searchStatus = "Buscando «\(q)»…"
+        defer { searching = false }
+        for host in ["de1.api.radio-browser.info", "de2.api.radio-browser.info",
+                     "all.api.radio-browser.info"] {
+        var comps = URLComponents(string: "https://\(host)/json/stations/search")!
         comps.queryItems = [
             URLQueryItem(name: "name", value: q),
             URLQueryItem(name: "limit", value: "30"),
@@ -999,10 +1023,12 @@ struct RadioView: View {
             URLQueryItem(name: "reverse", value: "true"),
         ]
         var req = URLRequest(url: comps.url!)
+        req.timeoutInterval = 15
         req.setValue("MusicaRadioTV/0.3", forHTTPHeaderField: "User-Agent")
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            results = []; return
+            continue
         }
         results = arr.compactMap { r in
             guard let name = r["name"] as? String, !name.isEmpty else { return nil }
@@ -1011,6 +1037,13 @@ struct RadioView: View {
             let country = r["country"] as? String ?? ""
             return Station(name: country.isEmpty ? name : "\(name) (\(country))", url: url)
         }
+        searchStatus = results.isEmpty
+            ? "Sin resultados para «\(q)». Prueba con menos palabras."
+            : "\(results.count) emisoras encontradas"
+        return
+        }
+        results = []
+        searchStatus = "No se pudo buscar: revisa la conexión e inténtalo otra vez."
     }
     @ViewBuilder func stationRow(_ s: Station) -> some View {
         HStack {
@@ -1050,8 +1083,29 @@ struct RadioView: View {
                 if !focusMode {
                 Section("Buscar emisora") {
                     TextField("Nombre de la emisora", text: $query)
+                        .focused($searchFocused)
                         .onSubmit { Task { await search() } }
-                    Button(searching ? "Buscando…" : "Buscar") { Task { await search() } }
+                        .onChange(of: query) { _, _ in
+                            // Busca solo al dejar de teclear, sin depender del botón.
+                            searchTask?.cancel()
+                            let q = query.trimmingCharacters(in: .whitespaces)
+                            guard q.count >= 2 else { return }
+                            searchTask = Task {
+                                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                                if !Task.isCancelled { await search() }
+                            }
+                        }
+                        .onChange(of: searchFocused) { _, focused in
+                            if !focused
+                                && !query.trimmingCharacters(in: .whitespaces).isEmpty
+                                && results.isEmpty && !searching {
+                                Task { await search() }
+                            }
+                        }
+                    Button(searching ? "Buscando…" : "🔍 Buscar") { Task { await search() } }
+                    if !searchStatus.isEmpty {
+                        Text(searchStatus).foregroundStyle(.secondary)
+                    }
                     ForEach(results) { s in
                         HStack {
                             Button(s.name) { player.playRadio(s); lastURL = s.url }
@@ -1128,11 +1182,21 @@ enum SharedStore {
 // MARK: - Vídeos YouTube del disco del router (WebDAV)
 
 struct DavEntry: Identifiable, Hashable {
-    let id: String        // href
+    let id: String        // href o ruta relativa en el disco
     let name: String
     let isDir: Bool
     var modified: String = ""
-    var url: URL { URL(string: id)! }
+    var relPath: String = ""   // ruta en Videos/Youtube si viene del descargador
+    var channel: String = ""
+    var url: URL { URL(string: id) ?? URL(string: "http://invalid")! }
+    var playbackURL: URL {
+        if !relPath.isEmpty {
+            var comps = URLComponents(string: CleanupAPI.base + "/api/videos/stream")!
+            comps.queryItems = [URLQueryItem(name: "path", value: relPath)]
+            return comps.url!
+        }
+        return WebDAV.absolute(self)
+    }
 }
 
 final class DavParser: NSObject, XMLParserDelegate {
@@ -1205,18 +1269,42 @@ enum WebDAV {
     static func isVideo(_ e: DavEntry) -> Bool {
         !e.isDir && videoExt.contains((e.name as NSString).pathExtension.lowercased())
     }
-    // Todos los vídeos (raíz + un nivel de canales).
+    // Todos los vídeos, entrando en canal/Season 01 (recursivo limitado).
     static func allVideos() async -> [DavEntry] {
-        let root = await list(URL(string: base)!)
-        var videos = root.filter { isVideo($0) }
-        for dir in root where dir.isDir {
-            videos += await list(absolute(dir)).filter { isVideo($0) }
+        var videos: [DavEntry] = []
+        var queue: [(URL, Int)] = [(URL(string: base)!, 0)]
+        var visited = Set<String>()
+        while !queue.isEmpty && visited.count < 200 {
+            let (url, depth) = queue.removeFirst()
+            guard visited.insert(url.absoluteString).inserted else { continue }
+            for entry in await list(url) {
+                if isVideo(entry) { videos.append(entry) }
+                else if entry.isDir && depth < 3 { queue.append((absolute(entry), depth + 1)) }
+            }
         }
         return videos
     }
+    // Vídeos desde el descargador de casa: ya conoce las credenciales del
+    // disco y entra en Season 01. Sin teclear nada en la tele.
+    static func serviceVideos() async -> [DavEntry] {
+        guard let u = URL(string: CleanupAPI.base + "/api/videos"),
+              let (data, resp) = try? await URLSession.shared.data(from: u),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let arr = obj["videos"] as? [[String: Any]] else { return [] }
+        return arr.compactMap { v in
+            guard let path = v["path"] as? String, !path.isEmpty else { return nil }
+            let parts = path.split(separator: "/").map(String.init)
+            return DavEntry(id: path, name: v["name"] as? String ?? parts.last ?? path,
+                            isDir: false, modified: v["modified"] as? String ?? "",
+                            relPath: path,
+                            channel: parts.count > 1 ? parts[0] : "Sin canal")
+        }.sorted { ($0.channel, $0.name) < ($1.channel, $1.name) }
+    }
     // Vídeos nuevos desde la última foto guardada. La primera vez no avisa.
     static func checkNews() async -> [DavEntry] {
-        let current = await allVideos()
+        var current = await serviceVideos()
+        if current.isEmpty { current = await allVideos() }
         guard !current.isEmpty else { return [] }
         let known = UserDefaults.standard.stringArray(forKey: "knownVideoIDs")
         UserDefaults.standard.set(current.map { $0.id }, forKey: "knownVideoIDs")
@@ -1245,8 +1333,13 @@ struct VideosView: View {
     @State var searching = false
     @State var continueItems: [ContinueItem] = SharedStore.continueItems()
     @State var newVideos: [DavEntry] = []
+    @State var serviceVideos: [DavEntry] = []
+    @State var loadNote = ""
     @State var ytNew: [YTResult] = []
     let videoExt = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
+    var channels: [String] {
+        Array(Set(serviceVideos.map { $0.channel })).sorted()
+    }
     var currentURL: URL {
         if let last = path.last { return WebDAV.absolute(last) }
         return URL(string: WebDAV.base)!
@@ -1274,7 +1367,8 @@ struct VideosView: View {
                     Section("Continuar viendo") {
                         ForEach(continueItems) { item in
                             Button {
-                                let entry = DavEntry(id: item.id, name: item.name, isDir: false)
+                                let entry = DavEntry(id: item.id, name: item.name, isDir: false,
+                                                     relPath: item.id.hasPrefix("http") || item.id.hasPrefix("/") ? "" : item.id)
                                 siblings = [entry]
                                 playing = entry
                             } label: {
@@ -1297,12 +1391,25 @@ struct VideosView: View {
                     }
                 }
                 if loading { Text("Cargando…") }
-                if entries.isEmpty && !loading {
-                    Text("Sin vídeos o sin acceso. Revisa la URL WebDAV en Ajustes "
-                         + "(si el disco pide usuario, ponlo allí).")
-                        .foregroundStyle(.secondary)
+                if !loadNote.isEmpty && path.isEmpty {
+                    Text(loadNote).foregroundStyle(.secondary)
                 }
-                ForEach(entries) { e in entryRow(e) }
+                if path.isEmpty && !serviceVideos.isEmpty && searchResults.isEmpty {
+                    ForEach(channels, id: \.self) { channel in
+                        Section(channel) {
+                            ForEach(serviceVideos.filter { $0.channel == channel }) { e in
+                                entryRow(e)
+                            }
+                        }
+                    }
+                } else {
+                    if entries.isEmpty && !loading && serviceVideos.isEmpty {
+                        Text("Sin vídeos o sin acceso. Revisa que el descargador de casa "
+                             + "responde y que el disco está configurado en su página.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(entries) { e in entryRow(e) }
+                }
             }
             .navigationTitle(path.last?.name ?? "Vídeos")
             .task { await load() }
@@ -1325,8 +1432,12 @@ struct VideosView: View {
             }
         } else if videoExt.contains((e.name as NSString).pathExtension.lowercased()) {
             Button {
-                siblings = entries.filter {
-                    !$0.isDir && videoExt.contains(($0.name as NSString).pathExtension.lowercased())
+                if !e.relPath.isEmpty {
+                    siblings = serviceVideos.filter { $0.channel == e.channel }
+                } else {
+                    siblings = entries.filter {
+                        !$0.isDir && videoExt.contains(($0.name as NSString).pathExtension.lowercased())
+                    }
                 }
                 if !siblings.contains(e) { siblings = [e] }
                 playing = e
@@ -1351,27 +1462,34 @@ struct VideosView: View {
         let q = VideosView.fold(query.trimmingCharacters(in: .whitespaces))
         guard !q.isEmpty else { return }
         searching = true; defer { searching = false }
-        var found: [DavEntry] = []
-        let root = await WebDAV.list(URL(string: WebDAV.base)!)
-        for entry in root {
-            if VideosView.fold(entry.name).contains(q) { found.append(entry) }
-            if entry.isDir {
-                let children = await WebDAV.list(WebDAV.absolute(entry))
-                for child in children where !child.isDir
-                    && videoExt.contains((child.name as NSString).pathExtension.lowercased())
-                    && (VideosView.fold(child.name).contains(q)
-                        || VideosView.fold(entry.name).contains(q)) {
-                    found.append(child)
-                }
-            }
-            if found.count >= 100 { break }
+        if serviceVideos.isEmpty { serviceVideos = await WebDAV.serviceVideos() }
+        if !serviceVideos.isEmpty {
+            searchResults = Array(serviceVideos.filter {
+                VideosView.fold($0.name).contains(q)
+                    || VideosView.fold($0.channel).contains(q)
+            }.prefix(100))
+            return
         }
-        searchResults = Array(found.prefix(100))
+        let all = await WebDAV.allVideos()
+        searchResults = Array(all.filter {
+            VideosView.fold($0.name).contains(q) || VideosView.fold($0.id).contains(q)
+        }.prefix(100))
     }
     func load() async {
         loading = true
-        if path.isEmpty { newVideos = await WebDAV.checkNews() }
-        entries = await WebDAV.list(currentURL)
+        if path.isEmpty {
+            serviceVideos = await WebDAV.serviceVideos()
+            if serviceVideos.isEmpty {
+                loadNote = "El descargador no responde; probando el disco directo…"
+                entries = await WebDAV.list(currentURL)
+            } else {
+                loadNote = "\(serviceVideos.count) vídeos en \(channels.count) canales"
+                entries = []
+            }
+            newVideos = await WebDAV.checkNews()
+        } else {
+            entries = await WebDAV.list(currentURL)
+        }
         continueItems = SharedStore.continueItems()
         loading = false
     }
@@ -1475,11 +1593,11 @@ struct VideoPlayerView: View {
         if avPlayer?.timeControlStatus == .playing { avPlayer?.rate = rate }
     }
     func start() {
-        let url = WebDAV.absolute(entry)
+        let url = entry.playbackURL
         var headers: [String: String] = [:]
         let user = UserDefaults.standard.string(forKey: "davUser") ?? ""
         let pass = UserDefaults.standard.string(forKey: "davPass") ?? ""
-        if !user.isEmpty {
+        if entry.relPath.isEmpty && !user.isEmpty {
             headers["Authorization"] = "Basic " + Data("\(user):\(pass)".utf8).base64EncodedString()
         }
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
@@ -1545,6 +1663,17 @@ struct VideoPlayerView: View {
     }
     // Subtítulos .srt/.vtt junto al vídeo (mismo nombre, con o sin .es).
     func loadSubtitles() async {
+        if !entry.relPath.isEmpty {
+            var comps = URLComponents(string: CleanupAPI.base + "/api/videos/subtitle")!
+            comps.queryItems = [URLQueryItem(name: "path", value: entry.relPath)]
+            if let u = comps.url,
+               let (data, resp) = try? await URLSession.shared.data(from: u),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let text = String(data: data, encoding: .utf8) {
+                cues = parseCues(text)
+            }
+            return
+        }
         let videoURL = WebDAV.absolute(entry)
         let baseName = videoURL.deletingPathExtension().absoluteString
         for suffix in [".es.srt", ".srt", ".es.vtt", ".vtt"] {
@@ -2002,8 +2131,8 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("Plex manual") {
-                    TextField("http://192.168.8.x:32400", text: $server)
-                    TextField("X-Plex-Token", text: $token)
+                    TextField("IP del servidor, ej. 192.168.8.50", text: $server)
+                    TextField("Token (solo si no enlazaste con código)", text: $token)
                     Button("Guardar conexión") { plex.saveManual(server: server, token: token) }
                     if plex.connected { Text("Conectado: \(plex.serverURL)") }
                 }
