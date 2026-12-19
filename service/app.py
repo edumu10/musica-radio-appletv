@@ -639,7 +639,7 @@ async function loadRDTorrents(){{
   $('rdmsg').textContent=j.length+' torrents';
   $('rdlist').innerHTML=j.slice(0,100).map(t=>'<div class="job"><b>'+escapeHtml(t.filename)+'</b><br><span class="muted">'
     +humanBytes(t.bytes)+' · '+(t.status==='downloaded'?'listo':escapeHtml(t.status||''))+' · '+t.links+' enlaces</span>'
-    +(t.status==='downloaded'?'<br><button class="sec" onclick="rdDownload(\\''+t.id+'\\')">⬇ Descargar</button>':'')
+    +(t.status==='downloaded'?'<br><button class="sec" data-id="'+escapeHtml(t.id)+'" onclick="rdDownload(this.dataset.id)">⬇ Descargar</button>':'')
     +'</div>').join('')+(j.length>100?'<p class="muted">Se muestran 100; busca para afinar.</p>':'');
 }}
 async function rdDownload(tid,movie,skip){{
@@ -678,7 +678,7 @@ document.getElementById('spsearch').onclick=async()=>{{
   const r=await fetch('/api/spotify/search?q='+encodeURIComponent(q));const j=await r.json();
   if(j.error){{$('spmsg').textContent=j.error;return;}}
   $('spmsg').textContent=j.length?'Elige el artista:':'Sin resultados';
-  $('spartists').innerHTML=j.map(a=>'<div class="job"><button class="sec" onclick="spLoadAlbums(\\''+a.id+'\\',\\''+escapeHtml(a.name).replace(/'/g,"\\\\'")+'\\')">'+escapeHtml(a.name)+'</button></div>').join('');
+  $('spartists').innerHTML=j.map(a=>'<div class="job"><button class="sec" data-id="'+escapeHtml(a.id)+'" data-name="'+escapeHtml(a.name)+'" onclick="spLoadAlbums(this.dataset.id,this.dataset.name)">'+escapeHtml(a.name)+'</button></div>').join('');
 }};
 async function spLoadAlbums(id,name){{
   $('spmsg').textContent='Leyendo discografía de '+name+'…';
