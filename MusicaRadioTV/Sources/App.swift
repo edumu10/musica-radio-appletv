@@ -349,7 +349,6 @@ struct PlexView: View {
                             ForEach(items) { row($0) }
                         }
                     }
-                    .scrollContentBackground(.hidden)
                     .background(Color(red: 0.05, green: 0.05, blue: 0.08))
                 }
             }
