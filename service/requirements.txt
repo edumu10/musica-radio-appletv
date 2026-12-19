@@ -1,0 +1,6 @@
+# Para correr los tests en GitHub Actions (pytest service/tests).
+# En producción la imagen instala más cosas (spotdl, playwright, ffmpeg...);
+# app.py solo importa flask y yt_dlp al arrancar.
+flask
+yt-dlp
+pytest

@@ -32,14 +32,16 @@ enum ClientLog {
         guard allowed, let url = URL(string: CleanupAPI.base + "/api/client-log")
         else { return }
         let iso = ISO8601DateFormatter().string(from: Date())
+        // Contrato del servicio: {ts, tab, level, message, app_version}.
+        // La categoría va en el mensaje para que no se pierda.
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
+            as? String ?? ""
         let payload: [String: Any] = [
-            "timestamp": iso,
-            "time": iso,
-            "epoch": now,
+            "ts": iso,
             "tab": tab,
-            "category": category,
             "level": "error",
-            "message": clean,
+            "message": "[" + category + "] " + clean,
+            "app_version": version,
         ]
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
