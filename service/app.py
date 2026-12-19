@@ -1961,10 +1961,27 @@ def youtube_shorts():
         return jsonify(hit[1])
     query = f'{q} #shorts' if q else '#shorts'
     try:
-        with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True})) as y:
-            info = y.extract_info(f'ytsearch{limit*3}:{query}', download=False)
+        # Búsqueda con el filtro «menos de 4 minutos» de YouTube (sp=EgIYAQ==):
+        # casi todo son Shorts. Si falla, búsqueda normal ampliada.
+        entries = []
+        try:
+            url = ('https://www.youtube.com/results?search_query='
+                   + urllib.parse.quote(query) + '&sp=EgIYAQ%3D%3D')
+            with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True,
+                                            'playlistend': limit * 4})) as y:
+                entries = list((y.extract_info(url, download=False) or {})
+                               .get('entries') or [])
+        except Exception:
+            entries = []
+        if len(entries) < limit:
+            with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True})) as y:
+                info = y.extract_info(f'ytsearch{limit*5}:{query}', download=False)
+            entries += list(info.get('entries') or [])
         out = []
-        for e in info.get('entries') or []:
+        seen = set()
+        for e in entries:
+            if not e or not e.get('id') or e['id'] in seen: continue
+            seen.add(e['id'])
             if not e or not e.get('id'): continue
             dur = e.get('duration') or 0
             if dur and dur > 180: continue

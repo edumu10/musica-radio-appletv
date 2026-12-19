@@ -532,6 +532,8 @@ struct YouTubeView: View {
                 .padding(.top, 40)
                 .padding(.bottom, 60)
             }
+            // Que nada se dibuje debajo de la barra del reproductor.
+            .clipped()
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $commentsFor) { r in
                 YTCommentsView(result: r, base: base)
