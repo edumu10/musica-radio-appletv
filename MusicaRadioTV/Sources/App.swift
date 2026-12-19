@@ -235,7 +235,6 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         savePodcastPosition()
     }
     func cycleRate() {
-        showControls()
         let rates: [Float] = [1, 1.25, 1.5, 2]
         rate = rates[((rates.firstIndex(of: rate) ?? 0) + 1) % rates.count]
         UserDefaults.standard.set(rate, forKey: "podcastRate")
@@ -290,6 +289,8 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     }
     private func scheduleBlack() {
         blackTask?.cancel()
+        // Plex: sin pantalla en negro, la reproducción queda visible.
+        if queue[safe: index]?.ratingKey != nil { black = false; return }
         guard isPlaying else { return }
         let d = blackDelay
         blackTask = Task { [weak self] in
@@ -696,8 +697,6 @@ struct HomeView: View {
     @State var latestVideos: [DavEntry] = []
     @State var newVideos: [DavEntry] = []
     @State var ytNew: [YTResult] = []
-    @State var openChannel: String?
-    @State var lastChannel: String?
     @State var podNew: [(PodcastSub, PodcastEpisode)] = []
     @State var playing: DavEntry?
     @State var siblings: [DavEntry] = []
@@ -1369,6 +1368,8 @@ struct VideosView: View {
     @State var serviceVideos: [DavEntry] = []
     @State var loadNote = ""
     @State var ytNew: [YTResult] = []
+    @State var openChannel: String?
+    @State var lastChannel: String?
     let videoExt = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
     var channels: [String] {
         Array(Set(serviceVideos.map { $0.channel })).sorted()
@@ -1676,6 +1677,7 @@ struct VideoPlayerView: View {
                        toleranceBefore: .zero, toleranceAfter: .zero)
     }
     func cycleRate() {
+        showControls()
         let rates: [Float] = [1, 1.25, 1.5, 2]
         let i = rates.firstIndex(of: rate) ?? 0
         rate = rates[(i + 1) % rates.count]
