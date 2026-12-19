@@ -65,7 +65,13 @@ struct ContentView: View {
                 DownloadsView().tabItem { Label("Descargas", systemImage: "arrow.down.circle") }
                 SettingsView().tabItem { Label("Ajustes", systemImage: "gearshape") }
             }
-            .padding(.bottom, (!player.black && !player.title.isEmpty) ? 120 : 0)
+            // Barra compacta de altura fija: reserva su espacio abajo
+            // (safeAreaInset) y no tapa el contenido de ninguna pestaña.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !player.black && !player.title.isEmpty {
+                    playerBar
+                }
+            }
             if player.black {
                 // Pantalla en negro: ◀ ▶ anterior/siguiente sin encender;
                 // cualquier otra tecla (OK, menú…) despierta.
@@ -84,41 +90,6 @@ struct ContentView: View {
                     .onTapGesture { player.wake() }
                     .onExitCommand { player.wake() }
                     .onAppear { blackFocused = true }
-            } else if !player.title.isEmpty {
-                VStack { Spacer()
-                    HStack {
-                        EqualizerView(playing: player.isPlaying)
-                        Button { showNowPlaying = true } label: {
-                            VStack(alignment: .leading) {
-                                Text(player.title).font(.headline)
-                                Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }
-                        if let left = player.sleepRemaining {
-                            Text("💤 \(left / 60):\(String(format: "%02d", left % 60))")
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("Reproductor") { showNowPlaying = true }
-                        if player.currentRatingKey != nil {
-                            Button("Letra") { showLyrics = true }
-                        }
-                        Button(player.repeatMode.label) { player.cycleRepeat() }
-                        Button(player.shuffleOn ? "🔀 Sí" : "🔀 No") { player.toggleShuffle() }
-                        Button("Cola") { showQueue = true }
-                        if player.isPodcast {
-                            Button("−30 s") { player.seekBy(-30) }
-                            Button("+30 s") { player.seekBy(30) }
-                            Button("Velocidad \(player.rate == 1 ? "1×" : String(format: "%g×", player.rate))") {
-                                player.cycleRate()
-                            }
-                        }
-                        Button("⏮") { player.previous() }
-                        Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
-                        Button("⏭") { player.next() }
-                    }.padding().background(.ultraThinMaterial).shadow(radius: 18, y: -4)
-                }
             }
         }
         .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
@@ -131,6 +102,67 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $showLyrics) {
             LyricsView { showLyrics = false }
         }
+    }
+
+    // Una línea: miniatura, título/artista truncados y controles.
+    // Altura fija; el resto de acciones vive en el reproductor completo.
+    var playerBar: some View {
+        HStack(spacing: 20) {
+            if let url = player.currentArtworkURL {
+                CachedAsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else { Color.secondary.opacity(0.3) }
+                }
+                .frame(width: 64, height: 64)
+                .clipped().cornerRadius(10)
+            } else {
+                ZStack {
+                    Color.secondary.opacity(0.3)
+                    Text(player.isRadio ? "📻" : "🎵").font(.title2)
+                }
+                .frame(width: 64, height: 64).cornerRadius(10)
+            }
+            Button { showNowPlaying = true } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(player.title)
+                        .font(.headline)
+                        .lineLimit(1).truncationMode(.tail)
+                    Text(barSubtitle)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .frame(minWidth: 280, maxWidth: 460, alignment: .leading)
+            }
+            EqualizerView(playing: player.isPlaying)
+                .frame(width: 52)
+            if let left = player.sleepRemaining {
+                Text("💤 \(left / 60):\(String(format: "%02d", left % 60))")
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            Button("⏮") { player.previous() }
+            Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
+                .font(.title2)
+            Button("⏭") { player.next() }
+            Button("Cola") { showQueue = true }
+            if player.currentRatingKey != nil || !player.currentArtist.isEmpty {
+                Button("Letra") { showLyrics = true }
+            }
+            Button("Reproductor") { showNowPlaying = true }
+        }
+        .padding(.horizontal, 32)
+        .frame(height: 104)
+        .background(.ultraThinMaterial)
+        .shadow(radius: 18, y: -4)
+    }
+    var barSubtitle: String {
+        let base = player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying
+        if player.pausedByVideo && !player.isPlaying {
+            return base.isEmpty ? "Pausado por el vídeo"
+                                : "Pausado por el vídeo · " + base
+        }
+        return base
     }
 }
 
