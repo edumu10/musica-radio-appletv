@@ -150,6 +150,7 @@ struct ContentView: View {
                 Button("Letra") { showLyrics = true }
             }
             Button("Reproductor") { showNowPlaying = true }
+            RoutePickerView().frame(width: 64, height: 64)
             Button("⏹ Parar") { player.stop() }
         }
         .padding(.horizontal, 32)
