@@ -173,6 +173,31 @@ enum PureLogic {
         return lines.sorted { $0.time < $1.time }
     }
 
+    // Título limpio de vídeo del disco: fuera extensión y prefijo de
+    // canal repetido; "S01E001 - Título" -> "S01E001 · Título".
+    static func cleanVideoTitle(name: String, channel: String = "") -> String {
+        var t = name
+        for ext in [".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"] {
+            if t.lowercased().hasSuffix(ext) { t = String(t.dropLast(ext.count)) }
+        }
+        t = t.trimmingCharacters(in: .whitespaces)
+        if !channel.isEmpty, t.hasPrefix(channel + " - ") {
+            t = String(t.dropFirst(channel.count + 3))
+        }
+        // Sin canal conocido: "Algo - S01E001 - Título" -> quita el primer tramo.
+        if let r = t.range(of: #"^.+? - (S\d{2}E\d{2,3}) - "#,
+                           options: .regularExpression) {
+            let ep = t[r].components(separatedBy: " - ").dropFirst().first ?? ""
+            t = ep + " - " + String(t[r.upperBound...])
+        }
+        if let r = t.range(of: #"^(S\d{2}E\d{2,3}) - "#,
+                           options: .regularExpression) {
+            let ep = String(t[r]).replacingOccurrences(of: " - ", with: "")
+            t = ep + " · " + String(t[r.upperBound...])
+        }
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
     // Índice de la línea que suena en `elapsed` (-1 si aún no empezó).
     static func currentLyricIndex(lines: [LyricLine], elapsed: Double) -> Int {
         var current = -1
