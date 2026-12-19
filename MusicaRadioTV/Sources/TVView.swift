@@ -195,9 +195,8 @@ struct TVView: View {
                     }
                 }
             }
-            .navigationTitle("TV TDT")
+            .tabHeader("TV TDT") { Task { await load() } }
             .task { await load() }
-            .toolbar { Button("Recargar") { Task { await load() } } }
             .fullScreenCover(isPresented: Binding(
                 get: { playingIndex != nil },
                 set: { if !$0 { playingIndex = nil } })) {
