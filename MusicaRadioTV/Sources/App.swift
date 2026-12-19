@@ -2368,6 +2368,14 @@ struct VideosView: View {
     @State var ytNew: [YTResult] = []
     @State var openChannel: String?
     @State var lastChannel: String?
+    // Panel de detalle a la derecha: sigue al vídeo enfocado en la lista.
+    @FocusState var focusedVideoID: String?
+    @FocusState var focusedContinueID: String?
+    @State var detailVideo: DavEntry?
+    @State var descriptionText = ""
+    @State var descriptionNote = ""
+    @State var descriptionLoading = false
+    @State var descriptionCache: [String: String] = [:]
     let videoExt = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
     var channels: [String] {
         Array(Set(serviceVideos.map { $0.channel })).sorted()
@@ -2388,6 +2396,7 @@ struct VideosView: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
+            HStack(alignment: .top, spacing: 28) {
             List {
                 if !newVideos.isEmpty && path.isEmpty && openChannel == nil {
                     Section("🆕 \(newVideos.count) vídeos nuevos") {
@@ -2423,6 +2432,7 @@ struct VideosView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
+                            .focused($focusedContinueID, equals: item.id)
                         }
                     }
                 }
@@ -2468,9 +2478,35 @@ struct VideosView: View {
                     ForEach(entries) { e in entryRow(e) }
                 }
             }
+            .frame(maxWidth: .infinity)
+            detailPanel
+                .frame(width: 640)
+            }
+            .padding(.horizontal, 24)
             .navigationTitle(openChannel ?? path.last?.name ?? "Vídeos")
             .modifier(ExitBackModifier(active: inFolder) { goBack() })
+            .onChange(of: focusedVideoID) { _, id in
+                guard let id else { return }
+                let all = serviceVideos + searchResults + newVideos + entries
+                if let e = all.first(where: { $0.id == id }) { detailVideo = e }
+            }
+            .onChange(of: focusedContinueID) { _, id in
+                guard let id,
+                      let item = continueItems.first(where: { $0.id == id })
+                else { return }
+                detailVideo = serviceVideos.first(where: { $0.id == id })
+                    ?? DavEntry(id: item.id, name: item.name, isDir: false,
+                                relPath: item.id.hasPrefix("http") || item.id.hasPrefix("/") ? "" : item.id,
+                                servicePosition: item.position,
+                                serviceDuration: item.duration)
+            }
+            .onChange(of: detailVideo?.id) { _, _ in
+                if let e = detailVideo { Task { await loadDescription(e) } }
+            }
             .onChange(of: openChannel) { _, v in
+                if let v, let first = serviceVideos.first(where: { $0.channel == v }) {
+                    detailVideo = first
+                }
                 if v == nil, let lastChannel {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                         proxy.scrollTo("channel:" + lastChannel, anchor: .center)
@@ -2489,6 +2525,161 @@ struct VideosView: View {
             }
         }
     }
+
+    // Panel a la derecha de la lista: miniatura, datos y descripción
+    // completa del vídeo enfocado. Fondo liso, sin carátula de fondo.
+    @ViewBuilder var detailPanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let e = detailVideo {
+                AsyncImage(url: e.thumbnailURL) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        ZStack {
+                            Color.gray.opacity(0.25)
+                            Image(systemName: "play.rectangle")
+                                .font(.system(size: 72))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(width: 592, height: 333)
+                .clipped()
+                .cornerRadius(16)
+                Text((e.name as NSString).deletingPathExtension)
+                    .font(.title2.bold())
+                    .lineLimit(3)
+                VStack(alignment: .leading, spacing: 6) {
+                    if !e.channel.isEmpty {
+                        Text(e.channel).font(.headline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let date = Self.prettyDate(e.modified) {
+                        Text(date).foregroundStyle(.secondary)
+                    }
+                    if e.serviceDuration > 0 {
+                        Text("Duración: \(Self.prettyDuration(e.serviceDuration))")
+                            .foregroundStyle(.secondary)
+                    }
+                    if e.isWatched {
+                        Text("✓ Visto").foregroundStyle(.secondary)
+                    } else if let frac = e.progressFraction {
+                        Text("▶ Vas por el \(Int(frac * 100)) %")
+                            .foregroundStyle(.secondary)
+                        ProgressView(value: frac)
+                    }
+                }
+                Divider()
+                if descriptionLoading {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Cargando descripción…")
+                            .foregroundStyle(.secondary)
+                    }
+                } else if !descriptionText.isEmpty {
+                    ScrollView {
+                        Text(descriptionText)
+                            .font(.body)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .focusable(true)
+                } else {
+                    Text(descriptionNote.isEmpty
+                         ? "Sin descripción junto a este vídeo."
+                         : descriptionNote)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Spacer()
+                Image(systemName: "play.rectangle")
+                    .font(.system(size: 72))
+                    .foregroundStyle(.secondary)
+                Text("Selecciona un vídeo y aquí verás su descripción.")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+        .padding(24)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(.ultraThinMaterial)
+        .cornerRadius(20)
+    }
+    static func prettyDate(_ raw: String) -> String? {
+        guard !raw.isEmpty else { return nil }
+        let inFmt = DateFormatter()
+        inFmt.locale = Locale(identifier: "en_US_POSIX")
+        inFmt.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let date = inFmt.date(from: raw) else { return raw }
+        let outFmt = DateFormatter()
+        outFmt.locale = Locale(identifier: "es_ES")
+        outFmt.dateStyle = .medium
+        outFmt.timeStyle = .none
+        return outFmt.string(from: date)
+    }
+    static func prettyDuration(_ seconds: Double) -> String {
+        let total = Int(seconds)
+        let h = total / 3600, m = (total % 3600) / 60, sec = total % 60
+        return h > 0 ? "\(h) h \(m) min" : "\(m) min \(sec) s"
+    }
+    // Descripción del vídeo enfocado: del servicio de casa si viene de
+    // ahí; si no, el .txt/.description junto al vídeo por WebDAV.
+    func loadDescription(_ e: DavEntry) async {
+        if let cached = descriptionCache[e.id] {
+            descriptionText = cached
+            descriptionNote = ""
+            descriptionLoading = false
+            return
+        }
+        descriptionText = ""
+        descriptionNote = ""
+        descriptionLoading = true
+        // Pequeña espera: al recorrer la lista no se pide cada vídeo.
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        guard detailVideo?.id == e.id else { return }
+        var text = ""
+        var note = ""
+        if !e.relPath.isEmpty,
+           var comps = URLComponents(string: CleanupAPI.base + "/api/videos/description") {
+            comps.queryItems = [URLQueryItem(name: "path", value: e.relPath)]
+            if let url = comps.url,
+               let (data, resp) = try? await URLSession.shared.data(from: url) {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+                if code == 200 {
+                    text = (obj?["description"] as? String) ?? ""
+                } else if code != 404 {
+                    note = (obj?["error"] as? String)
+                        ?? "No se pudo cargar la descripción."
+                }
+            } else {
+                note = "El descargador de casa no responde."
+            }
+        } else {
+            let stem = (WebDAV.absolute(e).absoluteString as NSString)
+                .deletingPathExtension
+            for suffix in [".txt", ".description"] {
+                guard let url = URL(string: stem + suffix) else { continue }
+                let req = WebDAV.request(url, method: "GET")
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
+                   let t = String(data: data, encoding: .utf8),
+                   !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    text = t.trimmingCharacters(in: .whitespacesAndNewlines)
+                    break
+                }
+            }
+        }
+        guard detailVideo?.id == e.id else { return }
+        descriptionLoading = false
+        if !text.isEmpty {
+            descriptionCache[e.id] = text
+            descriptionText = text
+        } else {
+            descriptionNote = note
+        }
+    }
+
     @ViewBuilder func entryRow(_ e: DavEntry) -> some View {
         if e.isDir {
             Button("📁 \(e.name)") {
@@ -2509,7 +2700,7 @@ struct VideosView: View {
                 playing = e
             } label: {
                 HStack {
-                    Text(e.name)
+                    Text(e.name).lineLimit(2)
                     Spacer()
                     if e.isWatched {
                         Text("✓ visto").foregroundStyle(.secondary)
@@ -2518,6 +2709,7 @@ struct VideosView: View {
                     }
                 }
             }
+            .focused($focusedVideoID, equals: e.id)
         }
     }
     static func fold(_ text: String) -> String {
@@ -2534,12 +2726,14 @@ struct VideosView: View {
                 VideosView.fold($0.name).contains(q)
                     || VideosView.fold($0.channel).contains(q)
             }.prefix(100))
+            detailVideo = searchResults.first
             return
         }
         let all = await WebDAV.allVideos()
         searchResults = Array(all.filter {
             VideosView.fold($0.name).contains(q) || VideosView.fold($0.id).contains(q)
         }.prefix(100))
+        detailVideo = searchResults.first
     }
     func load() async {
         loading = true
@@ -2557,6 +2751,12 @@ struct VideosView: View {
             entries = await WebDAV.list(currentURL)
         }
         continueItems = SharedStore.continueItems()
+        if detailVideo == nil {
+            detailVideo = newVideos.first
+                ?? continueItems.first.flatMap { item in
+                    serviceVideos.first(where: { $0.id == item.id })
+                }
+        }
         loading = false
     }
 }
