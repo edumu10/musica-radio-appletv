@@ -37,6 +37,20 @@ struct ConditionalMoveCommand: ViewModifier {
     }
 }
 
+// Selector de salida de audio del sistema (TV / HomePod / AirPlay).
+// AVRoutePickerView de AVKit está disponible en tvOS; abre el selector
+// nativo sin salir de la app.
+struct RoutePickerView: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = .white
+        v.activeTintColor = .systemBlue
+        v.prioritizesVideoDevices = false
+        return v
+    }
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
 struct ExitBackModifier: ViewModifier {
     let active: Bool
     let action: () -> Void
@@ -273,6 +287,7 @@ struct NowPlayingView: View {
                             .font(.title).opacity(player.repeatMode == .off ? 0.55 : 1)
                     }
                     HStack(spacing: 20) {
+                        RoutePickerView().frame(width: 72, height: 72)
                         Button("Cola") { showQueue = true }
                         if player.currentRatingKey != nil || !player.currentArtist.isEmpty {
                             Button("Letra") { showLyrics = true }
