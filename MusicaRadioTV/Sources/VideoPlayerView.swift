@@ -33,6 +33,7 @@ struct VideoPlayerView: View {
         return v == 0 ? 34 : v
     }()
     @FocusState var playerFocused: Bool
+    @EnvironmentObject var musicPlayer: Player
     @Environment(\.dismiss) var dismiss
     var currentCue: String {
         cues.first { seconds >= $0.start && seconds <= $0.end }?.text ?? ""
@@ -149,10 +150,11 @@ struct VideoPlayerView: View {
                 .onExitCommand { showCC = false; showControls() }
             }
         }
-        .onAppear { start(); playerFocused = true; showControls() }
+        .onAppear { musicPlayer.pauseForVideo(); start(); playerFocused = true; showControls() }
         .onDisappear {
             hideTask?.cancel(); prepareTask?.cancel()
             savePosition(); avPlayer?.pause(); removeObservers()
+            musicPlayer.resumeAfterVideo()
         }
         .onExitCommand { savePosition(); dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
