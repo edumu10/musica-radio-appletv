@@ -384,6 +384,8 @@ def run_job(job_id, url, quality='1080', audio=False):
         job.update(status='hecho', progress=100, file=f"{channel}/{stem}.{'mp3' if audio else 'mp4'}")
     except Exception as ex:
         job.update(status='error', error=str(ex)[:300])
+    finally:
+        shutil.rmtree(f'/tmp/ytdl-{job_id}', ignore_errors=True)
 
 def run_playlist(job_id, url, quality, audio):
     job = JOBS[job_id]
@@ -1004,7 +1006,7 @@ def _remux_worker(key, conf, base, rel, size, final):
     try:
         cleanup_remux_cache(keep=final)
         free = shutil.disk_usage(d).free
-        if size and free < size * 2.2 + 200 * 1024**2:
+        if size and not disk_has_room(d, size * 2.2):
             raise RuntimeError(
                 f'Sin espacio en la caché del servicio para convertir este vídeo '
                 f'({free // 1024**2} MB libres, hacen falta ~{int(size * 2.2) // 1024**2} MB).')
@@ -1767,14 +1769,73 @@ def _evict_play_cache(keep=None):
     except OSError:
         pass
 
-def _play_cache_loop():
-    # Al arrancar y cada 10 min: la caché nunca pasa de PLAY_CACHE_MAX
-    # aunque las descargas fallen (antes solo se limpiaba tras un éxito
-    # y llegó a llenar el disco con 7,4 GB).
+# --- Conserje del disco ---------------------------------------------------
+# El 19-12-2026 la caché de YouTube llenó el disco de dockge (7,4 GB): solo
+# se recortaba tras una descarga correcta. Ahora, al arrancar y cada 10 min:
+#  1. cachés a su límite (YouTube PLAY_CACHE_MAX, remux REMUX_CACHE_MAX_GB);
+#  2. temporales de trabajos (/tmp/ytdl-*, pod-*, ytsub-*, rdtmp, spotdl-tmp)
+#     sin tocar en STALE_TMP_HOURS se borran (un trabajo vivo los toca);
+#  3. si quedan menos de MIN_FREE_GB libres, vacía las cachés (se regeneran).
+# Y antes de descargas grandes se comprueba que caben (disk_has_room).
+MIN_FREE_BYTES = int(float(os.environ.get('MIN_FREE_GB', '2')) * 1024**3)
+STALE_TMP_SECONDS = int(float(os.environ.get('STALE_TMP_HOURS', '12')) * 3600)
+
+def disk_free(path):
+    try: return shutil.disk_usage(path).free
+    except OSError: return 0
+
+def disk_has_room(path, need_bytes):
+    return disk_free(path) - int(need_bytes or 0) >= MIN_FREE_BYTES
+
+def _newest_mtime(path):
+    newest = os.path.getmtime(path)
+    if os.path.isdir(path):
+        for root, _dirs, files in os.walk(path):
+            for f in files:
+                try: newest = max(newest, os.path.getmtime(os.path.join(root, f)))
+                except OSError: pass
+    return newest
+
+def _stale_tmp_paths():
+    out = []
+    for name in os.listdir('/tmp') if os.path.isdir('/tmp') else []:
+        if name.startswith(('ytdl-', 'pod-', 'ytsub-')):
+            out.append(os.path.join('/tmp', name))
+    for d in (os.path.join(DATA, 'rdtmp'), os.path.join(DATA, 'spotdl-tmp')):
+        if os.path.isdir(d):
+            out += [os.path.join(d, n) for n in os.listdir(d)]
+    return out
+
+def janitor_once(now=None):
+    now = now or time.time()
+    _evict_play_cache()
+    try: cleanup_remux_cache()
+    except Exception: pass
+    for p in _stale_tmp_paths():
+        try:
+            if now - _newest_mtime(p) > STALE_TMP_SECONDS:
+                if os.path.isdir(p): shutil.rmtree(p, ignore_errors=True)
+                else: os.unlink(p)
+        except OSError:
+            pass
+    if disk_free(CACHE) < MIN_FREE_BYTES:
+        global PLAY_CACHE_MAX
+        saved = PLAY_CACHE_MAX
+        try:
+            PLAY_CACHE_MAX = 0
+            _evict_play_cache()
+        finally:
+            PLAY_CACHE_MAX = saved
+    if disk_free(remux_cache_dir()) < MIN_FREE_BYTES:
+        try: cleanup_remux_cache(max_bytes=0)
+        except Exception: pass
+
+def _janitor_loop():
     while True:
-        _evict_play_cache()
+        try: janitor_once()
+        except Exception: pass
         time.sleep(600)
-threading.Thread(target=_play_cache_loop, daemon=True).start()
+threading.Thread(target=_janitor_loop, daemon=True).start()
 
 def prepare_play(vid):
     """Prepara (descarga a caché H.264/AAC) un vídeo para streaming.
@@ -1784,6 +1845,11 @@ def prepare_play(vid):
     st = _play_status(vid)
     if st['status'] in ('ready', 'preparing'):
         return st
+    if not disk_has_room(CACHE, 0):
+        janitor_once()
+        if not disk_has_room(CACHE, 0):
+            return {'id': vid, 'status': 'error',
+                    'error': 'Disco del servicio casi lleno: no se prepara el vídeo'}
     with PLAY_LOCK:
         st = _play_status(vid)
         if st['status'] in ('ready', 'preparing'):
@@ -2008,11 +2074,17 @@ def api_youtube_subtitles(vid):
                 'outtmpl': f'/tmp/ytsub-{vid}.%(ext)s'}
         with yt_dlp.YoutubeDL(opts) as y:
             y.extract_info(f'https://www.youtube.com/watch?v={vid}', download=True)
+        data = b''
         for cand in (f'/tmp/ytsub-{vid}.{lang}.srt', f'/tmp/ytsub-{vid}.srt'):
-            if os.path.exists(cand):
-                data = open(cand, 'rb').read()
-                if data:
-                    return Response(data, content_type='text/plain; charset=utf-8')
+            if os.path.exists(cand) and not data:
+                with open(cand, 'rb') as fh:
+                    data = fh.read()
+        for f in os.listdir('/tmp'):
+            if f.startswith(f'ytsub-{vid}.'):
+                try: os.unlink(os.path.join('/tmp', f))
+                except OSError: pass
+        if data:
+            return Response(data, content_type='text/plain; charset=utf-8')
         return jsonify({'error': 'Sin subtítulos en ' + lang}), 404
     except Exception as ex:
         return jsonify({'error': 'Sin subtítulos: ' + str(ex)[:200]}), 502
@@ -2139,6 +2211,8 @@ def run_podcast_job(job_id, url, title, podcast, artwork):
                    file=f'Musica/Podcasts/{channel}/{name}')
     except Exception as ex:
         job.update(status='error', error=str(ex)[:300])
+    finally:
+        shutil.rmtree(f'/tmp/pod-{job_id}', ignore_errors=True)
 
 @app.route('/api/podcast/download', methods=['POST'])
 def podcast_download():
@@ -2617,6 +2691,10 @@ def rd_run_job(job_id):
         if existing is not None and (job['size'] is None or existing == job['size']):
             job.update(status='ya existe', progress=100); return
         os.makedirs(RD_TMP, exist_ok=True)
+        if job.get('size') and not disk_has_room(RD_TMP, job['size']):
+            raise RDError('No cabe en el disco del servicio: '
+                          f"hacen falta {job['size'] / 1024**3:.1f} GB y deja "
+                          f'{MIN_FREE_BYTES / 1024**3:.0f} GB de margen')
         tmpdir = os.path.join(RD_TMP, job_id)
         os.makedirs(tmpdir, exist_ok=True)
         local = os.path.join(tmpdir, name)
@@ -2656,6 +2734,7 @@ def rd_run_job(job_id):
                    note=('Renombrado para Plex' + (' + ' + ' + '.join(extra) if extra else '')) if renamed else job.get('note', ''))
     except Exception as e:
         job.update(status='error', error=str(e)[:300], speed=0)
+        # El .part se guarda para reanudar; el conserje lo borra a las 12 h.
 
 def rd_public_conf(conf):
     return {'configured': bool(conf['token']), 'tmdb_configured': bool(conf['tmdb_key']),

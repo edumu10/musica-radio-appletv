@@ -289,3 +289,33 @@ def test_cache_play_limpia_restos_y_respeta_limite(tmp_path, monkeypatch):
     svc._evict_play_cache()
     left = sorted(os.listdir(tmp_path))
     assert left == ['ddddddd.mp4', 'eeeeeee.f140.m4a']
+
+
+def test_conserje_borra_temporales_viejos_y_respeta_vivos(tmp_path, monkeypatch):
+    monkeypatch.setattr(svc, 'DATA', str(tmp_path))
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path / 'ytcache'))
+    os.makedirs(svc.CACHE, exist_ok=True)
+    old = tmp_path / 'rdtmp' / 'viejo'; old.mkdir(parents=True)
+    (old / 'peli.mkv.part').write_bytes(b'x' * 10)
+    os.utime(old / 'peli.mkv.part', (1_000, 1_000)); os.utime(old, (1_000, 1_000))
+    vivo = tmp_path / 'rdtmp' / 'vivo'; vivo.mkdir()
+    (vivo / 'serie.mkv.part').write_bytes(b'x' * 10)
+    svc.janitor_once()
+    assert not old.exists()
+    assert vivo.exists()
+
+
+def test_conserje_vacia_caches_si_queda_poco_disco(tmp_path, monkeypatch):
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path))
+    (tmp_path / 'aaaaaaa.mp4').write_bytes(b'x' * 1000)
+    monkeypatch.setattr(svc, 'disk_free', lambda _p: 0)
+    svc.janitor_once()
+    assert not (tmp_path / 'aaaaaaa.mp4').exists()
+    assert svc.PLAY_CACHE_MAX > 0
+
+
+def test_sin_espacio_no_prepara_video(monkeypatch):
+    monkeypatch.setattr(svc, 'disk_free', lambda _p: 0)
+    monkeypatch.setattr(svc, 'janitor_once', lambda: None)
+    st = svc.prepare_play('zzzzzzzzzzz')
+    assert st['status'] == 'error' and 'lleno' in st['error']
