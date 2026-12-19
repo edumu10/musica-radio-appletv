@@ -16,7 +16,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     @Published var currentIndex = 0
     @Published var currentArtworkURL: URL?
     @Published var currentArtist = ""
-    @Published var currentAlbum = 
+    @Published var currentAlbum = ""
     @Published var repeatMode: RepeatMode =
         RepeatMode(rawValue: UserDefaults.standard.string(forKey: "repeatMode") ?? "off") ?? .off
     @Published var shuffleOn = UserDefaults.standard.bool(forKey: "shuffleOn")
