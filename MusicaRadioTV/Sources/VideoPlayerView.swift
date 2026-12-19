@@ -162,6 +162,9 @@ struct VideoPlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
             savePosition(); avPlayer?.pause(); dismiss()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
+            savePosition(); avPlayer?.pause(); dismiss()
+        }
     }
     var rateLabel: String {
         rate == 1 ? "1×" : String(format: "%g×", rate).replacingOccurrences(of: ".", with: ",")
