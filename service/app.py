@@ -3084,6 +3084,24 @@ def sp_search():
         used.add(m.group(1))
         out.append({'id': m.group(1), 'name': text.strip(), 'image': '', 'url': href, 'source': 'web'})
         if len(out) >= 10: break
+    # Primero los que coinciden con lo buscado (la web mezcla parecidos).
+    nq = rd_norm(q)
+    out.sort(key=lambda a: (rd_norm(a['name']) != nq,
+                            not rd_norm(a['name']).startswith(nq), nq not in rd_norm(a['name'])))
+    # Foto del artista por oEmbed (público, sin cuenta), en paralelo.
+    from concurrent.futures import ThreadPoolExecutor
+    def _thumb(a):
+        try:
+            u = 'https://open.spotify.com/oembed?url=' + urllib.parse.quote(
+                f"https://open.spotify.com/artist/{a['id']}", safe='')
+            with urllib.request.urlopen(urllib.request.Request(
+                    u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=8) as r:
+                return json.loads(r.read()).get('thumbnail_url', '')
+        except Exception:
+            return ''
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for a, img in zip(out, ex.map(_thumb, out)):
+            a['image'] = img
     return jsonify(out)
 
 @app.route('/api/spotify/artist/<aid>/albums')

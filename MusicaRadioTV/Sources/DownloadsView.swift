@@ -24,10 +24,10 @@ struct RDCandidate: Identifiable, Hashable {
     }
 }
 struct SPArtist: Identifiable, Hashable {
-    var id: String; var name: String; var url: String
+    var id: String; var name: String; var url: String; var image: String = ""
 }
 struct SPAlbum: Identifiable, Hashable {
-    var id: String; var name: String; var url: String; var year: Int; var tracks: Int
+    var id: String; var name: String; var url: String; var year: Int; var tracks: Int; var image: String = ""
 }
 
 struct DownloadsView: View {
@@ -64,6 +64,7 @@ struct DownloadsView: View {
 
     @State var spQuery = ""
     @State var spArtists: [SPArtist] = []
+    @State var spArtistShown = ""
     @State var spAlbums: [SPAlbum] = []
     @State var spSelected: Set<String> = []
     @State var spMessage = ""
@@ -308,35 +309,67 @@ struct DownloadsView: View {
                     }
                 }
                 if kind == "spotify" {
+                // Estilo Spotify: artistas en fila con foto redonda; discos en
+                // cuadrícula con carátula, OK marca/desmarca.
                 Section("Canciones Spotify") {
-                    if !focusMode {
-                        TextField("Nombre del artista", text: $spQuery)
-                            .onSubmit { Task { await searchArtist() } }
+                    TextField("Buscar artista", text: $spQuery)
+                        .onSubmit { Task { await searchArtist() } }
+                    if spLoading || !spMessage.isEmpty {
+                        Text(spLoading ? "Buscando…" : spMessage).foregroundStyle(.secondary)
                     }
-                    Button(spLoading ? "Buscando…" : "Buscar artista") {
-                        Task { await searchArtist() }
-                    }
-                    if !spMessage.isEmpty { Text(spMessage).foregroundStyle(.secondary) }
-                    ForEach(spArtists) { a in
-                        Button(a.name) { Task { await loadAlbums(a) } }
-                    }
-                    ForEach(spAlbums) { a in
-                        Toggle(isOn: Binding(
-                            get: { spSelected.contains(a.id) },
-                            set: { on in
-                                if on { spSelected.insert(a.id) } else { spSelected.remove(a.id) }
-                            })) {
-                            VStack(alignment: .leading) {
-                                Text(a.name).font(.headline)
-                                Text("\(a.year) · \(a.tracks) pistas").foregroundStyle(.secondary)
+                }
+                if !spArtists.isEmpty {
+                    Section("Artistas") {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 40) {
+                                ForEach(spArtists) { a in
+                                    ArtworkCard(url: URL(string: a.image), title: a.name,
+                                                subtitle: spArtistShown == a.id ? "▼ discos" : "",
+                                                size: 180, round: true,
+                                                placeholderIcon: "person.fill") {
+                                        Task { await loadAlbums(a) }
+                                    }
+                                }
                             }
+                            .padding(.vertical, 20)
                         }
-                        .listRowBackground(Color.primary.opacity(0.07))
+                        .listRowBackground(Color.clear)
+                        .focusSection()
                     }
-                    if !spAlbums.isEmpty {
-                        Button("⬇ Descargar álbumes marcados (\(spSelected.count))") {
+                }
+                if !spAlbums.isEmpty {
+                    Section("Discos (\(spAlbums.count)) · OK marca") {
+                        let all = spAlbums.allSatisfy { spSelected.contains($0.id) }
+                        Button(all ? "Quitar toda la selección" : "Seleccionar todo (\(spAlbums.count))") {
+                            spSelected = all ? [] : Set(spAlbums.map(\.id))
+                        }
+                        Button("⬇ Descargar seleccionados (\(spSelected.count))") {
                             Task { await downloadAlbums() }
                         }
+                        .disabled(spSelected.isEmpty)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 220), spacing: 40)],
+                                  alignment: .leading, spacing: 40) {
+                            ForEach(spAlbums) { a in
+                                ZStack(alignment: .topTrailing) {
+                                    ArtworkCard(url: URL(string: a.image), title: a.name,
+                                                subtitle: "\(a.year > 0 ? String(a.year) + " · " : "")\(a.tracks) pistas",
+                                                size: 220, placeholderIcon: "opticaldisc") {
+                                        if spSelected.contains(a.id) { spSelected.remove(a.id) }
+                                        else { spSelected.insert(a.id) }
+                                    }
+                                    Image(systemName: spSelected.contains(a.id)
+                                          ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 40))
+                                        .foregroundStyle(spSelected.contains(a.id) ? Color.green : Color.white)
+                                        .shadow(radius: 6)
+                                        .padding(10)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 20)
+                        .listRowBackground(Color.clear)
+                        .focusSection()
                     }
                 }
                 }
@@ -547,7 +580,8 @@ struct DownloadsView: View {
         }
         spArtists = (obj as? [[String: Any]] ?? []).compactMap { a in
             guard let id = a["id"] as? String else { return nil }
-            return SPArtist(id: id, name: a["name"] as? String ?? "?", url: a["url"] as? String ?? "")
+            return SPArtist(id: id, name: a["name"] as? String ?? "?", url: a["url"] as? String ?? "",
+                            image: a["image"] as? String ?? "")
         }
         spAlbums = []; spSelected = []
         spMessage = spArtists.isEmpty ? "Sin resultados" : "Elige el artista"
@@ -555,6 +589,7 @@ struct DownloadsView: View {
     func loadAlbums(_ a: SPArtist) async {
         spLoading = true; defer { spLoading = false }
         spMessage = "Leyendo discografía de \(a.name)…"
+        spArtistShown = a.id
         let (_, obj) = await api("/api/spotify/artist/" + a.id + "/albums")
         if let o = obj as? [String: Any], let e = o["error"] as? String {
             spMessage = e; return
@@ -564,7 +599,8 @@ struct DownloadsView: View {
             return SPAlbum(id: id, name: al["name"] as? String ?? "?",
                            url: al["url"] as? String ?? "",
                            year: al["year"] as? Int ?? 0,
-                           tracks: al["tracks"] as? Int ?? 0)
+                           tracks: al["tracks"] as? Int ?? 0,
+                           image: al["image"] as? String ?? "")
         }
         spSelected = []
         spMessage = "\(spAlbums.count) álbumes (sin lanzamientos de menos de 3 pistas)"
