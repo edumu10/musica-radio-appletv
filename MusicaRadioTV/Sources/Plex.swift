@@ -97,7 +97,9 @@ final class Plex: ObservableObject {
                 thumb: (r["thumb"] as? String) ?? (r["parentThumb"] as? String) ?? (r["grandparentThumb"] as? String),
                 type: r["type"] as? String ?? "",
                 partKey: part,
-                durationMs: r["duration"] as? Int ?? 0)
+                durationMs: r["duration"] as? Int ?? 0,
+                artist: (r["grandparentTitle"] as? String) ?? "",
+                album: (r["parentTitle"] as? String) ?? "")
         }
     }
     func sections() async -> [PlexItem] {
@@ -172,7 +174,7 @@ final class Plex: ObservableObject {
             QueueItem(title: t.title,
                       subtitle: t.subtitle.isEmpty ? fallbackSubtitle : t.subtitle,
                       url: $0, ratingKey: t.id, durationMs: t.durationMs,
-                      artworkURL: thumbURL(t))
+                      artworkURL: thumbURL(t), artist: t.artist, album: t.album)
         }
     }
     // Comprobación de salud desde la app: el servidor responde en /identity.
