@@ -610,10 +610,12 @@ struct ContentView: View {
                 VStack { Spacer()
                     HStack {
                         EqualizerView(playing: player.isPlaying)
-                        VStack(alignment: .leading) {
-                            Text(player.title).font(.headline)
-                            Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
-                                .font(.subheadline).foregroundStyle(.secondary)
+                        Button { showNowPlaying = true } label: {
+                            VStack(alignment: .leading) {
+                                Text(player.title).font(.headline)
+                                Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                            }
                         }
                         if let left = player.sleepRemaining {
                             Text("💤 \(left / 60):\(String(format: "%02d", left % 60))")
@@ -740,55 +742,73 @@ struct NowPlayingView: View {
     @State var showQueue = false
     @State var showLyrics = false
     var body: some View {
-        HStack(alignment: .center, spacing: 70) {
-            artwork
-            VStack(alignment: .leading, spacing: 28) {
+        ZStack {
+            // Fondo difuminado de la carátula SOLO en el reproductor.
+            if let url = player.currentArtworkURL {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else { Color.black }
+                }
+                .ignoresSafeArea()
+                .blur(radius: 60)
+                .overlay(Color.black.opacity(0.55).ignoresSafeArea())
+            } else {
+                Color.black.ignoresSafeArea()
+            }
+            VStack(spacing: 30) {
                 if player.title.isEmpty {
-                    Text("Nada sonando").font(.largeTitle.bold())
+                    Text("Nada sonando").font(.largeTitle.bold()).foregroundStyle(.white)
                     Text("Elige música, radio o un podcast y vuelve aquí.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.white.opacity(0.8))
                 } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(player.title).font(.largeTitle.bold()).lineLimit(3)
+                    artwork
+                    VStack(spacing: 8) {
+                        Text(player.title).font(.largeTitle.bold())
+                            .foregroundStyle(.white).lineLimit(2)
+                            .multilineTextAlignment(.center)
                         Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
-                            .font(.title2).foregroundStyle(.secondary).lineLimit(2)
+                            .font(.title2).foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(2).multilineTextAlignment(.center)
                         if player.isRadio {
-                            Text("📻 Radio en directo").foregroundStyle(.secondary)
+                            Text("📻 Radio en directo").foregroundStyle(.white.opacity(0.8))
                         }
                     }
                     if !player.isRadio {
                         TimelineView(.periodic(from: .now, by: 1)) { _ in
                             let elapsed = player.elapsedSeconds()
                             let duration = player.durationSeconds()
-                            VStack(alignment: .leading, spacing: 8) {
+                            VStack(spacing: 8) {
                                 if duration > 0 {
                                     ProgressView(value: min(elapsed / duration, 1))
+                                        .tint(.white)
                                 }
                                 HStack {
                                     Text(timeLabel(elapsed))
                                     Spacer()
-                                    if duration > 0 { Text(timeLabel(duration)) }
+                                    if duration > 0 { Text("-" + timeLabel(max(duration - elapsed, 0))) }
                                 }
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.white.opacity(0.85))
                             }
+                            .frame(maxWidth: 900)
                         }
                     }
-                    HStack(spacing: 28) {
-                        Button("⏮") { player.previous() }.font(.title)
+                    HStack(spacing: 36) {
+                        Button(player.shuffleOn ? "🔀" : "🔀") { player.toggleShuffle() }
+                            .font(.title).opacity(player.shuffleOn ? 1 : 0.55)
+                        Button("⏮") { player.previous() }.font(.largeTitle)
                         Button(player.isPlaying ? "⏸" : "▶") { player.toggle() }
-                            .font(.largeTitle)
-                        Button("⏭") { player.next() }.font(.title)
+                            .font(.system(size: 72))
+                        Button("⏭") { player.next() }.font(.largeTitle)
+                        Button(player.repeatMode == .one ? "🔂" : "🔁") { player.cycleRepeat() }
+                            .font(.title).opacity(player.repeatMode == .off ? 0.55 : 1)
                     }
                     HStack(spacing: 20) {
-                        Button(player.repeatMode.label) { player.cycleRepeat() }
-                        Button(player.shuffleOn ? "🔀 Sí" : "🔀 No") { player.toggleShuffle() }
                         Button("Cola") { showQueue = true }
                         if player.currentRatingKey != nil {
                             Button("Letra") { showLyrics = true }
                         }
-                    }
-                    if player.isPodcast {
-                        HStack(spacing: 20) {
+                        if player.isPodcast {
                             Button("−30 s") { player.seekBy(-30) }
                             Button("+30 s") { player.seekBy(30) }
                             Button("Velocidad \(player.rate == 1 ? "1×" : String(format: "%g×", player.rate))") {
@@ -800,10 +820,8 @@ struct NowPlayingView: View {
                 }
                 Button("Cerrar") { dismiss() }
             }
-            .frame(maxWidth: 760, alignment: .leading)
+            .padding(60)
         }
-        .padding(70)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onPlayPauseCommand { player.toggle() }
         .onExitCommand { dismiss() }
         .fullScreenCover(isPresented: $showQueue) {
@@ -822,18 +840,19 @@ struct NowPlayingView: View {
                     artworkPlaceholder
                 }
             }
-            .frame(width: 560, height: 560)
+            .frame(width: 520, height: 520)
             .clipped()
-            .cornerRadius(20)
+            .cornerRadius(24)
+            .shadow(radius: 30)
         } else {
             artworkPlaceholder
-                .frame(width: 560, height: 560)
-                .cornerRadius(20)
+                .frame(width: 520, height: 520)
+                .cornerRadius(24)
         }
     }
     @ViewBuilder var artworkPlaceholder: some View {
         ZStack {
-            Color.secondary.opacity(0.25)
+            Color.secondary.opacity(0.35)
             Text(player.isRadio ? "📻" : "🎵").font(.system(size: 180))
         }
     }
@@ -1961,28 +1980,32 @@ struct RadioView: View {
         searching = true; searchStatus = "Buscando «\(q)»…"
         defer { searching = false }
         // Primero por el servicio de casa, que consulta radio-browser.
-        let ytdl = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
-        let base = ytdl.isEmpty ? "http://192.168.8.165:8090" : ytdl
+        let base = CleanupAPI.base
         if var comps = URLComponents(string: base + "/api/radio/search") {
             comps.queryItems = [URLQueryItem(name: "q", value: q)]
             if let url = comps.url {
                 var req = URLRequest(url: url); req.timeoutInterval = 20
-                if let (data, resp) = try? await URLSession.shared.data(for: req),
-                   (resp as? HTTPURLResponse)?.statusCode == 200,
-                   let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                do {
+                    let (data, resp) = try await URLSession.shared.data(for: req)
+                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    if code == 200,
+                       let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
                     results = arr.compactMap { r in
                         guard let name = r["name"] as? String, let url = r["url"] as? String,
                               !name.isEmpty, !url.isEmpty else { return nil }
                         return Station(name: name, url: url)
                     }
                     searchStatus = results.isEmpty
-                        ? "Sin resultados para «\(q)». Prueba con menos palabras."
-                        : "\(results.count) emisoras encontradas"
+                        ? "Sin resultados para «\(q)» en el servicio de casa."
+                        : "\(results.count) emisoras encontradas para «\(q)»"
                     return
+                    }
+                    searchStatus = "El servicio respondió HTTP \(code); probando directo…"
+                } catch {
+                    searchStatus = "Sin respuesta de \(base) (\(error.localizedDescription)); probando directo…"
                 }
             }
         }
-        searchStatus = "El servicio de casa no respondió; probando directo…"
         for host in ["de1.api.radio-browser.info", "de2.api.radio-browser.info",
                      "all.api.radio-browser.info"] {
         var comps = URLComponents(string: "https://\(host)/json/stations/search")!
@@ -2039,18 +2062,6 @@ struct RadioView: View {
     var body: some View {
         NavigationStack {
             List {
-                if !favorites.isEmpty {
-                    Section("Favoritas") {
-                        ForEach(favorites) { stationRow($0) }
-                    }
-                }
-                Section("Emisoras") {
-                    ForEach(others) { stationRow($0) }
-                        .onDelete { offsets in
-                            let ids = offsets.map { others[$0].id }
-                            stations.removeAll { ids.contains($0.id) }; save()
-                        }
-                }
                 if !focusMode {
                 Section("Buscar emisora") {
                     TextField("Nombre de la emisora", text: $query)
@@ -2075,7 +2086,7 @@ struct RadioView: View {
                         }
                     Button(searching ? "Buscando…" : "🔍 Buscar") { Task { await search() } }
                     if !searchStatus.isEmpty {
-                        Text(searchStatus).foregroundStyle(.secondary)
+                        Text(searchStatus).font(.headline)
                     }
                     ForEach(results) { s in
                         HStack {
@@ -2088,6 +2099,18 @@ struct RadioView: View {
                             }
                         }
                     }
+                }
+                if !favorites.isEmpty {
+                    Section("Favoritas") {
+                        ForEach(favorites) { stationRow($0) }
+                    }
+                }
+                Section("Emisoras") {
+                    ForEach(others) { stationRow($0) }
+                        .onDelete { offsets in
+                            let ids = offsets.map { others[$0].id }
+                            stations.removeAll { ids.contains($0.id) }; save()
+                        }
                 }
                 Section("Añadir emisora a mano") {
                     TextField("Nombre", text: $newName)
@@ -2563,6 +2586,13 @@ struct VideoPlayerView: View {
     @State var prepareTask: Task<Void, Never>?
     @State var controlsVisible = true
     @State var hideTask: Task<Void, Never>?
+    @State var subOptions: [(lang: String, label: String)] = []
+    @State var subLang: String = UserDefaults.standard.string(forKey: "subtitleLang") ?? "es"
+    @State var showCC = false
+    @State var subFontSize: Double = {
+        let v = UserDefaults.standard.double(forKey: "subtitleFontSize")
+        return v == 0 ? 34 : v
+    }()
     @FocusState var playerFocused: Bool
     @Environment(\.dismiss) var dismiss
     var currentCue: String {
@@ -2620,7 +2650,9 @@ struct VideoPlayerView: View {
                 Spacer()
                 if !currentCue.isEmpty {
                     Text(currentCue)
-                        .font(.title3).foregroundStyle(.white)
+                        .font(.system(size: subFontSize, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
                         .padding(12)
                         .background(Color.black.opacity(0.7))
                         .cornerRadius(8)
@@ -2635,6 +2667,9 @@ struct VideoPlayerView: View {
                         Button("+60 s") { seek(by: 60) }.font(.title3)
                     }
                     Button("Velocidad \(rateLabel)") { cycleRate() }.font(.title3)
+                    Button(subLang == "off" ? "CC" : "CC \(subLang.uppercased())") {
+                        showCC = true; showControls()
+                    }.font(.title3)
                     Text("◀ ▶ en el vídeo: salto 15 s, mantener = rápido")
                         .font(.caption).foregroundStyle(.white.opacity(0.8))
                 }
@@ -2643,6 +2678,36 @@ struct VideoPlayerView: View {
                 .cornerRadius(12)
                 .padding(.bottom, 24)
                 }
+            }
+        }
+        .overlay {
+            if showCC {
+                VStack(spacing: 18) {
+                    Text("Subtítulos").font(.title2.bold()).foregroundStyle(.white)
+                    if subOptions.isEmpty {
+                        Text("Sin subtítulos junto a este vídeo.")
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                    Button(subLang == "off" ? "✓ Desactivados" : "Desactivados") {
+                        selectSubtitle("off")
+                    }
+                    ForEach(subOptions, id: \.lang) { opt in
+                        Button((subLang == opt.lang ? "✓ " : "") + opt.label) {
+                            selectSubtitle(opt.lang)
+                        }
+                    }
+                    HStack(spacing: 16) {
+                        Text("Letra").foregroundStyle(.white)
+                        Button("A−") { setSubFont(subFontSize - 6) }
+                        Button("A+") { setSubFont(subFontSize + 6) }
+                    }
+                    Button("Cerrar") { showCC = false; showControls() }
+                }
+                .padding(40)
+                .background(Color.black.opacity(0.85))
+                .cornerRadius(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onExitCommand { showCC = false; showControls() }
             }
         }
         .onAppear { start(); playerFocused = true; showControls() }
@@ -2852,22 +2917,56 @@ struct VideoPlayerView: View {
                 updated: Date().timeIntervalSince1970))
         }
     }
-    // Subtítulos .srt/.vtt junto al vídeo (mismo nombre, con o sin .es).
+    // Subtítulos .srt/.vtt junto al vídeo, idioma elegible con CC.
+    func selectSubtitle(_ lang: String) {
+        subLang = lang
+        UserDefaults.standard.set(lang, forKey: "subtitleLang")
+        showCC = false
+        showControls()
+        Task { await loadSubtitles() }
+    }
+    func setSubFont(_ size: Double) {
+        subFontSize = min(64, max(22, size))
+        UserDefaults.standard.set(subFontSize, forKey: "subtitleFontSize")
+        showControls()
+    }
     func loadSubtitles() async {
         if !entry.relPath.isEmpty {
+            // Idiomas disponibles junto al vídeo.
+            var listComps = URLComponents(string: CleanupAPI.base + "/api/videos/subtitles")!
+            listComps.queryItems = [URLQueryItem(name: "path", value: entry.relPath)]
+            if let u = listComps.url,
+               let (data, resp) = try? await URLSession.shared.data(from: u),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let rows = obj["subtitles"] as? [[String: Any]] {
+                subOptions = rows.compactMap { r in
+                    guard let lang = r["lang"] as? String else { return nil }
+                    return (lang: lang, label: r["label"] as? String ?? lang)
+                }
+            }
+            if subLang == "off" { cues = []; return }
+            // Idioma elegido; si no está, el primero disponible.
+            let wanted = subOptions.contains { $0.lang == subLang }
+                ? subLang : (subOptions.first?.lang ?? subLang)
             var comps = URLComponents(string: CleanupAPI.base + "/api/videos/subtitle")!
-            comps.queryItems = [URLQueryItem(name: "path", value: entry.relPath)]
+            comps.queryItems = [URLQueryItem(name: "path", value: entry.relPath),
+                                URLQueryItem(name: "lang", value: wanted == "und" ? "" : wanted)]
             if let u = comps.url,
                let (data, resp) = try? await URLSession.shared.data(from: u),
                (resp as? HTTPURLResponse)?.statusCode == 200,
                let text = String(data: data, encoding: .utf8) {
                 cues = parseCues(text)
+            } else {
+                cues = []
             }
             return
         }
+        if subLang == "off" { cues = []; return }
         let videoURL = WebDAV.absolute(entry)
         let baseName = videoURL.deletingPathExtension().absoluteString
-        for suffix in [".es.srt", ".srt", ".es.vtt", ".vtt"] {
+        for suffix in [".\(subLang).srt", ".\(subLang).vtt",
+                       ".es.srt", ".srt", ".es.vtt", ".vtt"] {
             guard let u = URL(string: baseName + suffix) else { continue }
             let req = WebDAV.request(u, method: "GET")
             if let (data, resp) = try? await URLSession.shared.data(for: req),
@@ -2877,6 +2976,7 @@ struct VideoPlayerView: View {
                 if !cues.isEmpty { return }
             }
         }
+        cues = []
     }
     func parseCues(_ text: String) -> [Cue] {
         var result: [Cue] = []
@@ -2911,8 +3011,13 @@ struct VideoPlayerView: View {
 
 enum CleanupAPI {
     static var base: String {
-        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
-        return v.isEmpty ? "http://192.168.8.165:8090" : v
+        // Normaliza lo guardado: sin barra final, con http:// si falta.
+        var v = (UserDefaults.standard.string(forKey: "ytdlBase") ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        while v.hasSuffix("/") { v.removeLast() }
+        if v.isEmpty { return "http://192.168.8.165:8090" }
+        if !v.contains("://") { v = "http://" + v }
+        return v
     }
     static func fmtSize(_ bytes: Double?) -> String {
         guard let bytes else { return "tamaño desconocido" }
@@ -4164,7 +4269,44 @@ final class RSSParser: NSObject, XMLParserDelegate {
 }
 
 enum Podcasts {
+    // Primero por el servicio de casa (/api/podcast/episodes, parseo y
+    // caché allí); si no responde, directo al RSS desde la tele.
     static func fetchFeed(_ feed: String) async -> (String, String, [PodcastEpisode])? {
+        if var comps = URLComponents(string: CleanupAPI.base + "/api/podcast/episodes") {
+            comps.queryItems = [URLQueryItem(name: "url", value: feed)]
+            if let u = comps.url {
+                var req = URLRequest(url: u); req.timeoutInterval = 30
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let rows = obj["episodes"] as? [[String: Any]] {
+                    let eps = rows.compactMap { r -> PodcastEpisode? in
+                        guard let title = r["title"] as? String,
+                              let audio = r["audio"] as? String,
+                              !title.isEmpty, !audio.isEmpty else { return nil }
+                        var ep = PodcastEpisode(title: title, audio: audio,
+                                                guid: r["guid"] as? String ?? "",
+                                                duration: r["duration"] as? String ?? "",
+                                                summary: r["summary"] as? String ?? "")
+                        if let ds = r["date"] as? String {
+                            let f = DateFormatter()
+                            f.locale = Locale(identifier: "en_US_POSIX")
+                            for fmt in ["EEE, dd MMM yyyy HH:mm:ss Z",
+                                        "EEE, dd MMM yyyy HH:mm:ss zzz",
+                                        "EEE, dd MMM yyyy HH:mm Z"] {
+                                f.dateFormat = fmt
+                                if let d = f.date(from: ds) { ep.date = d; break }
+                            }
+                        }
+                        return ep
+                    }
+                    if !eps.isEmpty {
+                        return (obj["title"] as? String ?? "",
+                                obj["image"] as? String ?? "", eps)
+                    }
+                }
+            }
+        }
         guard let u = URL(string: feed) else { return nil }
         var req = URLRequest(url: u)
         req.timeoutInterval = 20
@@ -4286,7 +4428,7 @@ struct PodcastsView: View {
                         ForEach(subs) { sub in
                             HStack(spacing: 16) {
                                 NavigationLink {
-                                    detailView(sub)
+                                    GlobalPodcastDetailView(sub: sub)
                                 } label: {
                                     HStack(spacing: 16) {
                                         artwork(sub.artwork)
