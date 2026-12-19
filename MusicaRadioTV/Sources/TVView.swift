@@ -99,6 +99,9 @@ struct TVPlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
             avPlayer?.pause(); dismiss()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
+            avPlayer?.pause(); dismiss()
+        }
     }
     func showOverlay() {
         overlayVisible = true
