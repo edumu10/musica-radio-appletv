@@ -32,6 +32,7 @@ struct YTPlayerView: View {
     @State var cues: [Cue] = []
     @State var subLang: String = UserDefaults.standard.string(forKey: "subtitleLang") ?? "es"
     @State var showCC = false
+    @EnvironmentObject var musicPlayer: Player
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -96,10 +97,11 @@ struct YTPlayerView: View {
                 }.padding(.bottom, 60)
             }
         }
-        .onAppear { start() }
+        .onAppear { musicPlayer.pauseForVideo(); start() }
         .onDisappear {
             if let observer, let player { player.removeTimeObserver(observer) }
             player?.pause()
+            musicPlayer.resumeAfterVideo()
         }
     }
     func selectCC(_ lang: String) {
@@ -248,6 +250,7 @@ struct ShortsPlayerView: View {
     @State var loadTask: Task<Void, Never>?
     @State var endObserver: Any?
     @FocusState var playerFocused: Bool
+    @EnvironmentObject var musicPlayer: Player
     var current: YTResult? { items.indices.contains(index) ? items[index] : nil }
     var body: some View {
         GeometryReader { geo in
@@ -320,9 +323,10 @@ struct ShortsPlayerView: View {
                 }
             }
         }
-        .onAppear { load(); playerFocused = true }
+        .onAppear { musicPlayer.pauseForVideo(); load(); playerFocused = true }
         .onDisappear {
             loadTask?.cancel(); player?.pause()
+            musicPlayer.resumeAfterVideo()
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         }
         .onExitCommand { dismiss() }
