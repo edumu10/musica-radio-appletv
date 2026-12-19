@@ -25,6 +25,11 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Versión") {
+                    Text("Música y Radio "
+                         + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
+                         + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") + ")")
+                }
                 Section("Modo sin distracciones") {
                     Toggle("Ocultar buscadores", isOn: $focusMode)
                     Text("Oculta la pestaña Buscar y los buscadores de cada pestaña. Se quita con este mismo interruptor.")
@@ -143,7 +148,7 @@ struct SettingsView: View {
                     if plex.connected { Text("Conectado: \(plex.serverURL)") }
                 }
             }
-            .navigationTitle("Ajustes")
+            .tabHeader("Ajustes")
             .task {
                 await checkHealth()
                 let remote = await SettingsBackup.fetchRemote()
