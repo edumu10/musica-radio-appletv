@@ -589,6 +589,7 @@ struct HomeView: View {
     @State var albums: [PlexItem] = []
     @State var latestVideos: [DavEntry] = []
     @State var newVideos: [DavEntry] = []
+    @State var ytNew: [YTResult] = []
     @State var playing: DavEntry?
     @State var siblings: [DavEntry] = []
     var body: some View {
@@ -597,6 +598,19 @@ struct HomeView: View {
                 if !newVideos.isEmpty {
                     Section("🆕 \(newVideos.count) vídeos nuevos") {
                         ForEach(newVideos) { e in videoRow(e) }
+                    }
+                }
+                if !ytNew.isEmpty {
+                    Section("🆕 Nuevos de tus canales de YouTube (\(ytNew.count))") {
+                        ForEach(ytNew.prefix(10)) { r in
+                            VStack(alignment: .leading) {
+                                Text(r.title).foregroundStyle(.white)
+                                Text(r.channel).foregroundStyle(Color(white: 0.75))
+                            }
+                            .listRowBackground(Color.white.opacity(0.08))
+                        }
+                        Text("Ábrelos en la pestaña YouTube.")
+                            .foregroundStyle(.secondary)
                     }
                 }
                 if !continueItems.isEmpty {
@@ -724,6 +738,21 @@ struct HomeView: View {
             albums = []
         }
         newVideos = await WebDAV.checkNews()
+        let ytdl = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        let ybase = ytdl.isEmpty ? "http://192.168.8.165:8090" : ytdl
+        if let u = URL(string: ybase + "/api/channels"),
+           let (data, _) = try? await URLSession.shared.data(from: u),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            ytNew = arr.flatMap { c -> [YTResult] in
+                ((c["new"] as? [[String: Any]]) ?? []).compactMap { r in
+                    guard let id = r["id"] as? String else { return nil }
+                    return YTResult(id: id, title: r["title"] as? String ?? "?",
+                                    channel: r["channel"] as? String ?? "",
+                                    duration: r["duration"] as? Int ?? 0,
+                                    thumbnail: r["thumbnail"] as? String ?? "")
+                }
+            }
+        }
         let videos = await WebDAV.allVideos()
         latestVideos = Array(videos.sorted { $0.modified > $1.modified }.prefix(10))
     }
@@ -1129,6 +1158,7 @@ struct VideosView: View {
     @State var searching = false
     @State var continueItems: [ContinueItem] = SharedStore.continueItems()
     @State var newVideos: [DavEntry] = []
+    @State var ytNew: [YTResult] = []
     let videoExt = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
     var currentURL: URL {
         if let last = path.last { return WebDAV.absolute(last) }
@@ -1529,71 +1559,286 @@ struct MusicaRadioTVApp: App {
     }
 }
 
-struct YTResult: Identifiable {
+struct YTResult: Identifiable, Codable, Hashable {
     let id: String
     let title: String
     let channel: String
     let duration: Int
     let thumbnail: String
+    var channelId: String = ""
+}
+
+struct YTChannel: Identifiable {
+    let id: String
+    let name: String
+    var auto: Bool
+    var newVideos: [YTResult]
+}
+
+struct YTPlayerView: View {
+    let url: URL
+    let videoId: String
+    let base: String
+    @State var player: AVPlayer?
+    @State var segments: [(Double, Double)] = []
+    @State var notice = ""
+    @State var observer: Any?
+    var body: some View {
+        ZStack {
+            if let player { VideoPlayer(player: player).ignoresSafeArea() }
+            if !notice.isEmpty {
+                VStack { Spacer()
+                    Text(notice).font(.headline).padding()
+                        .background(.black.opacity(0.7)).cornerRadius(12)
+                }.padding(.bottom, 60)
+            }
+        }
+        .onAppear { start() }
+        .onDisappear {
+            if let observer, let player { player.removeTimeObserver(observer) }
+            player?.pause()
+        }
+    }
+    func start() {
+        let p = AVPlayer(url: url)
+        player = p
+        p.play()
+        Task {
+            if let u = URL(string: base + "/api/sponsorblock/" + videoId),
+               let (data, _) = try? await URLSession.shared.data(from: u),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                segments = arr.compactMap { s in
+                    guard let a = s["start"] as? Double, let b = s["end"] as? Double else { return nil }
+                    return (a, b)
+                }
+            }
+        }
+        observer = p.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.5, preferredTimescale: 2), queue: .main) { t in
+            let now = t.seconds
+            for (a, b) in segments where now >= a && now < b - 0.5 {
+                p.seek(to: CMTime(seconds: b, preferredTimescale: 2))
+                notice = "Patrocinio saltado"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { notice = "" }
+                break
+            }
+        }
+    }
 }
 
 struct YouTubeView: View {
     @State var query = ""
     @State var link = ""
+    @State var channelLink = ""
     @State var results: [YTResult] = []
+    @State var channels: [YTChannel] = []
+    @State var watchLater: [YTResult] = YouTubeView.loadLater()
     @State var status = ""
     @State var searching = false
+    @State var playing: YTResult?
     @State var playingURL: URL?
     @State var jobStatus: [String: String] = [:]
+    @State var quality = UserDefaults.standard.string(forKey: "ytQuality") ?? "1080"
     var base: String {
         let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
         return v.isEmpty ? "http://192.168.8.165:8090" : v
     }
+    static func loadLater() -> [YTResult] {
+        if let d = UserDefaults.standard.data(forKey: "ytWatchLater"),
+           let v = try? JSONDecoder().decode([YTResult].self, from: d) { return v }
+        return []
+    }
+    func saveLater() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(watchLater), forKey: "ytWatchLater")
+    }
+    var newCount: Int { channels.reduce(0) { $0 + $1.newVideos.count } }
     var body: some View {
         NavigationStack {
             List {
+                if newCount > 0 {
+                    Section("🆕 Nuevos de tus canales (\(newCount))") {
+                        ForEach(channels) { c in
+                            ForEach(c.newVideos) { r in resultRow(r) }
+                        }
+                        Button("Marcar todos como vistos") { Task { await markSeen() } }
+                    }
+                }
                 Section("Buscar en YouTube") {
                     TextField("Qué quieres ver", text: $query)
                         .onSubmit { Task { await search() } }
                     if searching { Text("Buscando…") }
+                    Picker("Calidad al descargar", selection: $quality) {
+                        Text("720p").tag("720")
+                        Text("1080p").tag("1080")
+                        Text("Mejor").tag("best")
+                    }.onChange(of: quality) { _, v in
+                        UserDefaults.standard.set(v, forKey: "ytQuality")
+                    }
                 }
-                Section("Descargar desde enlace") {
-                    TextField("https://youtube.com/watch?v=…", text: $link)
+                Section("Enlace de vídeo o playlist") {
+                    TextField("https://youtube.com/watch?v=… o playlist?list=…", text: $link)
                         .onSubmit { Task { await download(url: link, key: link, title: link) } }
+                    Text("Si es una playlist se descargan todos (máx. 100).")
+                        .foregroundStyle(.secondary)
                 }
-                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
-                ForEach(results) { r in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 16) {
-                            AsyncImage(url: URL(string: r.thumbnail)) { $0.resizable() }
-                                placeholder: { Color.gray }
-                                .frame(width: 160, height: 90).cornerRadius(8)
-                            VStack(alignment: .leading) {
-                                Text(r.title).font(.headline)
-                                Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
-                                    .foregroundStyle(.secondary)
-                                if let s = jobStatus[r.id] { Text(s).foregroundStyle(.secondary) }
+                Section("Canales seguidos") {
+                    TextField("URL del canal a seguir", text: $channelLink)
+                        .onSubmit { Task { await follow(url: channelLink, channelId: "", name: "") } }
+                    ForEach(channels) { c in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(c.name).font(.headline)
+                            if !c.newVideos.isEmpty {
+                                Text("\(c.newVideos.count) nuevos").foregroundStyle(.secondary)
+                            }
+                            HStack {
+                                Button(c.auto ? "⬇ Auto: sí" : "⬇ Auto: no") {
+                                    Task { await setAuto(c, !c.auto) }
+                                }
+                                Button("Dejar de seguir") { Task { await unfollow(c) } }
                             }
                         }
-                        HStack {
-                            Button("▶ Ver") { Task { await play(r) } }
-                            Button("⬇ Descargar al disco") {
-                                Task { await download(url: nil, key: r.id, title: r.title) }
+                    }
+                    Button("Comprobar canales ahora") { Task { await checkChannels() } }
+                }
+                if !watchLater.isEmpty {
+                    Section("Ver después") {
+                        ForEach(watchLater) { r in
+                            VStack(alignment: .leading, spacing: 8) {
+                                resultHeader(r)
+                                HStack {
+                                    Button("▶ Ver") { Task { await play(r) } }
+                                    Button("⬇ Descargar") {
+                                        Task { await download(url: nil, key: r.id, title: r.title) }
+                                    }
+                                    Button("Quitar") {
+                                        watchLater.removeAll { $0.id == r.id }; saveLater()
+                                    }
+                                }
                             }
                         }
                     }
                 }
+                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                ForEach(results) { r in resultRow(r) }
             }
             .navigationTitle("YouTube")
+            .task { await loadChannels() }
             .fullScreenCover(isPresented: Binding(
                 get: { playingURL != nil },
-                set: { if !$0 { playingURL = nil } })) {
-                if let u = playingURL {
-                    VideoPlayer(player: AVPlayer(url: u))
+                set: { if !$0 { playingURL = nil; playing = nil } })) {
+                if let u = playingURL, let r = playing {
+                    YTPlayerView(url: u, videoId: r.id, base: base)
                         .ignoresSafeArea()
-                        .onDisappear { playingURL = nil }
                 }
             }
+        }
+    }
+    @ViewBuilder func resultHeader(_ r: YTResult) -> some View {
+        HStack(spacing: 16) {
+            AsyncImage(url: URL(string: r.thumbnail)) { $0.resizable() }
+                placeholder: { Color.gray }
+                .frame(width: 160, height: 90).cornerRadius(8)
+            VStack(alignment: .leading) {
+                Text(r.title).font(.headline).foregroundStyle(.white)
+                Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
+                    .foregroundStyle(Color(white: 0.75))
+                if let s = jobStatus[r.id] { Text(s).foregroundStyle(Color(white: 0.75)) }
+            }
+        }
+    }
+    @ViewBuilder func resultRow(_ r: YTResult) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            resultHeader(r)
+            HStack {
+                Button("▶ Ver") { Task { await play(r) } }
+                Button("⬇ Descargar") { Task { await download(url: nil, key: r.id, title: r.title) } }
+                Button("🎵 Audio") { Task { await download(url: nil, key: r.id, title: r.title, audio: true) } }
+                Button("🕐 Después") {
+                    if !watchLater.contains(where: { $0.id == r.id }) {
+                        watchLater.append(r); saveLater()
+                    }
+                    status = "Guardado en Ver después"
+                }
+                if !r.channelId.isEmpty && !channels.contains(where: { $0.id == r.channelId }) {
+                    Button("➕ Seguir canal") {
+                        Task { await follow(url: "", channelId: r.channelId, name: r.channel) }
+                    }
+                }
+            }
+        }
+        .listRowBackground(Color.white.opacity(0.08))
+    }
+    func api(_ path: String, method: String = "GET", body: [String: Any]? = nil) async -> Any? {
+        var req = URLRequest(url: URL(string: base + path)!)
+        req.httpMethod = method
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        guard let (data, _) = try? await URLSession.shared.data(for: req) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+    func parseResults(_ arr: [[String: Any]]) -> [YTResult] {
+        arr.compactMap { r in
+            guard let id = r["id"] as? String else { return nil }
+            return YTResult(id: id, title: r["title"] as? String ?? "?",
+                            channel: r["channel"] as? String ?? "",
+                            duration: r["duration"] as? Int ?? 0,
+                            thumbnail: r["thumbnail"] as? String ?? "",
+                            channelId: r["channel_id"] as? String ?? "")
+        }
+    }
+    func parseChannels(_ arr: [[String: Any]]) -> [YTChannel] {
+        arr.compactMap { c in
+            guard let id = c["id"] as? String else { return nil }
+            return YTChannel(id: id, name: c["name"] as? String ?? "?",
+                             auto: c["auto"] as? Bool ?? false,
+                             newVideos: parseResults(c["new"] as? [[String: Any]] ?? []))
+        }
+    }
+    func loadChannels() async {
+        if let arr = await api("/api/channels") as? [[String: Any]] {
+            channels = parseChannels(arr)
+        }
+    }
+    func checkChannels() async {
+        status = "Comprobando canales…"
+        if let arr = await api("/api/channels/check", method: "POST", body: [:]) as? [[String: Any]] {
+            channels = parseChannels(arr)
+            status = newCount > 0 ? "\(newCount) vídeos nuevos de tus canales" : "Sin vídeos nuevos"
+        } else {
+            status = "El descargador no responde en \(base)"
+        }
+    }
+    func follow(url: String, channelId: String, name: String) async {
+        status = "Siguiendo canal…"
+        let obj = await api("/api/channels", method: "POST",
+                            body: ["url": url, "channel_id": channelId, "name": name, "quality": quality])
+        if let o = obj as? [String: Any], o["error"] == nil {
+            status = "Canal seguido: \(o["name"] as? String ?? name). Los vídeos actuales quedan marcados como vistos."
+            channelLink = ""
+        } else if let o = obj as? [String: Any] {
+            status = "Error: \(o["error"] as? String ?? "")"
+        } else {
+            status = "El descargador no responde en \(base)"
+        }
+        await loadChannels()
+    }
+    func unfollow(_ c: YTChannel) async {
+        if let arr = await api("/api/channels/unfollow", method: "POST", body: ["id": c.id]) as? [[String: Any]] {
+            channels = parseChannels(arr)
+        }
+    }
+    func setAuto(_ c: YTChannel, _ auto: Bool) async {
+        if let arr = await api("/api/channels/auto", method: "POST",
+                               body: ["id": c.id, "auto": auto, "quality": quality]) as? [[String: Any]] {
+            channels = parseChannels(arr)
+            status = auto ? "Descarga automática activada en \(c.name)" : "Descarga automática desactivada en \(c.name)"
+        }
+    }
+    func markSeen() async {
+        if let arr = await api("/api/channels/seen", method: "POST", body: [:]) as? [[String: Any]] {
+            channels = parseChannels(arr)
         }
     }
     func search() async {
@@ -1606,13 +1851,7 @@ struct YouTubeView: View {
         do {
             let (data, _) = try await URLSession.shared.data(from: comps.url!)
             let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
-            results = arr.compactMap { r in
-                guard let id = r["id"] as? String else { return nil }
-                return YTResult(id: id, title: r["title"] as? String ?? "?",
-                                channel: r["channel"] as? String ?? "",
-                                duration: r["duration"] as? Int ?? 0,
-                                thumbnail: r["thumbnail"] as? String ?? "")
-            }
+            results = parseResults(arr)
             if results.isEmpty { status = "Sin resultados" }
         } catch {
             status = "El descargador no responde en \(base). ¿Está encendido el servidor de casa?"
@@ -1622,15 +1861,15 @@ struct YouTubeView: View {
         status = "Preparando vídeo…"
         for _ in 0..<60 {
             do {
-                let (data, resp) = try await URLSession.shared.data(
+                let (_, resp) = try await URLSession.shared.data(
                     from: URL(string: base + "/api/play/" + r.id)!)
-                if (resp as? HTTPURLResponse)?.statusCode == 206
-                    || (resp as? HTTPURLResponse)?.statusCode == 200 {
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 206 || code == 200 {
+                    playing = r
                     playingURL = URL(string: base + "/api/play/" + r.id)
                     status = ""
                     return
                 }
-                _ = data
             } catch {
                 status = "El descargador no responde en \(base)"
                 return
@@ -1639,33 +1878,31 @@ struct YouTubeView: View {
         }
         status = "Tarda demasiado en preparar el vídeo"
     }
-    func download(url: String?, key: String, title: String) async {
-        var req = URLRequest(url: URL(string: base + "/api/download")!)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: String] = ["title": title]
+    func download(url: String?, key: String, title: String, audio: Bool = false) async {
+        var body: [String: Any] = ["title": title, "quality": quality, "audio": audio]
         if let url, !url.isEmpty { body["url"] = url } else { body["id"] = key }
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        do {
-            let (data, _) = try await URLSession.shared.data(for: req)
-            let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-            let jobId = obj["id"] as? String ?? ""
-            jobStatus[key] = "En cola…"
-            for _ in 0..<90 {
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                let (d, _) = try await URLSession.shared.data(from: URL(string: base + "/api/jobs")!)
-                let jobs = try JSONSerialization.jsonObject(with: d) as? [[String: Any]] ?? []
-                if let j = jobs.first(where: { ($0["id"] as? String) == jobId }) {
-                    let st = j["status"] as? String ?? ""
-                    let pr = j["progress"] as? Int ?? 0
-                    jobStatus[key] = st == "error"
-                        ? "Error: \(j["error"] as? String ?? "")"
-                        : "\(st) \(pr)%"
-                    if ["hecho", "error", "ya existe"].contains(st) { break }
-                }
-            }
-        } catch {
+        guard let obj = await api("/api/download", method: "POST", body: body) as? [String: Any],
+              let jobId = obj["id"] as? String else {
             jobStatus[key] = "El descargador no responde en \(base)"
+            status = jobStatus[key] ?? ""
+            return
+        }
+        jobStatus[key] = "En cola…"
+        status = (obj["type"] as? String) == "playlist" ? "Descargando playlist…" : status
+        for _ in 0..<900 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let jobs = await api("/api/jobs") as? [[String: Any]],
+                  let j = jobs.first(where: { ($0["id"] as? String) == jobId }) else { continue }
+            let st = j["status"] as? String ?? ""
+            let pr = j["progress"] as? Int ?? 0
+            let total = j["total"] as? Int ?? 0
+            let done = j["done"] as? Int ?? 0
+            var text = st == "error" ? "Error: \(j["error"] as? String ?? "")" : "\(st) \(pr)%"
+            if total > 0 { text += " · \(done) de \(total)" }
+            if let w = j["warning"] as? String, !w.isEmpty { text += " · \(w)" }
+            jobStatus[key] = text
+            if key == link { status = text }
+            if ["hecho", "error", "ya existe"].contains(st) { break }
         }
     }
 }
