@@ -199,7 +199,7 @@ struct GlobalSearchView: View {
                         if !sub.author.isEmpty {
                             Text(sub.author).foregroundStyle(.secondary)
                         }
-                        Text("Ver episodios ›").foregroundStyle(.secondary)
+                        Text("Ver episodios").foregroundStyle(.secondary)
                     }
                 }
             }

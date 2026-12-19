@@ -273,7 +273,7 @@ struct PodcastsView: View {
                                             if !sub.author.isEmpty {
                                                 Text(sub.author).foregroundStyle(.secondary)
                                             }
-                                            Text("Ver episodios ›")
+                                            Text("Ver episodios")
                                                 .foregroundStyle(.secondary)
                                         }
                                     }
