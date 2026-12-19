@@ -22,13 +22,16 @@ struct SettingsView: View {
     @State var davUser = UserDefaults.standard.string(forKey: "davUser") ?? ""
     @State var davPass = UserDefaults.standard.string(forKey: "davPass") ?? ""
     @State var iptvList = UserDefaults.standard.string(forKey: "iptvListURL") ?? ""
+    var versionText: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "Música y Radio \(v) (\(b))"
+    }
     var body: some View {
         NavigationStack {
             Form {
                 Section("Versión") {
-                    Text("Música y Radio "
-                         + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")
-                         + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") + ")")
+                    Text(versionText)
                 }
                 Section("Modo sin distracciones") {
                     Toggle("Ocultar buscadores", isOn: $focusMode)
