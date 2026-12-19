@@ -518,7 +518,6 @@ struct YouTubeView: View {
                             Button("Marcar todos como vistos") { Task { await markSeen() } }
                         }
                     }
-                    if !focusMode { shortsRow }
                     if !watchLater.isEmpty {
                         grid("Ver después", watchLater)
                     }
@@ -538,7 +537,7 @@ struct YouTubeView: View {
             .navigationDestination(item: $commentsFor) { r in
                 YTCommentsView(result: r, base: base)
             }
-            .task { await loadChannels(); await loadShorts(open: false) }
+            .task { await loadChannels() }
             .fullScreenCover(isPresented: $showShorts) {
                 ShortsPlayerView(items: shorts, index: shortsIndex, base: base,
                                  onDownload: { r in
