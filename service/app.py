@@ -1727,14 +1727,32 @@ def _play_status(vid):
         out['prepare_seconds'] = st['prepare_seconds']
     return out
 
+def _is_play_leftover(name):
+    # Restos de descargas a medias o fallidas (.part, .ytdl, pistas
+    # sueltas .fNNN antes de unir): nunca se reproducen.
+    base = os.path.basename(name)
+    return (base.endswith(('.part', '.ytdl', '.temp', '.webm', '.m4a'))
+            or re.search(r'\.f\d+\.', base) is not None
+            or not base.endswith('.mp4'))
+
 def _evict_play_cache(keep=None):
     try:
         files = []
         total = 0
+        now = time.time()
         for name in os.listdir(CACHE):
             fp = os.path.join(CACHE, name)
             if not os.path.isfile(fp): continue
-            sz = os.path.getsize(fp); total += sz
+            sz = os.path.getsize(fp)
+            vid = name.split('.', 1)[0]
+            busy = PLAY_STATE.get(vid, {}).get('status') == 'preparing'
+            if (_is_play_leftover(name) and not busy
+                    and now - os.path.getmtime(fp) > 3600):
+                try:
+                    os.remove(fp); continue
+                except OSError:
+                    pass
+            total += sz
             files.append((os.path.getmtime(fp), fp, sz))
         if total <= PLAY_CACHE_MAX: return
         for _, fp, sz in sorted(files):
@@ -1748,6 +1766,15 @@ def _evict_play_cache(keep=None):
                 pass
     except OSError:
         pass
+
+def _play_cache_loop():
+    # Al arrancar y cada 10 min: la caché nunca pasa de PLAY_CACHE_MAX
+    # aunque las descargas fallen (antes solo se limpiaba tras un éxito
+    # y llegó a llenar el disco con 7,4 GB).
+    while True:
+        _evict_play_cache()
+        time.sleep(600)
+threading.Thread(target=_play_cache_loop, daemon=True).start()
 
 def prepare_play(vid):
     """Prepara (descarga a caché H.264/AAC) un vídeo para streaming.
@@ -1804,6 +1831,8 @@ def prepare_play(vid):
         except Exception as ex:
             PLAY_STATE[vid].update(status='error', error=str(ex)[:200],
                                    prepare_seconds=round(time.time() - started, 1))
+        finally:
+            _evict_play_cache(keep=_play_file(vid))
     threading.Thread(target=dl, daemon=True).start()
     return _play_status(vid)
 

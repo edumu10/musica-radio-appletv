@@ -270,3 +270,22 @@ def test_status_endpoint_y_pagina(client, monkeypatch):
     # el JS va en un f-string: no deben quedar llaves dobladas sin renderizar
     assert 'loadReliability(){{' not in html
     assert 'async function loadReliability(){' in html
+
+
+def test_cache_play_limpia_restos_y_respeta_limite(tmp_path, monkeypatch):
+    # Restos viejos de descargas fallidas se borran; la caché no pasa del límite.
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path))
+    monkeypatch.setattr(svc, 'PLAY_CACHE_MAX', 250_000)
+    old = 1_000_000_000
+    for name, size, mtime in [('aaaaaaa.f137.mp4', 50_000, old),
+                              ('bbbbbbb.mp4.part', 50_000, old),
+                              ('ccccccc.mp4', 150_000, old),
+                              ('ddddddd.mp4', 150_000, old + 10),
+                              ('eeeeeee.f140.m4a', 10, None)]:
+        p = tmp_path / name
+        p.write_bytes(b'x' * size)
+        if mtime:
+            os.utime(p, (mtime, mtime))
+    svc._evict_play_cache()
+    left = sorted(os.listdir(tmp_path))
+    assert left == ['ddddddd.mp4', 'eeeeeee.f140.m4a']
