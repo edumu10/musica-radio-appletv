@@ -108,3 +108,39 @@ def test_copia_deja_rescate_en_destino(tmp_path, monkeypatch):
     assert r['ok'] and r['rescate'] is True
     assert (dest / 'RESCATE.md').read_text() == '# Rescate de prueba\n'
     assert list(dest.glob('panel-*.json'))
+
+
+# --- yt-dlp con red de seguridad -------------------------------------------
+
+def _mock_ytdlp(monkeypatch, smoke_ok):
+    monkeypatch.setattr(svc, '_fetch_latest_version',
+                        lambda pkg: '2099.01.01' if pkg == 'yt-dlp' else '4.6.0')
+    monkeypatch.setattr(svc, '_installed_version',
+                        lambda pkg: '2026.12.12' if pkg == 'yt-dlp' else '4.6.0')
+    monkeypatch.setattr(svc, '_backup_current_wheel',
+                        lambda current: '/tmp/yt_dlp-2026.12.12.whl')
+    monkeypatch.setattr(svc, '_pip_install',
+                        lambda spec, timeout=600: type('R', (), {
+                            'returncode': 0, 'stderr': '', 'stdout': ''})())
+    monkeypatch.setattr(svc, '_ytdlp_smoke_test',
+                        lambda expected=None: (smoke_ok,
+                                               'prueba bien' if smoke_ok
+                                               else 'prueba mal'))
+
+
+def test_ytdlp_vuelta_atras_si_falla_la_prueba(client, monkeypatch):
+    _mock_ytdlp(monkeypatch, smoke_ok=False)
+    vueltas = []
+    monkeypatch.setattr(svc, '_rollback_ytdlp',
+                        lambda prev, wheel: vueltas.append((prev, wheel)) or True)
+    est = svc.check_ytdlp_update(allow_restart=False, force=True)['yt_dlp']
+    assert est['status'] == 'rolled_back'
+    assert vueltas == [('2026.12.12', '/tmp/yt_dlp-2026.12.12.whl')]
+    assert 'Vuelta atrás' in est['message']
+
+
+def test_ytdlp_actualiza_si_pasa_la_prueba(client, monkeypatch):
+    _mock_ytdlp(monkeypatch, smoke_ok=True)
+    est = svc.check_ytdlp_update(allow_restart=False, force=True)['yt_dlp']
+    assert est['status'] == 'updated'
+    assert est['previous_version'] == '2026.12.12'

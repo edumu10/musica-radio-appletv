@@ -3653,6 +3653,15 @@ def autoprueba_estado():
             age_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600
         except Exception:
             age_h = None
+    cuando = str(checked)[:16].replace('T', ' ')
+    if checked:
+        try:
+            from zoneinfo import ZoneInfo
+            dt = datetime.fromisoformat(str(checked).replace('Z', '+00:00'))
+            cuando = dt.astimezone(ZoneInfo('Europe/Madrid')) \
+                .strftime('%Y-%m-%d %H:%M')
+        except Exception:
+            pass
     running = bool(_AUTOPRUEBA_RUNNING.get('running'))
     if running:
         detail = 'Autoprueba en marcha…'
@@ -3661,7 +3670,7 @@ def autoprueba_estado():
         detail = 'Autoprueba diaria pendiente de la primera pasada'
         ok = False
     elif st.get('ok') and (age_h is None or age_h <= 48):
-        detail = (f"Autoprueba OK el {str(checked)[:16].replace('T', ' ')}"
+        detail = (f'Autoprueba OK el {cuando}'
                   f" · búsqueda, reproducción y descarga")
         ok = True
     elif st.get('ok'):
