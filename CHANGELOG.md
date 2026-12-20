@@ -3,6 +3,19 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## Documentación — 20-12-2026
+
+- RESCATE.md reescrito y al día (app v1.0.8): qué se pierde y qué no
+  si se rompe el ordenador del Mint (montar el panel en otro Linux,
+  restaurar la copia del disco del router, secretos a volver a meter
+  y dónde, apuntar la app si cambia la IP), si se rompe Proxmox
+  (atvloadly en otro sitio, emparejar el Apple TV, límites de la
+  cuenta gratuita y qué pasa con las apps mientras tanto) y cómo
+  instalar la app en el Apple TV desde cero (requisitos, pasos,
+  renovación semanal, cadena de sábados e instalación atascada en
+  «installing»). README, MUSE.md y mint/DOCUMENTACION.md
+  actualizados a la 1.0.8. Solo documentación: sin Release nueva.
+
 ## 1.0.8 — 20-12-2026
 
 - Inicio simple y reducido, como pidió Eduardo: solo «Lo de
