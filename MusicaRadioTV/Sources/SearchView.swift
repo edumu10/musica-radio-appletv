@@ -434,6 +434,9 @@ struct PlexChildrenView: View {
 // episodio una fila; mantener pulsado para descargar o marcar.
 struct GlobalPodcastDetailView: View {
     let sub: PodcastSub
+    // Desde Descargas: casilla en cada episodio y OK marca/desmarca.
+    // Desde Podcasts/Buscar: OK reproduce (mantener pulsado = más).
+    var downloadMode = false
     @EnvironmentObject var player: Player
     @ObservedObject var lib = PodcastLibrary.shared
     @State var episodes: [PodcastEpisode] = []
@@ -497,10 +500,10 @@ struct GlobalPodcastDetailView: View {
                         .disabled(selected.isEmpty)
                     }
                     .focusSection()
-                    if !selected.isEmpty {
-                        Text("Modo selección: OK marca o desmarca episodios.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text(selecting
+                         ? "OK marca o desmarca cada episodio · mantén pulsado para escucharlo"
+                         : "OK escucha · mantén pulsado para descargar o marcar")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 LazyVStack(spacing: 12) {
                     ForEach(episodes) { ep in row(ep) }
@@ -512,21 +515,25 @@ struct GlobalPodcastDetailView: View {
             .padding(.vertical, 40)
         }
         .toolbar(.hidden, for: .navigationBar)
+        // Ficha a pantalla completa: sin la barra de pestañas a medias.
+        .toolbar(.hidden, for: .tabBar)
         .task { await load() }
     }
 
+    var selecting: Bool { downloadMode || !selected.isEmpty }
     func row(_ ep: PodcastEpisode) -> some View {
         let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
         let pos = UserDefaults.standard.double(forKey: "podpos:" + ep.id)
         return Button {
-            if selected.isEmpty { play(ep) }
+            if !selecting { play(ep) }
             else if selected.contains(ep.id) { selected.remove(ep.id) }
             else { selected.insert(ep.id) }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
-                    if !selected.isEmpty {
+                    if selecting {
                         Image(systemName: selected.contains(ep.id) ? "checkmark.circle.fill" : "circle")
+                            .font(.title3)
                     }
                     Text(ep.title).font(.headline).lineLimit(1)
                 }
@@ -545,6 +552,7 @@ struct GlobalPodcastDetailView: View {
         }
         .buttonStyle(FocusRowStyle())
         .contextMenu {
+            if selecting { Button("▶ Escuchar") { play(ep) } }
             Button("Descargar al disco") { Task { await download(ep) } }
             Button(selected.contains(ep.id) ? "Desmarcar" : "Seleccionar") {
                 if selected.contains(ep.id) { selected.remove(ep.id) } else { selected.insert(ep.id) }
@@ -569,7 +577,7 @@ struct GlobalPodcastDetailView: View {
             episodes = eps
             status = eps.isEmpty
                 ? "Este podcast no trae episodios con audio en su feed."
-                : "\(eps.count) episodios · mantén pulsado para descargar"
+                : "\(eps.count) episodios "
             PodcastStore.markKnown(eps.prefix(5).map { $0.id })
         } else {
             status = "No se pudo cargar el feed de este podcast."

@@ -387,7 +387,7 @@ struct DownloadsView: View {
             .tabHeader("Descargas")
             .task { await loadStatus(); await loadJobs() }
             .onAppear { ytWatched = YTWatched.load(); podListened = PodcastListened.load() }
-            .navigationDestination(for: PodcastSub.self) { GlobalPodcastDetailView(sub: $0) }
+            .navigationDestination(for: PodcastSub.self) { GlobalPodcastDetailView(sub: $0, downloadMode: true) }
             .task(id: kind) {
                 if (kind == "pelis" || kind == "series") && torrents.isEmpty {
                     await loadTorrents()
