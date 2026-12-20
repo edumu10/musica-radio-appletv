@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State var health: [HealthComponent] = []
     @State var healthLoading = false
     @State var signingExpiresAt: Date?
+    @State var healthCheckedAt: Date?
+    @State var panelBackupText = ""
+    @State var clientErrors: [String] = []
     @EnvironmentObject var plex: Plex
     @EnvironmentObject var player: Player
     @State var server = ""
@@ -104,10 +107,34 @@ struct SettingsView: View {
                         }
                     }
                     if let signingExpiresAt {
+                        let days = Int(signingExpiresAt.timeIntervalSinceNow / 86_400)
                         Text("Firma de la app: caduca el "
                              + signingExpiresAt.formatted(
-                                date: .abbreviated, time: .shortened))
+                                date: .abbreviated, time: .shortened)
+                             + " (quedan \(max(days, 0)) días, renovación automática)")
+                            .foregroundStyle(days <= 1 ? Color.red : Color.secondary)
+                    }
+                    if let healthCheckedAt {
+                        Text("Comprobado a las " + healthCheckedAt.formatted(
+                            date: .omitted, time: .shortened))
                             .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Copia del panel del Mint") {
+                    Button("Hacer copia ahora") { Task { await makePanelBackup() } }
+                    if !panelBackupText.isEmpty {
+                        Text(panelBackupText).foregroundStyle(.secondary)
+                    }
+                    Text("Copia diaria de ajustes y configuración en el disco del router, fuera del Mint. Sin contraseñas ni token de Real-Debrid: al restaurar se conservan los del panel.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Últimos errores de la app") {
+                    Button("Actualizar errores") { Task { await loadClientErrors() } }
+                    if clientErrors.isEmpty {
+                        Text("Sin errores registrados.").foregroundStyle(.secondary)
+                    }
+                    ForEach(clientErrors, id: \.self) { line in
+                        Text(line).font(.caption)
                     }
                 }
                 Section("Disco del router") {
@@ -187,9 +214,49 @@ struct SettingsView: View {
             .tabHeader("Ajustes")
             .task {
                 await checkHealth()
+                await loadPanelBackup()
+                await loadClientErrors()
                 let remote = await SettingsBackup.fetchRemote()
                 backupRemoteAt = remote?["saved_at"] as? Double
             }
+        }
+    }
+    func loadPanelBackup() async {
+        guard let u = URL(string: CleanupAPI.base + "/api/panel-backup"),
+              let (d, _) = try? await URLSession.shared.data(from: u),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        else { panelBackupText = "El panel no responde."; return }
+        if (o["ok"] as? Bool) == true {
+            panelBackupText = "Última copia: " + ((o["fecha"] as? String) ?? "?")
+                + " · \(o["copias"] as? Int ?? 0) guardadas en el disco del router."
+        } else {
+            panelBackupText = (o["error"] as? String) ?? "Sin copia todavía."
+        }
+    }
+    func makePanelBackup() async {
+        panelBackupText = "Haciendo copia…"
+        guard let u = URL(string: CleanupAPI.base + "/api/panel-backup") else { return }
+        var req = URLRequest(url: u); req.httpMethod = "POST"; req.timeoutInterval = 30
+        if let (d, _) = try? await URLSession.shared.data(for: req),
+           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+           (o["ok"] as? Bool) == true {
+            panelBackupText = "Copia hecha: " + ((o["archivo"] as? String) ?? "")
+        } else {
+            panelBackupText = "No se pudo hacer la copia. Mira el semáforo de arriba."
+            ClientLog.report(tab: "Ajustes", category: "red",
+                             message: "No se pudo hacer la copia del panel")
+        }
+        await checkHealth()
+    }
+    func loadClientErrors() async {
+        guard let u = URL(string: CleanupAPI.base + "/api/client-log?limit=8"),
+              let (d, _) = try? await URLSession.shared.data(from: u),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let rows = o["entries"] as? [[String: Any]] else { return }
+        clientErrors = rows.map { e in
+            let when = ((e["received_at"] as? String) ?? "").prefix(16)
+                .replacingOccurrences(of: "T", with: " ")
+            return "\(when) · \(e["tab"] as? String ?? "") · \(e["message"] as? String ?? "")"
         }
     }
     func checkHealth() async {
@@ -197,6 +264,7 @@ struct SettingsView: View {
         let report = await HealthAPI.fetch(plex: plex)
         health = report.components
         signingExpiresAt = report.signingExpiresAt
+        healthCheckedAt = report.checkedAt
         healthLoading = false
     }
     var ytdl: String {
