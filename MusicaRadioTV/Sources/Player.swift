@@ -501,29 +501,29 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     private func setupRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
         c.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.play() }
+            Task { @MainActor in if self?.pausedByVideo != true { self?.play() } }
             return .success
         }
         c.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.pause() }
+            Task { @MainActor in if self?.pausedByVideo != true { self?.pause() } }
             return .success
         }
         c.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.toggle() }
+            Task { @MainActor in if self?.pausedByVideo != true { self?.toggle() } }
             return .success
         }
         c.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.next() }
+            Task { @MainActor in if self?.pausedByVideo != true { self?.next() } }
             return .success
         }
         c.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.previous() }
+            Task { @MainActor in if self?.pausedByVideo != true { self?.previous() } }
             return .success
         }
         c.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let t = e.positionTime
-            Task { @MainActor in self?.seekTo(t) }
+            Task { @MainActor in if self?.pausedByVideo != true { self?.seekTo(t) } }
             return .success
         }
     }

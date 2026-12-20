@@ -108,6 +108,24 @@ struct YTPlayerView: View {
             }
         }
         .onPlayPauseCommand { ui.togglePause() }
+        .defaultFocus($ytPlayerFocused, true)
+        .task(id: player != nil) {
+            // El foco se pide cuando el reproductor ya existe; pedirlo en
+            // onAppear (aún preparando) se perdía y el mando dejaba de
+            // responder al rato.
+            if player != nil {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                if !ui.panelOpen { ytPlayerFocused = true }
+            }
+        }
+        .onChange(of: ui.barVisible) { _, visible in
+            if !visible && !ui.panelOpen { ytPlayerFocused = true }
+        }
+        .onChange(of: ui.panelOpen) { _, open in
+            if !open {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { ytPlayerFocused = true }
+            }
+        }
         .onExitCommand {
             if ui.panelOpen { ui.closePanel(); ytPlayerFocused = true }
             else { player?.pause(); dismiss() }
@@ -209,7 +227,7 @@ struct YTPlayerView: View {
         p.appliesMediaSelectionCriteriaAutomatically = false
         p.defaultRate = rate
         player = p
-        ui.attach(p)
+        ui.attach(p, title: title.isEmpty ? "YouTube" : title)
         ui.rate = rate
         p.playImmediately(atRate: rate)
         reloadCC()

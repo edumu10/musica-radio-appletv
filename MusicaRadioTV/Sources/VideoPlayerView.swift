@@ -116,6 +116,24 @@ struct VideoPlayerView: View {
             musicPlayer.resumeAfterVideo()
         }
         .onPlayPauseCommand { ui.togglePause() }
+        .defaultFocus($playerFocused, true)
+        .task(id: avPlayer != nil) {
+            // El foco se pide cuando el reproductor ya existe; pedirlo en
+            // onAppear (aún preparando) se perdía y el mando dejaba de
+            // responder al rato.
+            if avPlayer != nil {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                if !ui.panelOpen { playerFocused = true }
+            }
+        }
+        .onChange(of: ui.barVisible) { _, visible in
+            if !visible && !ui.panelOpen { playerFocused = true }
+        }
+        .onChange(of: ui.panelOpen) { _, open in
+            if !open {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { playerFocused = true }
+            }
+        }
         .onExitCommand {
             if upNext != nil { cancelUpNext() }
             else if ui.panelOpen { ui.closePanel(); playerFocused = true }
@@ -348,7 +366,7 @@ struct VideoPlayerView: View {
         p.appliesMediaSelectionCriteriaAutomatically = false
         p.defaultRate = rate          // play() respeta la velocidad elegida
         avPlayer = p
-        ui.attach(p)
+        ui.attach(p, title: PureLogic.cleanVideoTitle(name: entry.name, channel: entry.channel))
         ui.rate = rate
         if resumeAt > 5 {
             p.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))

@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import AVKit
 import UIKit
+import MediaPlayer
 
 // Controles de vídeo compartidos (Vídeos del disco y YouTube), v0.6.
 //
@@ -45,12 +46,74 @@ final class VideoChromeModel: ObservableObject {
     private var seekTotal: Double = 0
     private var lastSeekAt: Double?
     private var seekTarget: Double?
+    private var remoteTargets: [Any] = []
+    private var lastToggleAt: TimeInterval = 0
+    private var nowPlayingTitle = ""
 
-    func attach(_ p: AVPlayer) {
+    func attach(_ p: AVPlayer, title: String = "") {
         player = p
+        nowPlayingTitle = title
         seekTotal = 0; lastSeekAt = nil; seekTarget = nil
         elapsed = 0; duration = 0; paused = false
+        registerRemoteCommands()
+        UIApplication.shared.isIdleTimerDisabled = true
+        updateNowPlaying()
         showBar()
+    }
+
+    // El botón ⏯ del mando no puede depender del foco de SwiftUI: al
+    // ocultarse los controles el foco puede perderse y la pulsación
+    // dejaba de llegar (o la capturaba el reproductor de música).
+    // Mientras hay vídeo, los comandos remotos del sistema mandan aquí.
+    private func registerRemoteCommands() {
+        removeRemoteCommands()
+        let c = MPRemoteCommandCenter.shared()
+        remoteTargets.append(c.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePause() }
+            return .success
+        })
+        remoteTargets.append(c.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.setPaused(false) }
+            return .success
+        })
+        remoteTargets.append(c.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.setPaused(true) }
+            return .success
+        })
+        c.togglePlayPauseCommand.isEnabled = true
+        c.playCommand.isEnabled = true
+        c.pauseCommand.isEnabled = true
+    }
+
+    private func removeRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        for target in remoteTargets {
+            c.togglePlayPauseCommand.removeTarget(target)
+            c.playCommand.removeTarget(target)
+            c.pauseCommand.removeTarget(target)
+        }
+        remoteTargets = []
+    }
+
+    func detach() {
+        removeRemoteCommands()
+        UIApplication.shared.isIdleTimerDisabled = false
+        if MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String == nowPlayingTitle {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        }
+        player = nil
+    }
+
+    private func updateNowPlaying() {
+        guard !nowPlayingTitle.isEmpty else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: nowPlayingTitle,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
+            MPNowPlayingInfoPropertyPlaybackRate: paused ? 0.0 : Double(rate),
+        ]
+        if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
     // Llamado por el observador periódico del AVPlayer.
@@ -65,7 +128,9 @@ final class VideoChromeModel: ObservableObject {
         if nowPaused != paused {
             paused = nowPaused
             if paused { barVisible = true; hideTask?.cancel() } else { showBar() }
+            updateNowPlaying()
         }
+        UIApplication.shared.isIdleTimerDisabled = !paused
     }
 
     func showBar(seconds: Double = 4) {
@@ -91,17 +156,30 @@ final class VideoChromeModel: ObservableObject {
     }
 
     func togglePause() {
+        // La misma pulsación puede llegar por SwiftUI y por el comando
+        // remoto del sistema: sin este filtro se pausaría y reanudaría
+        // al instante, como si el botón no hiciera nada.
+        let now = Date().timeIntervalSince1970
+        guard now - lastToggleAt > 0.4 else { return }
+        lastToggleAt = now
+        setPaused(player?.timeControlStatus != .paused)
+    }
+
+    func setPaused(_ wantPaused: Bool) {
         guard let p = player else { return }
-        if p.timeControlStatus == .paused {
-            p.playImmediately(atRate: rate)
-            paused = false
-            showBar(seconds: 2)
-        } else {
+        if wantPaused {
             p.pause()
             paused = true
             barVisible = true
             hideTask?.cancel()
+            UIApplication.shared.isIdleTimerDisabled = false
+        } else {
+            p.playImmediately(atRate: rate)
+            paused = false
+            UIApplication.shared.isIdleTimerDisabled = true
+            showBar(seconds: 2)
         }
+        updateNowPlaying()
     }
 
     func setRate(_ r: Float) {
@@ -156,6 +234,7 @@ final class VideoChromeModel: ObservableObject {
 
     func stopTimers() {
         hideTask?.cancel(); toastTask?.cancel(); pickerTask?.cancel()
+        detach()
     }
 }
 

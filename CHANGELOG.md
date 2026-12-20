@@ -3,6 +3,15 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.2 — 20-12-2026
+
+- Arreglo: el botón ⏯ dejaba de pausar el vídeo al cabo de un rato
+  (Vídeos y YouTube). Al ocultarse los controles el foco podía perderse
+  y la pulsación no llegaba, o la capturaba el reproductor de música.
+  Ahora el vídeo registra los comandos remotos del sistema mientras se
+  ve, el foco se recupera al ocultarse la barra o cerrarse el panel, y
+  la música ignora el mando mientras manda un vídeo.
+
 ## Panel del Mint — 20-12-2026
 
 - Al reiniciar el Apple TV, el panel lo nota (desaparece de la red uno o dos
