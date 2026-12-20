@@ -178,7 +178,7 @@ struct GlobalSearchView: View {
                     UserDefaults.standard.set(try? JSONEncoder().encode(stations),
                                               forKey: "stations")
                     SharedStore.writeTopShelf()
-                    actionStatus = "Emisora guardada en Radio."
+                    actionStatus = PureLogic.actionConfirmation("favorita")
                 } else {
                     actionStatus = "Esa emisora ya está en Radio."
                 }
@@ -212,7 +212,7 @@ struct GlobalSearchView: View {
             } else {
                 Button("Suscribirse") {
                     podLib.subscribe(sub)
-                    actionStatus = "Suscrito a \(sub.name)."
+                    actionStatus = PureLogic.actionConfirmation("suscribir") + ": \(sub.name)"
                 }
             }
         }
@@ -228,24 +228,25 @@ struct GlobalSearchView: View {
                     placeholder: { Color.gray }
                     .frame(width: 240, height: 135).cornerRadius(8)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(r.title).font(.headline).lineLimit(2)
+                    Text(r.title).font(.title3.bold()).lineLimit(2)
                     Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
                         .foregroundStyle(.secondary)
-                    if let st = ytJobStatus[r.id] {
-                        Text(st).foregroundStyle(.secondary)
+                    if let st = ytJobStatus[r.id], !st.isEmpty {
+                        Text(PureLogic.plainMessage(st)).font(.headline)
+                            .foregroundStyle(st.hasPrefix("✓") ? Color.green : Color.secondary)
                     }
                 }
             }
             HStack(spacing: 24) {
                 Button("▶ Ver") { Task { await playYT(r) } }
-                Button("⬇ Descargar") { Task { await downloadYT(r) } }
+                Button("⬇ Descargar") { ytJobStatus[r.id] = PureLogic.actionConfirmation("descargar"); Task { await downloadYT(r) } }
                 Button("🕐 Después") {
                     var later = YouTubeView.loadLater()
                     if !later.contains(where: { $0.id == r.id }) {
                         later.append(r)
                         UserDefaults.standard.set(try? JSONEncoder().encode(later),
                                                   forKey: "ytWatchLater")
-                        ytJobStatus[r.id] = "Guardado en Ver después (pestaña YouTube)."
+                        ytJobStatus[r.id] = PureLogic.actionConfirmation("despues")
                     } else {
                         ytJobStatus[r.id] = "Ya está en Ver después."
                     }
@@ -294,7 +295,7 @@ struct GlobalSearchView: View {
         guard !videos.isEmpty else {
             ClientLog.report(tab: "Buscar", category: "busqueda",
                              message: "Sin acceso a los vídeos al buscar: el descargador no responde")
-            return ([], "Sin acceso a los vídeos: el descargador no responde.", [])
+            return ([], "Sin acceso a los vídeos. Revisa el ordenador de casa.", [])
         }
         let folded = VideosView.fold(q)
         let hits = videos.filter {
@@ -315,7 +316,7 @@ struct GlobalSearchView: View {
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
         else {
-            return ([], "La radio no respondió (servicio de casa).")
+            return ([], "La radio no respondió. Inténtalo otra vez.")
         }
         let stations = arr.compactMap { r -> Station? in
             guard let name = r["name"] as? String, let url = r["url"] as? String,
@@ -343,7 +344,7 @@ struct GlobalSearchView: View {
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
         else {
-            return ([], "YouTube no respondió (servicio de casa).")
+            return ([], "YouTube no respondió. Inténtalo otra vez.")
         }
         let results = arr.compactMap { r -> YTResult? in
             guard let id = r["id"] as? String else { return nil }
@@ -386,9 +387,9 @@ struct GlobalSearchView: View {
             ytJobStatus[r.id] = "Ya está en el disco: \(obj?["existing"] as? String ?? ""). "
                 + "Pulsa Descargar otra vez para bajarlo igualmente."
         } else if obj?["id"] as? String != nil {
-            ytJobStatus[r.id] = "Descargando al disco (mira la pestaña YouTube)."
+            ytJobStatus[r.id] = PureLogic.actionConfirmation("descargar")
         } else {
-            ytJobStatus[r.id] = "El descargador no responde en \(CleanupAPI.base)"
+            ytJobStatus[r.id] = "El ordenador de casa no responde. Inténtalo otra vez."
         }
     }
 }
@@ -518,7 +519,7 @@ struct GlobalPodcastDetailView: View {
                     Text(selecting
                          ? "OK marca o desmarca cada episodio · mantén pulsado para escucharlo"
                          : "OK escucha · mantén pulsado para descargar o marcar")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(.secondary)
                 }
                 LazyVStack(spacing: 12) {
                     ForEach(episodes) { ep in row(ep) }
@@ -559,9 +560,9 @@ struct GlobalPodcastDetailView: View {
                     else if pos > 5 { Text("▶ seguir en \(Int(pos) / 60) min") }
                     if let s = jobStatus[ep.id] { Text(s) }
                 }
-                .font(.caption).opacity(0.7)
+                .font(.callout).opacity(0.85)
                 if !ep.summary.isEmpty {
-                    Text(ep.summary).font(.caption).opacity(0.7).lineLimit(2)
+                    Text(ep.summary).font(.callout).opacity(0.85).lineLimit(2)
                 }
             }
         }

@@ -234,10 +234,27 @@ final class LogicTests: XCTestCase {
             when: "20 dic 2026, 11:00"))
     }
 
-    func testPanelDegradedMessageConErrorExacto() {
+    func testPanelDegradedMessageEnLlano() {
         let msg = PureLogic.panelDegradedMessage(error: "HTTP 500 en /api/health")
-        XCTAssertTrue(msg.contains("HTTP 500"))
-        XCTAssertTrue(msg.contains("radio directa y TV TDT"))
+        XCTAssertFalse(msg.contains("HTTP"))
+        XCTAssertTrue(msg.contains("Radio y TV siguen"))
+    }
+
+    func testPlainMessageQuitaTecnicismos() {
+        let m = PureLogic.plainMessage("El descargador no responde en http://192.168.8.113:8090")
+        XCTAssertFalse(m.contains("192.168"))
+        XCTAssertFalse(m.contains("http"))
+        XCTAssertTrue(m.contains("encendido"))
+        XCTAssertEqual(PureLogic.plainMessage("Sin resultados"), "Sin resultados")
+        XCTAssertEqual(PureLogic.plainMessage(""), "")
+        XCTAssertTrue(PureLogic.plainMessage("Error: boom").contains("Inténtalo otra vez"))
+    }
+
+    func testActionConfirmationVisible() {
+        XCTAssertTrue(PureLogic.actionConfirmation("descargar").hasPrefix("✓"))
+        XCTAssertTrue(PureLogic.actionConfirmation("despues").contains("Ver después"))
+        XCTAssertTrue(PureLogic.actionConfirmation("seguir").contains("Siguiendo"))
+        XCTAssertTrue(PureLogic.actionConfirmation("favorita").contains("favoritas"))
     }
 
     func testOrderedHomeSectionsPorUsoYFijo() {

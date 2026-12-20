@@ -266,7 +266,7 @@ struct VideosView: View {
                     .cornerRadius(16)
                     .focusable(true)
                     Text("Flechas para leerla entera")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
                     Text(descriptionNote.isEmpty

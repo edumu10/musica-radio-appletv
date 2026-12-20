@@ -314,18 +314,59 @@ enum PureLogic {
                                autoRenew: Bool?,
                                when: String) -> String? {
         if secondsRemaining < 0 {
-            return "⚠️ La firma caducó el \(when). Deja el Apple TV y dockge encendidos de madrugada para que atvloadly la renueve; si no, renuévala en atvloadly."
+            return "⚠️ La firma caducó el \(when). Deja Apple TV y dockge encendidos esta noche para renovarla."
         }
         guard secondsRemaining < 48 * 3600, autoRenew != true else { return nil }
         let hours = max(1, Int((secondsRemaining / 3600).rounded(.up)))
-        return "⚠️ La firma caduca el \(when) (en unas \(hours) h) y no consta renovación automática. Deja el Apple TV y dockge encendidos de madrugada para que atvloadly la renueve."
+        return "⚠️ La firma caduca el \(when) (en unas \(hours) h). Deja Apple TV y dockge encendidos esta noche para renovarla."
     }
 
-    // Modo degradado: error exacto del panel y qué sigue funcionando.
+    // Modo degradado en llano: qué pasó y qué sigue, en una frase.
+    // El detalle técnico queda en Últimos errores, no en pantalla.
     static func panelDegradedMessage(error: String) -> String {
-        let clean = error.trimmingCharacters(in: .whitespacesAndNewlines)
-        let detail = clean.isEmpty ? "sin respuesta" : clean
-        return "⚠️ Panel del Mint no responde (\(detail)). Modo degradado: radio directa y TV TDT siguen; descargas, YouTube y vídeos del servicio pueden fallar."
+        _ = error
+        return "⚠️ El ordenador de casa no responde. Radio y TV siguen; descargas y YouTube, más tarde."
+    }
+
+    // Textos cortos y claros (auditoría UX): cualquier mensaje técnico
+    // (URL, IP, HTTP, error crudo) se convierte en una frase llana con
+    // qué pasó y qué hacer. Los mensajes ya claros pasan tal cual.
+    static func plainMessage(_ raw: String) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.isEmpty { return "" }
+        let low = s.lowercased()
+        if low.contains("ya está en el disco") {
+            return "Ya está en el disco. Pulsa Descargar otra vez si lo quieres igual."
+        }
+        let technical = ["http://", "https://", "192.168.", "/api/", "http ",
+                         "descargador no responde", "panel del mint",
+                         "servicio de casa", "localizeddescription",
+                         "the operation", "timed out", "timeout"]
+        if technical.contains(where: { low.contains($0) }) {
+            return "El ordenador de casa no responde. Revisa que está encendido e inténtalo otra vez."
+        }
+        if low.hasPrefix("error") {
+            return "Algo ha fallado. Inténtalo otra vez en un momento."
+        }
+        // Sin tecnicismos pero largo: primera frase, que se lea de un vistazo.
+        if s.count > 110, let dot = s.firstIndex(of: ".") {
+            return String(s[...dot])
+        }
+        return s
+    }
+
+    // Confirmación visible al instante en la propia tarjeta (UX):
+    // cada acción deja un ✓ claro sin salir de la tarjeta.
+    static func actionConfirmation(_ action: String) -> String {
+        switch action {
+        case "descargar": return "✓ Descargando al disco"
+        case "despues": return "✓ Guardado en Ver después"
+        case "seguir": return "✓ Siguiendo el canal"
+        case "favorita": return "✓ Guardada en favoritas"
+        case "quitar-favorita": return "✓ Quitada de favoritas"
+        case "suscribir": return "✓ Suscrito"
+        default: return "✓ Hecho"
+        }
     }
 
     // Orden de filas de Inicio según uso: mayor puntuación primero y,

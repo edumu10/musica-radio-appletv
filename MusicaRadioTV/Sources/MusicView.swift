@@ -60,7 +60,7 @@ struct ArtworkCard: View {
             .clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : 12))
             Text(title).font(.callout.weight(.semibold)).lineLimit(1)
             if !subtitle.isEmpty {
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .frame(width: size)
@@ -339,7 +339,7 @@ struct ArtistView: View {
                             .buttonStyle(.card)
                             Text(album.title).font(.callout.weight(.semibold)).lineLimit(1)
                             if album.year > 0 {
-                                Text(String(album.year)).font(.caption).foregroundStyle(.secondary)
+                                Text(String(album.year)).font(.callout).foregroundStyle(.secondary)
                             }
                         }
                         .frame(width: 250)

@@ -15,6 +15,7 @@ struct RadioView: View {
     @State var searchStatus = ""
     @State var searchTask: Task<Void, Never>?
     @FocusState var searchFocused: Bool
+    @State var favNote = ""
     @State var lastURL = UserDefaults.standard.string(forKey: "lastStationURL") ?? ""
     static let defaults = [
         Station(name: "Sednastream 8150", url: "http://az1.sednastream.com/radio/8150/Live"),
@@ -57,9 +58,9 @@ struct RadioView: View {
                         : "\(results.count) emisoras encontradas para «\(q)»"
                     return
                     }
-                    searchStatus = "El servicio respondió HTTP \(code); probando directo…"
+                    searchStatus = "Buscando de otra manera…"
                 } catch {
-                    searchStatus = "Sin respuesta de \(base) (\(error.localizedDescription)); probando directo…"
+                    searchStatus = "Buscando de otra manera…"
                 }
             }
         }
@@ -106,7 +107,7 @@ struct RadioView: View {
                 Image(systemName: player.isRadio && player.title == s.name && player.isPlaying
                       ? "dot.radiowaves.left.and.right" : "radio")
                     .frame(width: 44)
-                Text(s.name).lineLimit(1)
+                Text(s.name).font(.title3).lineLimit(1)
                 if s.url == lastURL {
                     Text("· última").opacity(0.7)
                 }
@@ -121,6 +122,9 @@ struct RadioView: View {
             Button(s.favorite ? "Quitar de favoritas" : "Añadir a favoritas") {
                 if let i = stations.firstIndex(where: { $0.id == s.id }) {
                     stations[i].favorite.toggle(); save()
+                    favNote = PureLogic.actionConfirmation(
+                        stations[i].favorite ? "favorita" : "quitar-favorita")
+                        + ": " + s.name
                 }
             }
             Button("Subir al principio") {
@@ -144,7 +148,7 @@ struct RadioView: View {
                         Text("Mantén pulsado OK sobre una emisora para favorita o borrar")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                    Text("Las emisoras guardadas suenan directas, sin pasar por el panel del Mint.")
+                    Text(favNote.isEmpty ? "Las emisoras guardadas suenan directas." : favNote)
                         .foregroundStyle(.secondary)
                     if !favorites.isEmpty {
                         sectionTitle("Favoritas")
@@ -175,7 +179,7 @@ struct RadioView: View {
                             Button(searching ? "Buscando…" : "🔍 Buscar") { Task { await search() } }
                         }
                         if !searchStatus.isEmpty {
-                            Text(searchStatus).font(.headline).foregroundStyle(.secondary)
+                            Text(PureLogic.plainMessage(searchStatus)).font(.headline).foregroundStyle(.secondary)
                         }
                         VStack(spacing: 10) {
                             ForEach(results) { s in
@@ -183,7 +187,7 @@ struct RadioView: View {
                                     Button { player.playRadio(s); lastURL = s.url } label: {
                                         HStack {
                                             Image(systemName: "play.fill").frame(width: 44)
-                                            Text(s.name).lineLimit(1)
+                                            Text(s.name).font(.title3).lineLimit(1)
                                         }
                                     }
                                     .buttonStyle(FocusRowStyle())

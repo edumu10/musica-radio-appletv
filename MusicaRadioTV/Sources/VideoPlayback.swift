@@ -92,7 +92,7 @@ enum VideoPlayback {
                 if Task.isCancelled { return .failed("") }
                 ClientLog.report(tab: tab, category: "red",
                                  message: "El descargador no responde al preparar vídeo")
-                return .failed("El descargador no responde en \(base)")
+                return .failed("El ordenador de casa no responde. Inténtalo otra vez.")
             }
             try? await Task.sleep(nanoseconds: 700_000_000)
         }

@@ -3,6 +3,22 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.1 — 20-12-2026
+
+- Mejoras de experiencia de uso pedidas por Eduardo tras la 1.0.0
+  (rompe la congelación de una semana a petición expresa).
+- Lo de siempre a un toque en Inicio: última radio o favorita y
+  último vídeo o seguir viendo, arriba del todo.
+- El foco vuelve a la tarjeta de la que saliste al volver de un
+  vídeo (Inicio y YouTube), no al principio.
+- Textos cortos y claros: sin direcciones ni tecnicismos en
+  pantalla; qué pasó y qué hacer en una frase.
+- Letra más grande en títulos, canales y descripciones de las
+  listas principales, legible a tres metros.
+- Confirmación visible al instante en la propia tarjeta al
+  descargar, guardar en Ver después, seguir un canal o marcar
+  favorita/suscripción (✓ en verde).
+
 ## 1.0.0 — 20-12-2026
 
 - **Versión 1.0 y congelación de funciones durante una semana**

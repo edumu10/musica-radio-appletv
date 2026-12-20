@@ -171,7 +171,7 @@ struct ContentView: View {
             UsageReporter.record(tab: tab)
         }
         .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
-        .dynamicTypeSize(fontScale == "xlarge" ? .xxLarge : (fontScale == "large" ? .xLarge : .large))
+        .dynamicTypeSize(fontScale == "xlarge" ? .accessibility1 : (fontScale == "large" ? .xxLarge : .xLarge))
         .onPlayPauseCommand { if !player.pausedByVideo { player.toggle() } }
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .fullScreenCover(isPresented: $showQueue) {

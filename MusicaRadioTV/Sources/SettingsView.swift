@@ -73,7 +73,7 @@ struct SettingsView: View {
                         Task { await requestServiceUpdate() }
                     }
                     if !updateInfo.isEmpty {
-                        Text(updateInfo).font(.caption).foregroundStyle(.secondary)
+                        Text(updateInfo).font(.callout).foregroundStyle(.secondary)
                     }
                 }
                 Section("Modo sin distracciones") {
@@ -198,7 +198,7 @@ struct SettingsView: View {
                         Text("Sin errores registrados.").foregroundStyle(.secondary)
                     }
                     ForEach(clientErrors, id: \.self) { line in
-                        Text(line).font(.caption)
+                        Text(line).font(.callout)
                     }
                 }
                 Section("Disco del router") {
@@ -380,7 +380,7 @@ struct SettingsView: View {
         guard let u = URL(string: ytdl + "/api/diskstats"),
               let (data, _) = try? await URLSession.shared.data(from: u),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            diskText = "El descargador no responde en \(ytdl)"
+            diskText = "El ordenador de casa no responde. Inténtalo otra vez."
             return
         }
         if let e = o["error"] as? String, o["videos_files"] == nil {
@@ -418,7 +418,7 @@ struct SettingsView: View {
     func restoreBackup() async {
         backupText = "Buscando copia…"
         guard let o = await SettingsBackup.fetchRemote() else {
-            backupText = "Todavía no hay copia guardada o el descargador no responde en \(ytdl)"
+            backupText = "Todavía no hay copia guardada. Revisa el ordenador de casa."
             return
         }
         SettingsBackup.apply(o)

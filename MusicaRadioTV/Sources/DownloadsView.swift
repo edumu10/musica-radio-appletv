@@ -203,7 +203,7 @@ struct DownloadsView: View {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(t.filename).font(.headline).lineLimit(1)
                                     Text("\(human(t.bytes)) · \(t.status == "downloaded" ? "listo" : t.status)\(t.added.isEmpty ? "" : " · " + String(t.added.prefix(10)))")
-                                        .font(.caption).opacity(0.7)
+                                        .font(.callout).opacity(0.7)
                                 }
                             }
                         }
@@ -239,7 +239,7 @@ struct DownloadsView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(v.title).font(.headline).lineLimit(1)
-                                        Text(ytJob[v.id] ?? v.channel).font(.caption).opacity(0.7)
+                                        Text(ytJob[v.id] ?? v.channel).font(.callout).opacity(0.7)
                                     }
                                 }
                             }
@@ -276,7 +276,7 @@ struct DownloadsView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(e.title).font(.headline).lineLimit(1)
-                                        Text(podJob[e.id] ?? e.podcast).font(.caption).opacity(0.7)
+                                        Text(podJob[e.id] ?? e.podcast).font(.callout).opacity(0.7)
                                     }
                                 }
                             }
@@ -440,7 +440,7 @@ struct DownloadsView: View {
                                  body: ["url": e.audio, "title": e.title,
                                         "podcast": e.podcast, "artwork": e.artwork])
         guard let o = obj as? [String: Any], let jobId = o["id"] as? String else {
-            podJob[e.id] = "El descargador no responde en \(base)"; return
+            podJob[e.id] = "El ordenador de casa no responde. Inténtalo otra vez."; return
         }
         podJob[e.id] = "En cola…"
         for _ in 0..<600 {
@@ -468,7 +468,7 @@ struct DownloadsView: View {
             return
         }
         guard let o = obj as? [String: Any], let jobId = o["id"] as? String else {
-            ytJob[v.id] = "El descargador no responde en \(base)"; return
+            ytJob[v.id] = "El ordenador de casa no responde. Inténtalo otra vez."; return
         }
         ytJob[v.id] = "En cola…"
         for _ in 0..<900 {
@@ -494,7 +494,7 @@ struct DownloadsView: View {
                     + (days != nil ? " (\(days!) días)" : "")
             }
         } else {
-            rdStatus = "El descargador no responde en \(base)"
+            rdStatus = "El ordenador de casa no responde. Inténtalo otra vez."
         }
     }
     func loadTorrents() async {
@@ -504,7 +504,7 @@ struct DownloadsView: View {
             rdMessage = e; torrents = []; return
         }
         guard let arr = obj as? [[String: Any]] else {
-            rdMessage = "El descargador no responde en \(base)"; return
+            rdMessage = "El ordenador de casa no responde. Inténtalo otra vez."; return
         }
         torrents = arr.compactMap { t in
             guard let id = t["id"] as? String else { return nil }
@@ -520,7 +520,7 @@ struct DownloadsView: View {
     func loadFiles(_ t: RDTorrent) async {
         let (_, obj) = await api("/api/rd/torrents/" + t.id)
         guard let o = obj as? [String: Any] else {
-            rdMessage = "El descargador no responde en \(base)"; return
+            rdMessage = "El ordenador de casa no responde. Inténtalo otra vez."; return
         }
         if let e = o["error"] as? String { rdMessage = e; return }
         detailFiles = (o["files"] as? [[String: Any]] ?? []).map { f in
@@ -539,7 +539,7 @@ struct DownloadsView: View {
         rdMessage = "Encolando…"
         let (code, obj) = await api("/api/rd/download", method: "POST", body: body)
         guard let o = obj as? [String: Any] else {
-            rdMessage = "El descargador no responde en \(base)"; return
+            rdMessage = "El ordenador de casa no responde. Inténtalo otra vez."; return
         }
         if code == 409, o["needs_choice"] as? Bool == true {
             pendingTorrentId = id
@@ -579,7 +579,7 @@ struct DownloadsView: View {
         guard let url = comps.url,
               let (data, _) = try? await URLSession.shared.data(from: url),
               let obj = try? JSONSerialization.jsonObject(with: data) else {
-            spMessage = "El descargador no responde en \(base)"; return
+            spMessage = "El ordenador de casa no responde. Inténtalo otra vez."; return
         }
         if let o = obj as? [String: Any], let e = o["error"] as? String {
             spMessage = e; return
@@ -623,7 +623,7 @@ struct DownloadsView: View {
         } else if obj != nil {
             spMessage = "En cola. Se verá en Trabajos."
         } else {
-            spMessage = "El descargador no responde en \(base)"
+            spMessage = "El ordenador de casa no responde. Inténtalo otra vez."
         }
         await loadJobs()
     }

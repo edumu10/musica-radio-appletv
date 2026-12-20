@@ -47,7 +47,7 @@ struct WatchedCleanupView: View {
                             Text((items[i].path.isEmpty ? items[i].id : items[i].path)
                                  + " · " + CleanupAPI.fmtSize(items[i].size)
                                  + (items[i].exists ? "" : " · ya no está en el disco"))
-                                .foregroundStyle(.secondary).font(.caption)
+                                .foregroundStyle(.secondary).font(.callout)
                         }
                         Spacer()
                     }
@@ -91,7 +91,7 @@ struct WatchedCleanupView: View {
         guard !items.isEmpty else { status = ""; return }
         guard let o = await CleanupAPI.post("/api/videos/info",
                                             ["paths": items.map { $0.id }]) else {
-            status = "El descargador no responde en \(CleanupAPI.base); sin tamaños."
+            status = "El ordenador de casa no responde. Inténtalo otra vez. sin tamaños."
             return
         }
         if let e = o["error"] as? String {
@@ -153,7 +153,7 @@ struct DuplicatesView: View {
                 Text("Duplicados por mismo título (sin el prefijo S01E…) o mismo tamaño exacto. Se propone conservar uno y borrar el resto; puedes cambiar la selección. Nada se borra hasta que confirmes.")
                     .foregroundStyle(.secondary)
                 if !criterion.isEmpty {
-                    Text(criterion).foregroundStyle(.secondary).font(.caption)
+                    Text(criterion).foregroundStyle(.secondary).font(.callout)
                 }
                 if loading { Text("Escaneando la carpeta de vídeos…") }
                 if !status.isEmpty { Text(status) }
@@ -176,7 +176,7 @@ struct DuplicatesView: View {
                                          + CleanupAPI.fmtSize(groups[gi].files[fi].size)
                                          + (groups[gi].files[fi].modified.isEmpty
                                             ? "" : " · " + groups[gi].files[fi].modified))
-                                        .foregroundStyle(.secondary).font(.caption)
+                                        .foregroundStyle(.secondary).font(.callout)
                                 }
                                 Spacer()
                                 if groups[gi].files[fi].keep {
@@ -219,7 +219,7 @@ struct DuplicatesView: View {
     func load() async {
         loading = true; defer { loading = false }
         guard let o = await CleanupAPI.get("/api/duplicates") else {
-            status = "El descargador no responde en \(CleanupAPI.base)"
+            status = "El ordenador de casa no responde. Inténtalo otra vez."
             groups = []
             return
         }

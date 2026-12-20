@@ -30,6 +30,8 @@ struct HomeView: View {
     @State var usage = UsageStats()
     @AppStorage("homeOrderByUsage") var homeOrderByUsage = true
     @State var loaded = false
+    @FocusState var focusedCard: String?
+    @State var lastFocusedCard = ""
     @State var cacheNote = ""
 
     var channelRows: [(channel: String, videos: [DavEntry])] {
@@ -96,11 +98,12 @@ struct HomeView: View {
                             .cornerRadius(12)
                     }
                     if !ytStatus.isEmpty {
-                        Text(ytStatus).foregroundStyle(.secondary)
+                        Text(PureLogic.plainMessage(ytStatus)).font(.headline).foregroundStyle(.secondary)
                     }
                     if !cacheNote.isEmpty {
-                        Text(cacheNote).foregroundStyle(.secondary)
+                        Text(PureLogic.plainMessage(cacheNote)).font(.headline).foregroundStyle(.secondary)
                     }
+                    quickRow
                     ForEach(orderedHomeSections, id: \.self) { section in
                         homeSection(section)
                     }
@@ -114,6 +117,13 @@ struct HomeView: View {
             }
             .tabHeader("Inicio") { Task { await load() } }
             .task { await load() }
+            .onChange(of: playing) { _, new in
+                // Al volver del vídeo, el foco vuelve a la tarjeta de
+                // la que saliste, no al principio de Inicio.
+                if new == nil, !lastFocusedCard.isEmpty {
+                    focusedCard = lastFocusedCard
+                }
+            }
             .fullScreenCover(item: $playing) { video in
                 VideoPlayerView(entry: video, siblings: siblings) { next in
                     playing = next
@@ -129,6 +139,61 @@ struct HomeView: View {
                         .ignoresSafeArea()
                 }
             }
+        }
+    }
+
+    // Lo de siempre a un toque, arriba del todo: última radio (o la
+    // favorita) y último vídeo (continuar o el más reciente).
+    var quickRadio: Station? {
+        if let h = history.first(where: { $0.kind == "radio" }) {
+            return Station(name: h.title, url: h.url)
+        }
+        return favorites.first
+    }
+    var quickVideo: DavEntry? {
+        if let item = continueItems.first { return entry(for: item) }
+        return latestVideos.first
+    }
+    @ViewBuilder var quickRow: some View {
+        if quickRadio != nil || quickVideo != nil {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Lo de siempre").font(.title2.bold())
+                HStack(spacing: 32) {
+                    if let s = quickRadio {
+                        Button { player.playRadio(s) } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("📻").font(.system(size: 54))
+                                Text(s.name).font(.title3.bold()).lineLimit(2)
+                                Text("▶ Poner la radio").font(.headline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(width: 340, height: 190, alignment: .topLeading)
+                        }
+                        .buttonStyle(.card)
+                        .focused($focusedCard, equals: "quick-radio")
+                    }
+                    if let e = quickVideo {
+                        Button {
+                            lastFocusedCard = "quick-video"
+                            let same = allVideos.filter { $0.channel == e.channel }
+                            siblings = same.contains(e) ? same : [e]
+                            playing = e
+                        } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("▶").font(.system(size: 54))
+                                Text(e.name).font(.title3.bold()).lineLimit(2)
+                                Text(continueItems.isEmpty
+                                     ? "Último vídeo" : "Seguir viendo")
+                                    .font(.headline).foregroundStyle(.secondary)
+                            }
+                            .frame(width: 520, height: 190, alignment: .topLeading)
+                        }
+                        .buttonStyle(.card)
+                        .focused($focusedCard, equals: "quick-video")
+                    }
+                }
+            }
+            .focusSection()
         }
     }
 
@@ -205,7 +270,7 @@ struct HomeView: View {
                                 Button { player.playRadio(s) } label: {
                                     VStack(alignment: .leading, spacing: 10) {
                                         Text("📻").font(.system(size: 54))
-                                        Text("★ \(s.name)").font(.headline)
+                                        Text("★ \(s.name)").font(.title3.bold())
                                             .lineLimit(2)
                                     }
                                     .frame(width: 280, height: 170, alignment: .topLeading)
@@ -246,7 +311,7 @@ struct HomeView: View {
                                     VStack(alignment: .leading, spacing: 10) {
                                         Text(h.kind == "radio" ? "📻" : "🎵")
                                             .font(.system(size: 54))
-                                        Text(h.title).font(.headline).lineLimit(2)
+                                        Text(h.title).font(.title3.bold()).lineLimit(2)
                                         if !h.subtitle.isEmpty {
                                             Text(h.subtitle)
                                                 .foregroundStyle(.secondary).lineLimit(1)
@@ -281,6 +346,7 @@ struct HomeView: View {
     @ViewBuilder func videoCard(_ e: DavEntry, progress: Double?,
                                 subtitle: String?, badge: String? = nil) -> some View {
         Button {
+            lastFocusedCard = e.id
             UsageReporter.record(tab: "Vídeos", channel: e.channel)
             let sameChannel = allVideos.filter { $0.channel == e.channel }
             siblings = sameChannel.contains(e) ? sameChannel : [e]
@@ -291,6 +357,7 @@ struct HomeView: View {
                       progress: progress, watched: e.isWatched)
         }
         .buttonStyle(.card)
+        .focused($focusedCard, equals: e.id)
     }
 
     // Miniatura grande con progreso y marca de visto encima; título debajo.
@@ -325,13 +392,13 @@ struct HomeView: View {
                 VStack {
                     HStack {
                         if let badge {
-                            Text(badge).font(.caption.bold()).foregroundStyle(.white)
+                            Text(badge).font(.callout.bold()).foregroundStyle(.white)
                                 .padding(.horizontal, 10).padding(.vertical, 4)
                                 .background(Color.accentColor).cornerRadius(6)
                         }
                         Spacer()
                         if watched {
-                            Text("✓ Visto").font(.caption.bold()).foregroundStyle(.white)
+                            Text("✓ Visto").font(.callout.bold()).foregroundStyle(.white)
                                 .padding(.horizontal, 10).padding(.vertical, 4)
                                 .background(Color.black.opacity(0.65)).cornerRadius(6)
                         }
@@ -343,10 +410,10 @@ struct HomeView: View {
             }
             .frame(width: width, height: height)
             .cornerRadius(12)
-            Text(title).font(.headline).lineLimit(2)
+            Text(title).font(.title3.bold()).lineLimit(2)
                 .frame(width: width, alignment: .leading)
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
+                Text(subtitle).font(.headline).foregroundStyle(.secondary).lineLimit(1)
                     .frame(width: width, alignment: .leading)
             }
         }

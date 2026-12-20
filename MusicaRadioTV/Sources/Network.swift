@@ -161,7 +161,7 @@ enum CleanupAPI {
     static func delete(paths: [String]) async -> (Set<String>, Double, String?, Int) {
         guard let o = await post("/api/videos/delete",
                                  ["paths": paths, "confirm": true]) else {
-            return ([], 0, "El descargador no responde en \(base)", 0)
+            return ([], 0, "El ordenador de casa no responde. Inténtalo otra vez.", 0)
         }
         if let e = o["error"] as? String { return ([], 0, e, 0) }
         let deleted = (o["deleted"] as? [[String: Any]]) ?? []

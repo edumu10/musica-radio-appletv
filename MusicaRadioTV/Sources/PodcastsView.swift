@@ -273,7 +273,7 @@ struct PodcastsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 40) {
                     if !focusMode { searchBar }
-                    if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                    if !status.isEmpty { Text(PureLogic.plainMessage(status)).font(.headline).foregroundStyle(status.hasPrefix("✓") ? Color.green : Color.secondary) }
                     if !results.isEmpty {
                         Text("Resultados").font(.headline)
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 50) {
@@ -287,8 +287,8 @@ struct PodcastsView: View {
                             ForEach(Array(fresh.prefix(10).enumerated()), id: \.offset) { _, pair in
                                 Button { play(pair.1, sub: pair.0) } label: {
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(pair.1.title).font(.headline).lineLimit(1)
-                                        Text(pair.0.name).font(.caption).opacity(0.7)
+                                        Text(pair.1.title).font(.title3.bold()).lineLimit(2)
+                                        Text(pair.0.name).font(.headline).opacity(0.85)
                                     }
                                 }
                                 .buttonStyle(FocusRowStyle())
@@ -344,7 +344,7 @@ struct PodcastsView: View {
         .contextMenu {
             Button(subscribed ? "Quitar suscripción" : "Suscribirse") {
                 lib.toggle(s)
-                status = subscribed ? "Quitado: \(s.name)" : "Suscrito a \(s.name)"
+                status = subscribed ? "✓ Quitado: \(s.name)" : PureLogic.actionConfirmation("suscribir") + ": \(s.name)"
             }
             Button("Ver episodios") { path.append(s) }
         }
@@ -362,9 +362,9 @@ struct PodcastsView: View {
     func subscribeRSS() async {
         let link = rssLink.trimmingCharacters(in: .whitespaces)
         guard !link.isEmpty else { return }
-        status = "Leyendo RSS…"
+        status = "Leyendo el enlace…"
         guard let (title, image, eps) = await Podcasts.fetchFeed(link), !eps.isEmpty else {
-            status = "No se pudo leer ese RSS"
+            status = "No se pudo leer ese enlace. Revisa la dirección e inténtalo otra vez."
             ClientLog.report(tab: "Podcasts", category: "red",
                              message: "No se pudo leer el RSS de un podcast")
             return

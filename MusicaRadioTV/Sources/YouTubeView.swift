@@ -336,7 +336,7 @@ struct YTCommentsView: View {
             guard code == 200,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rows = obj["comments"] as? [[String: Any]] else {
-                status = "Sin comentarios (HTTP \(code))."
+                status = "Sin comentarios ahora."
                 return
             }
             comments = rows.compactMap { r in
@@ -349,7 +349,7 @@ struct YTCommentsView: View {
             status = comments.isEmpty ? "Este vídeo no tiene comentarios."
                                        : "\(comments.count) comentarios"
         } catch {
-            status = "El descargador no responde: \(error.localizedDescription)"
+            status = "El ordenador de casa no responde. Inténtalo otra vez."
         }
     }
 }
@@ -417,7 +417,7 @@ struct ShortsPlayerView: View {
                                 Text(r.channel).foregroundStyle(.white.opacity(0.8))
                                 if player != nil && !status.isEmpty {
                                     Text(status).foregroundStyle(.white.opacity(0.8))
-                                        .font(.caption)
+                                        .font(.callout)
                                 }
                             }
                             .frame(maxWidth: 700, alignment: .leading)
@@ -425,7 +425,7 @@ struct ShortsPlayerView: View {
                             VStack(spacing: 14) {
                                 Button("⬆ Anterior") { move(-1) }
                                 Button("⬇ Siguiente") { move(1) }
-                                Button("⬇ Descargar") { onDownload(r); status = "Descargando…" }
+                                Button("⬇ Descargar") { onDownload(r); status = PureLogic.actionConfirmation("descargar") }
                                 Button("Quitar") {
                                     onRemove(r)
                                     items.removeAll { $0.id == r.id }
@@ -536,6 +536,8 @@ struct YouTubeView: View {
     var newCount: Int { channels.reduce(0) { $0 + $1.newVideos.count } }
     var newVideos: [YTResult] { channels.flatMap { $0.newVideos } }
     @State var commentsFor: YTResult?
+    @FocusState var focusedVideo: String?
+    @State var lastFocusedVideo = ""
     let gridColumns = [GridItem(.adaptive(minimum: 400, maximum: 420), spacing: 44)]
 
     // Pestaña estilo YouTube para tvOS: cuadrícula de miniaturas grandes,
@@ -566,6 +568,11 @@ struct YouTubeView: View {
                 .padding(.horizontal, 80)
                 .padding(.top, 40)
                 .padding(.bottom, 60)
+            }
+            .onChange(of: playingURL) { _, new in
+                if new == nil, !lastFocusedVideo.isEmpty {
+                    focusedVideo = lastFocusedVideo
+                }
             }
             // Que nada se dibuje debajo de la barra del reproductor.
             .clipped()
@@ -611,7 +618,7 @@ struct YouTubeView: View {
             }
             .focusSection()
             if !status.isEmpty {
-                Text(status).font(.headline).foregroundStyle(.secondary)
+                Text(PureLogic.plainMessage(status)).font(.headline).foregroundStyle(.secondary)
             }
             Text("OK reproduce · Mantén pulsado OK: descargar, audio, ver después, comentarios · 🎤 En el buscador, mantén pulsado el micrófono del mando para dictar")
                 .font(.callout).foregroundStyle(.secondary)
@@ -637,7 +644,7 @@ struct YouTubeView: View {
 
     @ViewBuilder func videoCard(_ r: YTResult) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button { Task { await play(r) } } label: {
+            Button { lastFocusedVideo = r.id; Task { await play(r) } } label: {
                 ZStack(alignment: .bottomTrailing) {
                     CachedAsyncImage(url: URL(string: r.thumbnail)) {
                         $0.resizable().scaledToFill()
@@ -652,7 +659,7 @@ struct YouTubeView: View {
                     .clipped()
                     if r.duration > 0 {
                         Text(PureLogic.clock(Double(r.duration)))
-                            .font(.caption.bold().monospacedDigit())
+                            .font(.callout.bold().monospacedDigit())
                             .foregroundStyle(.white)
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(Color.black.opacity(0.8))
@@ -664,12 +671,13 @@ struct YouTubeView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14))
             }
             .buttonStyle(.card)
+            .focused($focusedVideo, equals: r.id)
             .contextMenu { actions(r) }
-            Text(r.title).font(.callout.weight(.semibold)).lineLimit(2)
+            Text(r.title).font(.title3.bold()).lineLimit(2)
                 .frame(width: 400, alignment: .leading)
-            Text(r.channel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(r.channel).font(.headline).foregroundStyle(.secondary).lineLimit(1)
             if let s = jobStatus[r.id] {
-                Text(s).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(PureLogic.plainMessage(s)).font(.headline).foregroundStyle(s.hasPrefix("✓") ? Color.green : Color.secondary).lineLimit(2)
             }
         }
         .frame(width: 400, alignment: .leading)
@@ -677,23 +685,26 @@ struct YouTubeView: View {
 
     @ViewBuilder func actions(_ r: YTResult) -> some View {
         Button("▶ Ver") { Task { await play(r) } }
-        Button("⬇ Descargar vídeo") { Task { await download(url: nil, key: r.id, title: r.title) } }
+        Button("⬇ Descargar vídeo") { jobStatus[r.id] = PureLogic.actionConfirmation("descargar"); Task { await download(url: nil, key: r.id, title: r.title) } }
         Button("🎵 Descargar audio") {
             Task { await download(url: nil, key: r.id, title: r.title, audio: true) }
         }
         if watchLater.contains(where: { $0.id == r.id }) {
             Button("Quitar de Ver después") {
                 watchLater.removeAll { $0.id == r.id }; saveLater()
+                jobStatus[r.id] = "✓ Quitado de Ver después"
             }
         } else {
             Button("🕐 Ver después") {
                 watchLater.append(r); saveLater()
-                status = "Guardado en Ver después"
+                jobStatus[r.id] = PureLogic.actionConfirmation("despues")
+                status = jobStatus[r.id] ?? ""
             }
         }
         Button("💬 Comentarios") { commentsFor = r }
         if !r.channelId.isEmpty && !channels.contains(where: { $0.id == r.channelId }) {
             Button("➕ Seguir canal") {
+                jobStatus[r.id] = PureLogic.actionConfirmation("seguir")
                 Task { await follow(url: "", channelId: r.channelId, name: r.channel) }
             }
         }
@@ -725,7 +736,7 @@ struct YouTubeView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 16))
                                 }
                                 .buttonStyle(.card)
-                                Text(r.title).font(.caption).lineLimit(2)
+                                Text(r.title).font(.headline).lineLimit(2)
                                     .frame(width: 200, alignment: .leading)
                             }
                         }
@@ -818,7 +829,7 @@ struct YouTubeView: View {
             channels = parseChannels(arr)
             status = newCount > 0 ? "\(newCount) vídeos nuevos de tus canales" : "Sin vídeos nuevos"
         } else {
-            status = "El descargador no responde en \(base)"
+            status = "El ordenador de casa no responde. Inténtalo otra vez."
         }
     }
     func follow(url: String, channelId: String, name: String) async {
@@ -829,9 +840,9 @@ struct YouTubeView: View {
             status = "Canal seguido: \(o["name"] as? String ?? name). Los vídeos actuales quedan marcados como vistos."
             channelLink = ""
         } else if let o = obj as? [String: Any] {
-            status = "Error: \(o["error"] as? String ?? "")"
+            status = "No se pudo seguir el canal. Inténtalo otra vez."
         } else {
-            status = "El descargador no responde en \(base)"
+            status = "El ordenador de casa no responde. Inténtalo otra vez."
         }
         await loadChannels()
     }
@@ -870,7 +881,7 @@ struct YouTubeView: View {
                 VideoPlayback.preloadFirst(id: first.id, base: base)
             }
         } catch {
-            status = "El descargador no responde en \(base). ¿Está encendido el servidor de casa?"
+            status = "El ordenador de casa no responde. Revisa que está encendido e inténtalo otra vez."
             ClientLog.report(tab: "YouTube", category: "busqueda",
                              message: "El descargador no responde al buscar en YouTube")
         }
@@ -891,7 +902,7 @@ struct YouTubeView: View {
             guard code == 200,
                   let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]]
             else {
-                shortsStatus = "Sin Shorts (HTTP \(code))"
+                shortsStatus = "Sin Shorts ahora. Inténtalo otra vez."
                 return
             }
             shorts = parseResults(arr)
@@ -899,7 +910,7 @@ struct YouTubeView: View {
             if let first = shorts.first { VideoPlayback.preloadFirst(id: first.id, base: base) }
             if open && !shorts.isEmpty { shortsIndex = 0; showShorts = true }
         } catch {
-            shortsStatus = "El descargador no responde en \(base)"
+            shortsStatus = "El ordenador de casa no responde. Inténtalo otra vez."
             ClientLog.report(tab: "YouTube", category: "shorts",
                              message: "El descargador no responde al buscar Shorts")
         }
@@ -926,7 +937,7 @@ struct YouTubeView: View {
         // Si ya avisó de duplicado, la segunda pulsación descarga igual.
         if (jobStatus[key] ?? "").hasPrefix("Ya está en el disco") { body["force"] = true }
         guard let obj = await api("/api/download", method: "POST", body: body) as? [String: Any] else {
-            jobStatus[key] = "El descargador no responde en \(base)"
+            jobStatus[key] = "El ordenador de casa no responde. Inténtalo otra vez."
             status = jobStatus[key] ?? ""
             return
         }
@@ -937,7 +948,7 @@ struct YouTubeView: View {
             return
         }
         guard let jobId = obj["id"] as? String else {
-            jobStatus[key] = "El descargador no responde en \(base)"
+            jobStatus[key] = "El ordenador de casa no responde. Inténtalo otra vez."
             status = jobStatus[key] ?? ""
             return
         }
