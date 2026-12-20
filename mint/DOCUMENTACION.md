@@ -1,6 +1,7 @@
 # Panel de descargas · Documentación
 
-Versión instalada el 13/12/2026 en el Linux Mint **192.168.8.113**.
+Panel instalado por primera vez el 13/12/2026 en el Linux Mint **192.168.8.113**; desde el
+20/12/2026 se actualiza solo desde GitHub. Documentación al día con la app **v1.0.8**.
 Se abre desde cualquier equipo o móvil de casa en **http://192.168.8.113:8080**.
 
 Todo se ejecuta en el Mint: lo que esté en marcha sigue aunque cierres el navegador o apagues
@@ -153,6 +154,21 @@ de ajustes de la app y el registro de errores de la app.
 - Datos propios de la app: `/opt/panel-descargas/datos-tv/` (canales seguidos, copia de ajustes
   de la app, errores de la app, caché de vídeos convertidos).
 
+### Caché HLS, precarga y actualización al reiniciar (desde 0.8.7)
+
+- Caché HLS (`/tmp/ytcache/*.hls`): limpieza automática por edad
+  (`HLS_CACHE_MAX_AGE_HOURS`, 24 h) y tamaño (`HLS_CACHE_MAX_GB`, 2 GB),
+  protegiendo lo que se reproduce o se precargó hace poco. Estado en
+  `GET /api/health` → `components.hls_cache` y en Ajustes de la app.
+- `POST /api/play/preload` `{id, token}`: prepara solo los primeros
+  segmentos (`PRELOAD_SEGMENTS`, 6 ≈ 24 s) y pausa ffmpeg; un token
+  nuevo cancela la precarga anterior y `POST /api/play/prepare` sobre
+  ese vídeo la promueve y reanuda la generación.
+- Actualización al reiniciar: `GET /api/health` →
+  `components.restart_updates` muestra si el vigilante del Apple TV
+  está activo y su última acción. Al arrancar el panel se busca
+  actualización del propio panel una vez.
+
 ---
 
 ## 2. Cómo está instalado en el Mint
@@ -203,7 +219,8 @@ está en la carpeta `mint/` del repositorio. A mano, si hiciera falta:
 Si cambia `instalar.sh` (paquetes o servicio nuevos), el registro lo avisa: hay que ejecutar
 `sudo bash /opt/panel-descargas/instalar.sh` una vez.
 
-Manera antigua, desde Windows (la carpeta `Descargadores en Mint`):
+Manera antigua, desde Windows (la carpeta `Descargadores en Mint`). **Ya no hace falta** con la
+actualización automática; se deja solo por si GitHub no estuviera disponible:
 
 1. Desde Windows, copia `panel-descargas.zip` al disco del router (`disk1_part1`).
 2. En el terminal del Mint:
@@ -239,7 +256,11 @@ Manera antigua, desde Windows (la carpeta `Descargadores en Mint`):
 
 ## 4. Historial de cambios
 
-**20/12/2026**
+**20/12/2026 (app 0.8.0 → 1.0.8)**
+- Detalle por versión en [../CHANGELOG.md](../CHANGELOG.md). Lo que toca al panel: reproducción
+  progresiva HLS con caché limitada y precarga, capítulos de YouTube
+  (`GET /api/youtube/chapters/<id>`), vigilante de reinicios del Apple TV, yt-dlp con copia
+  anterior y vuelta atrás, copia diaria del panel en el disco del router y semáforo de salud.
 - El panel atiende también a la app «Música y Radio» del Apple TV en el puerto **8090**
   (sustituye al Docker «ytdl» de Proxmox, que queda parado). Sus descargas van a las colas del
   panel; carpetas del Mint en vez de WebDAV/SMB, sin contraseñas.
@@ -267,19 +288,3 @@ Manera antigua, desde Windows (la carpeta `Descargadores en Mint`):
 ---
 
 Descarga solo contenido que tengas derecho a guardar.
-
-
-## 0.8.7: caché HLS, precarga y reinicios
-
-- Caché HLS (`/tmp/ytcache/*.hls`): limpieza automática por edad
-  (`HLS_CACHE_MAX_AGE_HOURS`, 24 h) y tamaño (`HLS_CACHE_MAX_GB`, 2 GB),
-  protegiendo lo que se reproduce o se precargó hace poco. Estado en
-  `GET /api/health` → `components.hls_cache` y en Ajustes de la app.
-- `POST /api/play/preload` `{id, token}`: prepara solo los primeros
-  segmentos (`PRELOAD_SEGMENTS`, 6 ≈ 24 s) y pausa ffmpeg; un token
-  nuevo cancela la precarga anterior y `POST /api/play/prepare` sobre
-  ese vídeo la promueve y reanuda la generación.
-- Actualización al reiniciar: `GET /api/health` →
-  `components.restart_updates` muestra si el vigilante del Apple TV
-  está activo y su última acción. Al arrancar el panel se busca
-  actualización del propio panel una vez.
