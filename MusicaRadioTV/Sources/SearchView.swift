@@ -95,7 +95,7 @@ struct GlobalSearchView: View {
                 set: { if !$0 { ytPlayingURL = nil; ytPlaying = nil } })) {
                 if let u = ytPlayingURL, let r = ytPlaying {
                     YTPlayerView(url: u, videoId: r.id, base: CleanupAPI.base,
-                                 title: r.title, channel: r.channel)
+                                 title: PureLogic.cleanVideoTitle(name: r.title, channel: r.channel), channel: r.channel)
                         .ignoresSafeArea()
                 }
             }
@@ -152,7 +152,8 @@ struct GlobalSearchView: View {
                         .frame(width: 160, height: 90).cornerRadius(8)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(e.name)
+                    Text(PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))
+                        .font(.title3.bold()).lineLimit(2)
                     if !e.channel.isEmpty {
                         Text(e.channel).foregroundStyle(.secondary)
                     }
@@ -228,7 +229,7 @@ struct GlobalSearchView: View {
                     placeholder: { Color.gray }
                     .frame(width: 240, height: 135).cornerRadius(8)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(r.title).font(.title3.bold()).lineLimit(2)
+                    Text(PureLogic.cleanVideoTitle(name: r.title, channel: r.channel)).font(.title3.bold()).lineLimit(2)
                     Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
                         .foregroundStyle(.secondary)
                     if let st = ytJobStatus[r.id], !st.isEmpty {

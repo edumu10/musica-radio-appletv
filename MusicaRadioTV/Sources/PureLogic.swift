@@ -180,29 +180,103 @@ enum PureLogic {
         return lines.sorted { $0.time < $1.time }
     }
 
-    // Título limpio de vídeo del disco: fuera extensión y prefijo de
-    // canal repetido; "S01E001 - Título" -> "S01E001 · Título".
+    // Título limpio de vídeo: solo la parte relevante. Fuera la
+    // extensión, el canal/serie repetido (al principio o al final) y
+    // el código de episodio (S01E001, s01e1, T01E02…), esté donde
+    // esté: "Canal - S01E001 - Título.mp4" -> "Título". Sin código
+    // de episodio ni canal conocido no se toca el título, para no
+    // comerse un "Título - Parte 2" legítimo.
     static func cleanVideoTitle(name: String, channel: String = "") -> String {
-        var t = name
+        var t = name.trimmingCharacters(in: .whitespaces)
         for ext in [".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"] {
             if t.lowercased().hasSuffix(ext) { t = String(t.dropLast(ext.count)) }
         }
         t = t.trimmingCharacters(in: .whitespaces)
-        if !channel.isEmpty, t.hasPrefix(channel + " - ") {
-            t = String(t.dropFirst(channel.count + 3))
+        let original = t
+        let epPattern = #"(?i)\b[ST]\d{1,2}E\d{1,3}\b"#
+        func folded(_ s: String) -> String {
+            s.folding(options: [.diacriticInsensitive, .caseInsensitive],
+                      locale: Locale(identifier: "es_ES"))
+                .trimmingCharacters(in: .whitespaces)
         }
-        // Sin canal conocido: "Algo - S01E001 - Título" -> quita el primer tramo.
-        if let r = t.range(of: #"^.+? - (S\d{2}E\d{2,3}) - "#,
-                           options: .regularExpression) {
-            let ep = t[r].components(separatedBy: " - ").dropFirst().first ?? ""
-            t = ep + " - " + String(t[r.upperBound...])
+        func isChannel(_ s: String) -> Bool {
+            !channel.isEmpty && folded(s) == folded(channel)
         }
-        if let r = t.range(of: #"^(S\d{2}E\d{2,3}) - "#,
-                           options: .regularExpression) {
-            let ep = String(t[r]).replacingOccurrences(of: " - ", with: "")
-            t = ep + " · " + String(t[r.upperBound...])
+        func isEpisodeSegment(_ s: String) -> Bool {
+            let v = s.trimmingCharacters(in: CharacterSet(charactersIn: " []()"))
+            return v.range(of: #"^(?i)([ST]\d{1,2}E\d{1,3}|E\d{2,3})$"#,
+                           options: .regularExpression) != nil
         }
-        return t.trimmingCharacters(in: .whitespaces)
+        // Tramos separados por " - ", " – ", " — " o " | ".
+        func segments(_ s: String) -> [String] {
+            s.replacingOccurrences(of: " – ", with: " - ")
+                .replacingOccurrences(of: " — ", with: " - ")
+                .replacingOccurrences(of: " | ", with: " - ")
+                .components(separatedBy: " - ")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        }
+        func tidy(_ s: String) -> String {
+            var v = s.replacingOccurrences(
+                of: #"\s*[-·|:–—]\s*[-·|:–—]\s*"#, with: " - ",
+                options: .regularExpression)
+            v = v.trimmingCharacters(
+                in: CharacterSet(charactersIn: " -·|:–—"))
+            while v.contains("  ") {
+                v = v.replacingOccurrences(of: "  ", with: " ")
+            }
+            return v.trimmingCharacters(in: .whitespaces)
+        }
+
+        var parts = segments(t)
+        if let idx = parts.firstIndex(where: isEpisodeSegment) {
+            // Con código de episodio, lo relevante va detrás de él;
+            // delante solo hay canal/serie. Si no hay nada detrás,
+            // se queda lo de delante sin el primer tramo (la serie).
+            let after = parts[(idx + 1)...].filter { !isChannel($0) }
+            if !after.isEmpty {
+                t = after.joined(separator: " - ")
+            } else {
+                var before = Array(parts[..<idx]).filter { !isChannel($0) }
+                if before.count > 1 { before.removeFirst() }
+                t = before.joined(separator: " - ")
+            }
+        } else if let r = t.range(of: epPattern, options: .regularExpression) {
+            // Código pegado al texto: "Serie S01E01 Título",
+            // "[S01E01] Título" o "Título S01E01".
+            let after = tidy(String(t[r.upperBound...]))
+            let before = tidy(String(t[..<r.lowerBound]))
+            if !after.isEmpty && !before.isEmpty {
+                // Delante del código va la serie; el título va detrás,
+                // salvo que detrás solo quede un resto corto.
+                t = after.count >= 4 ? after : before
+            } else {
+                t = after.isEmpty ? before : after
+            }
+            parts = segments(t)
+        }
+        // Canal repetido al principio o al final (también con ":").
+        if parts.count > 1 {
+            if isChannel(parts.first ?? "") { parts.removeFirst() }
+            if parts.count > 1, isChannel(parts.last ?? "") {
+                parts.removeLast()
+            }
+            t = parts.joined(separator: " - ")
+        } else if !channel.isEmpty {
+            for sep in [": ", " - ", " | "] {
+                let prefix = channel + sep
+                if t.lowercased().hasPrefix(prefix.lowercased()) {
+                    t = String(t.dropFirst(prefix.count))
+                    break
+                }
+            }
+        }
+        // Por si quedara otro código de episodio suelto.
+        t = t.replacingOccurrences(
+            of: #"(?i)[\(\[]?\b[ST]\d{1,2}E\d{1,3}\b[\)\]]?"#, with: "",
+            options: .regularExpression)
+        t = tidy(t)
+        return t.isEmpty ? original : t
     }
 
     // Subtítulos con arriba/abajo en el reproductor de vídeo: recorre

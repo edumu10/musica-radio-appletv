@@ -238,7 +238,7 @@ struct DownloadsView: View {
                                         .frame(width: 160, height: 90)
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                     VStack(alignment: .leading, spacing: 4) {
-                                        Text(v.title).font(.headline).lineLimit(1)
+                                        Text(PureLogic.cleanVideoTitle(name: v.title, channel: v.channel)).font(.headline).lineLimit(2)
                                         Text(ytJob[v.id] ?? v.channel).font(.callout).opacity(0.7)
                                     }
                                 }

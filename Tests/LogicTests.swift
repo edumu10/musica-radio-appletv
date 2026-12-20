@@ -137,17 +137,53 @@ final class LogicTests: XCTestCase {
     }
 
     func testCleanVideoTitle() {
+        // Solo la parte relevante: fuera canal/serie y S01E001.
         XCTAssertEqual(
             PureLogic.cleanVideoTitle(
                 name: "All things alphabetical - S01E001 - The genius logic.mp4",
                 channel: "All things alphabetical"),
-            "S01E001 · The genius logic")
+            "The genius logic")
         XCTAssertEqual(
             PureLogic.cleanVideoTitle(name: "Canal - S01E012 - Otro título.mkv"),
-            "S01E012 · Otro título")
+            "Otro título")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "s01e1 - Título corto.mp4"),
+            "Título corto")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "[S01E01] Título entre corchetes.mp4"),
+            "Título entre corchetes")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "Serie S01E01 El capítulo bueno.mp4"),
+            "El capítulo bueno")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "Serie - El capítulo bueno - S01E01.mp4"),
+            "El capítulo bueno")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "T01E02 - En español.mp4"),
+            "En español")
+        // Canal repetido sin código de episodio, al principio o al final.
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(
+                name: "Jaime Altozano - Por qué suena así",
+                channel: "Jaime Altozano"),
+            "Por qué suena así")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(
+                name: "Por qué suena así - Jaime Altozano",
+                channel: "Jaime Altozano"),
+            "Por qué suena así")
+        // Sin canal ni episodio no se toca: la segunda parte es título.
         XCTAssertEqual(
             PureLogic.cleanVideoTitle(name: "Vídeo suelto.mp4"),
             "Vídeo suelto")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "La historia - Parte 2.mp4"),
+            "La historia - Parte 2")
+        // Nunca vacío.
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "Canal - S01E001.mp4",
+                                      channel: "Canal"),
+            "Canal - S01E001")
     }
 
     // v0.6: subtítulos con ▲ ▼ en el reproductor de vídeo.

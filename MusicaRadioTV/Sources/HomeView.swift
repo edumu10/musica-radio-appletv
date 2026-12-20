@@ -151,7 +151,7 @@ struct HomeView: View {
                 set: { if !$0 { ytPlayingURL = nil; ytPlaying = nil } })) {
                 if let u = ytPlayingURL, let r = ytPlaying {
                     YTPlayerView(url: u, videoId: r.id, base: CleanupAPI.base,
-                                 title: r.title, channel: r.channel)
+                                 title: PureLogic.cleanVideoTitle(name: r.title, channel: r.channel), channel: r.channel)
                         .ignoresSafeArea()
                 }
             }
@@ -197,7 +197,7 @@ struct HomeView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("▶").font(.system(size: 54))
-                                Text(e.name).font(.title3.bold()).lineLimit(2)
+                                Text(PureLogic.cleanVideoTitle(name: e.name, channel: e.channel)).font(.title3.bold()).lineLimit(2)
                                 Text(continueItems.isEmpty
                                      ? "Último vídeo" : "Seguir viendo")
                                     .font(.headline).foregroundStyle(.secondary)
@@ -242,7 +242,7 @@ struct HomeView: View {
                             ForEach(learnedYTNew.prefix(15)) { r in
                                 Button { Task { await playYT(r) } } label: {
                                     cardLabel(imageURL: URL(string: r.thumbnail),
-                                              title: r.title, subtitle: r.channel,
+                                              title: PureLogic.cleanVideoTitle(name: r.title, channel: r.channel), subtitle: r.channel,
                                               badge: "Nuevo", icon: "play.tv")
                                 }
                                 .buttonStyle(.card)
@@ -368,7 +368,8 @@ struct HomeView: View {
             siblings = sameChannel.contains(e) ? sameChannel : [e]
             playing = e
         } label: {
-            cardLabel(imageURL: e.thumbnailURL, title: e.name,
+            cardLabel(imageURL: e.thumbnailURL,
+                      title: PureLogic.cleanVideoTitle(name: e.name, channel: e.channel),
                       subtitle: subtitle, badge: badge, icon: "play.rectangle",
                       progress: progress, watched: e.isWatched)
         }
@@ -380,7 +381,7 @@ struct HomeView: View {
                 let was = UserDefaults.standard.bool(forKey: "watched:" + e.id)
                 UserDefaults.standard.set(!e.isWatched, forKey: "watched:" + e.id)
                 UndoCenter.shared.show(
-                    PureLogic.undoMessage("marca de visto: " + e.name)) {
+                    PureLogic.undoMessage("marca de visto: " + PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))) {
                     UserDefaults.standard.set(was, forKey: "watched:" + e.id)
                 }
             }
@@ -390,7 +391,7 @@ struct HomeView: View {
                     SharedStore.removeContinue(id: e.id)
                     continueItems = SharedStore.continueItems()
                     if let saved {
-                        UndoCenter.shared.show(PureLogic.undoMessage(e.name)) {
+                        UndoCenter.shared.show(PureLogic.undoMessage(PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))) {
                             SharedStore.recordContinue(saved)
                             continueItems = SharedStore.continueItems()
                         }

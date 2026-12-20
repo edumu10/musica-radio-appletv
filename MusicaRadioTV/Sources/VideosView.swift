@@ -149,7 +149,7 @@ struct VideosView: View {
             .frame(maxWidth: .infinity)
             .clipped()   // las filas no asoman por encima de la cabecera
             detailPanel
-                .frame(width: 760)
+                .frame(width: 840)
             }
             .padding(.horizontal, 24)
             }
@@ -215,7 +215,7 @@ struct VideosView: View {
                             }
                         }
                     }
-                    .frame(width: 320, height: 180)
+                    .frame(width: 260, height: 146)
                     .clipped()
                     .cornerRadius(12)
                     VStack(alignment: .leading, spacing: 6) {
@@ -238,10 +238,10 @@ struct VideosView: View {
                             ProgressView(value: frac)
                         }
                     }
-                    .font(.callout)
+                    .font(.headline)
                 }
                 Text(PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))
-                    .font(.title3.bold())
+                    .font(.title2.bold())
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .fixedSize(horizontal: false, vertical: true)
@@ -252,18 +252,18 @@ struct VideosView: View {
                 } else if !descriptionText.isEmpty {
                     ScrollView {
                         Text(descriptionText)
-                            .font(.body)
-                            .lineSpacing(8)
+                            .font(.system(size: 36))
+                            .lineSpacing(14)
                             .foregroundStyle(.primary)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(20)
+                            .padding(28)
                     }
                     .frame(maxHeight: .infinity)
-                    .background(Color.primary.opacity(0.07))
+                    .background(Color.primary.opacity(0.12))
                     .cornerRadius(16)
                     .focusable(true)
                     Text("Flechas para leerla entera")
-                        .font(.callout)
+                        .font(.headline)
                         .foregroundStyle(.secondary)
                 } else {
                     Text(descriptionNote.isEmpty
@@ -399,7 +399,7 @@ struct VideosView: View {
                     let was = UserDefaults.standard.bool(forKey: "watched:" + e.id)
                     UserDefaults.standard.set(!e.isWatched, forKey: "watched:" + e.id)
                     UndoCenter.shared.show(
-                        PureLogic.undoMessage("marca de visto: " + e.name)) {
+                        PureLogic.undoMessage("marca de visto: " + PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))) {
                         UserDefaults.standard.set(was, forKey: "watched:" + e.id)
                     }
                 }
@@ -410,7 +410,7 @@ struct VideosView: View {
                         continueItems = SharedStore.continueItems()
                         if let saved {
                             UndoCenter.shared.show(
-                                PureLogic.undoMessage(e.name)) {
+                                PureLogic.undoMessage(PureLogic.cleanVideoTitle(name: e.name, channel: e.channel))) {
                                 SharedStore.recordContinue(saved)
                                 continueItems = SharedStore.continueItems()
                             }

@@ -3,6 +3,17 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.3 — 20-12-2026
+
+- Títulos de vídeo solo con la parte relevante, en Vídeos, Inicio,
+  Continuar viendo, Buscar, YouTube y Descargas: fuera el canal o
+  la serie repetidos, el código de episodio (S01E001…) y la
+  extensión. "Canal - S01E001 - Título" se ve como "Título". Con
+  tests de la limpieza.
+- Ficha de Vídeos más legible desde el sofá: panel más ancho,
+  título más grande y descripción en letra claramente mayor, con
+  más interlineado y contraste, desplazable con las flechas.
+
 ## 1.0.2 — 20-12-2026
 
 - Segunda pasada de auditoría de experiencia de uso.

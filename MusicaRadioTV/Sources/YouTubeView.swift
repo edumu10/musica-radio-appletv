@@ -303,7 +303,7 @@ struct YTCommentsView: View {
                         placeholder: { Color.gray }
                         .frame(width: 240, height: 135).cornerRadius(12)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(result.title).font(.headline)
+                        Text(PureLogic.cleanVideoTitle(name: result.title, channel: result.channel)).font(.title3.bold()).lineLimit(2)
                         Text(result.channel).foregroundStyle(.secondary)
                         Text(status).foregroundStyle(.secondary)
                     }
@@ -411,7 +411,7 @@ struct ShortsPlayerView: View {
                         Spacer()
                         HStack(alignment: .bottom) {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text(r.title).font(.headline).foregroundStyle(.white)
+                                Text(PureLogic.cleanVideoTitle(name: r.title, channel: r.channel)).font(.headline).foregroundStyle(.white)
                                     .lineLimit(3)
                                 Text(r.channel).foregroundStyle(.white.opacity(0.8))
                                 if player != nil && !status.isEmpty {
@@ -605,7 +605,7 @@ struct YouTubeView: View {
                 set: { if !$0 { playingURL = nil; playing = nil } })) {
                 if let u = playingURL, let r = playing {
                     YTPlayerView(url: u, videoId: r.id, base: base,
-                                 title: r.title, channel: r.channel)
+                                 title: PureLogic.cleanVideoTitle(name: r.title, channel: r.channel), channel: r.channel)
                         .ignoresSafeArea()
                 }
             }
@@ -681,7 +681,7 @@ struct YouTubeView: View {
             .buttonStyle(.card)
             .focused($focusedVideo, equals: r.id)
             .contextMenu { actions(r) }
-            Text(r.title).font(.title3.bold()).lineLimit(2)
+            Text(PureLogic.cleanVideoTitle(name: r.title, channel: r.channel)).font(.title3.bold()).lineLimit(2)
                 .frame(width: 400, alignment: .leading)
             Text(r.channel).font(.headline).foregroundStyle(.secondary).lineLimit(1)
             if let s = jobStatus[r.id] {
@@ -752,7 +752,7 @@ struct YouTubeView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 16))
                                 }
                                 .buttonStyle(.card)
-                                Text(r.title).font(.headline).lineLimit(2)
+                                Text(PureLogic.cleanVideoTitle(name: r.title, channel: r.channel)).font(.headline).lineLimit(2)
                                     .frame(width: 200, alignment: .leading)
                             }
                         }
