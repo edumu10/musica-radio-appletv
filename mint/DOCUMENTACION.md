@@ -6,6 +6,10 @@ Se abre desde cualquier equipo o móvil de casa en **http://192.168.8.113:8080**
 Todo se ejecuta en el Mint: lo que esté en marcha sigue aunque cierres el navegador o apagues
 el PC de Windows. Las colas se guardan en disco, así que también siguen tras un reinicio del panel.
 
+Desde el 20/12/2026 el panel también atiende a la app **«Música y Radio» del Apple TV** en
+**http://192.168.8.113:8090** (antes lo hacía el Docker «ytdl» de Proxmox, ver
+[sección 1b](#1b-app-del-apple-tv-puerto-8090)).
+
 ---
 
 ## 1. Guía de uso
@@ -89,6 +93,16 @@ Frenos de seguridad (la copia no se hace si…):
 
 No se copian `Thumbs.db`, `.DS_Store`, `._.DS_Store`, `desktop.ini` ni `.Trash-*` (editable).
 
+### Lo que se pide desde la tele
+Las descargas que mandas desde la app del Apple TV entran en estas mismas colas y salen en el
+Historial con 📺 delante:
+- **YouTube**: en la cola de YouTube, sin ventana para elegir vídeos (de una lista se bajan
+  todos, hasta 100). «Solo audio» se guarda en MP3 en `/mnt/nas/router/Musica/YouTube`.
+- **Real-Debrid**: en la cola de Real-Debrid, con el destino (Películas/Series/Otra) que elijas
+  en la tele. Si no está clara la película, la tele te deja elegir.
+- **Spotify**: en la carpeta de música de la pestaña Spotify (`<Artista>/<Álbum>`).
+- **Podcasts**: en `/mnt/nas/router/Musica/Podcasts/<podcast>/`.
+
 ### Historial
 Todo lo descargado y copiado con fecha, tipo y resultado (✔ ok, ✖ error, ⏹ cancelado).
 Se puede filtrar por tipo y buscar. Guarda las últimas 1000 entradas.
@@ -103,12 +117,47 @@ Se puede filtrar por tipo y buscar. Guarda las últimas 1000 entradas.
 
 ---
 
+## 1b. App del Apple TV (puerto 8090)
+
+La app «Música y Radio» habla con **http://192.168.8.113:8090** (`tv_api.py`, dentro del mismo
+programa que el panel). Además de las descargas le da la lista de vídeos del disco del router,
+la reproducción de esos vídeos (con conversión de MKV a MP4 sin recodificar), YouTube en
+streaming, la guía de TDT, el buscador de radio, los episodios de podcasts, las letras, la copia
+de ajustes de la app y el registro de errores de la app.
+
+- En el navegador, `http://192.168.8.113:8090` enseña los trabajos de la tele, los errores de la
+  app y el estado de la actualización. Todo lo demás (token de Real-Debrid, carpetas) se cambia
+  aquí en el panel (puerto 8080).
+- Carpetas de la app (sección `"tv"` de `ajustes.json`):
+
+  | Clave | Por defecto | Para qué |
+  |---|---|---|
+  | `videos` | `/mnt/nas/router/Videos/Youtube` | Vídeos que ve la tele y los que baja de YouTube |
+  | `musica_youtube` | `/mnt/nas/router/Musica/YouTube` | YouTube «solo audio» (MP3) |
+  | `podcasts` | `/mnt/nas/router/Musica/Podcasts` | Episodios de podcasts |
+
+- La app solo puede leer y escribir dentro de esas tres carpetas, y **solo puede borrar dentro de
+  la de vídeos** (Ajustes → Limpiar vistos / duplicados, siempre con lista y confirmación).
+- Sin contraseñas: el disco del router ya está montado en el Mint y los discos Pelis/Series son
+  del propio Mint.
+- **Actualización sola desde GitHub**: cada vez que se abre la app en la tele (o con «Buscar
+  actualización ahora»), el panel mira la carpeta `mint/` del repositorio
+  `edumu10/musica-radio-appletv`. Si hay versión nueva la baja aparte, le pasa los tests y solo
+  si pasan la copia a `/opt/panel-descargas` (la anterior queda en `.anterior/`). El panel se
+  reinicia solo cuando no hay descargas. No toca `ajustes.json`, colas, historial ni `datos-tv/`.
+  Registro: `/opt/panel-descargas/datos-tv/autoupdate.log`.
+- Datos propios de la app: `/opt/panel-descargas/datos-tv/` (canales seguidos, copia de ajustes
+  de la app, errores de la app, caché de vídeos convertidos).
+
+---
+
 ## 2. Cómo está instalado en el Mint
 
 | Qué | Dónde |
 |---|---|
 | Programa | `/opt/panel-descargas` (dueño: usuario `mint`) |
-| Servicio | `panel-descargas` (systemd, arranca al encender el Mint, se reinicia solo si se cae) |
+| Servicio | `panel-descargas` (systemd, arranca al encender el Mint, se reinicia solo si se cae). Puertos 8080 (panel) y 8090 (app del Apple TV) |
+| Datos de la app de la tele | `/opt/panel-descargas/datos-tv/` |
 | Python | entorno propio en `/opt/panel-descargas/venv` (Python 3.12) |
 | Deno | `/opt/panel-descargas/bin/deno` (lo necesita YouTube) |
 | Ajustes | `/opt/panel-descargas/ajustes.json` (solo legible por `mint`; guarda el token de Real-Debrid y la clave de TMDB) |
@@ -142,7 +191,15 @@ sudo mount -a                                   # volver a montar el disco del r
 ```
 
 ### Instalar una versión nueva del panel
-La carpeta `Descargadores en Mint` de Windows tiene siempre la última versión.
+Se instala sola desde GitHub (ver [1b](#1b-app-del-apple-tv-puerto-8090)): la última versión
+está en la carpeta `mint/` del repositorio. A mano, si hiciera falta:
+`bash /opt/panel-descargas/actualizar-desde-github.sh; tail /opt/panel-descargas/datos-tv/autoupdate.log`
+(con `sudo systemctl restart panel-descargas` después si dice «Instalada»).
+
+Si cambia `instalar.sh` (paquetes o servicio nuevos), el registro lo avisa: hay que ejecutar
+`sudo bash /opt/panel-descargas/instalar.sh` una vez.
+
+Manera antigua, desde Windows (la carpeta `Descargadores en Mint`):
 
 1. Desde Windows, copia `panel-descargas.zip` al disco del router (`disk1_part1`).
 2. En el terminal del Mint:
@@ -176,6 +233,13 @@ La carpeta `Descargadores en Mint` de Windows tiene siempre la última versión.
 ---
 
 ## 4. Historial de cambios
+
+**20/12/2026**
+- El panel atiende también a la app «Música y Radio» del Apple TV en el puerto **8090**
+  (sustituye al Docker «ytdl» de Proxmox, que queda parado). Sus descargas van a las colas del
+  panel; carpetas del Mint en vez de WebDAV/SMB, sin contraseñas.
+- YouTube: opción de solo audio (MP3) y descargas sin ventana de elección cuando las pide la tele.
+- Actualización automática desde GitHub (carpeta `mint/`), con tests antes de instalar.
 
 **13/12/2026 (tarde)**
 - Arreglado: el disco del router cortaba la conexión al final de copiar vídeos grandes y la copia

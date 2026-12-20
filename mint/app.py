@@ -2,6 +2,9 @@
 
 Arranca con:  python app.py   (instalar.sh lo deja como servicio que se inicia solo)
 Ábrelo en el navegador:  http://IP-DEL-MINT:8080
+
+En el puerto 8090 sirve además la API de la app «Música y Radio» del Apple TV
+(tv_api.py): sus descargas entran en las mismas colas que las de esta página.
 """
 
 from __future__ import annotations
@@ -42,7 +45,15 @@ rd = GestorRD(ROOT / "cola_realdebrid.json", lambda: ajustes.cargar()["realdebri
 def ocupado(salvo: str = "") -> bool:
     """¿Hay algo en marcha o pendiente? (para no reiniciar el panel en mitad de una descarga)"""
     return (any(t.corriendo for n, t in TRABAJOS.items() if n != salvo)
-            or cola_yt.pendientes() > 0 or rd.ocupado())
+            or cola_yt.pendientes() > 0 or rd.ocupado() or _tv_ocupado())
+
+
+def _tv_ocupado() -> bool:
+    try:
+        import tv_api
+        return tv_api.ocupado()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 # --------------------------------------------------------------------------- acceso
@@ -187,9 +198,10 @@ def youtube_descargar():
     carpeta = (d.get("carpeta") or "").strip() or ajustes.cargar()["youtube"]["carpeta"]
     calidad = d.get("calidad") if d.get("calidad") in youtube.CALIDADES else "1080p"
     lista, subs = bool(d.get("lista_completa", True)), bool(d.get("subtitulos", True))
+    audio = bool(d.get("audio"))  # solo MP3: no se recuerda, es para un enlace concreto
     ajustes.guardar_seccion("youtube", {"carpeta": carpeta, "calidad": calidad,
                                         "lista_completa": lista, "subtitulos": subs})
-    n = cola_yt.anadir(urls, carpeta, calidad, lista, subs)
+    n = cola_yt.anadir(urls, carpeta, calidad, lista, subs and not audio, audio=audio)
     return jsonify({"ok": True, "anadidos": n})
 
 
@@ -541,17 +553,40 @@ def rd_cola(accion: str):
 # --------------------------------------------------------------------------- arranque
 
 
+def _servir(aplicacion, puerto: int, hilos: int) -> None:
+    try:
+        from waitress import serve
+        serve(aplicacion, host="0.0.0.0", port=puerto, threads=hilos)
+    except ImportError:
+        aplicacion.run(host="0.0.0.0", port=puerto, threaded=True)
+
+
+def _arrancar_tv(conf: dict) -> None:
+    """API de la app del Apple TV (antes el Docker «ytdl» de Proxmox) en el puerto 8090."""
+    import types
+
+    import tv_api
+    tv_api.conectar(types.SimpleNamespace(
+        ajustes=ajustes, historial=historial, cola_yt=cola_yt, yt=yt, rd=rd,
+        actualizar=_lanzar_actualizacion, ocupado=ocupado,
+        reiniciar_cuando_libre=_reiniciar_cuando_libre))
+    puerto = int(os.environ.get("TV_PUERTO") or conf.get("puerto_tv") or 8090)
+    print(f"API de la tele en http://0.0.0.0:{puerto}", flush=True)
+    # Streaming de vídeo y «preparar» vídeos de YouTube tienen conexiones largas: más hilos.
+    threading.Thread(target=_servir, args=(tv_api.app, puerto, 16), daemon=True, name="api-tele").start()
+
+
 def main() -> None:
     conf = ajustes.cargar()
     threading.Thread(target=_copia_automatica, daemon=True, name="copia-automatica").start()
     threading.Thread(target=_actualizacion_semanal, daemon=True, name="actualizacion-semanal").start()
+    try:
+        _arrancar_tv(conf)
+    except Exception as exc:  # noqa: BLE001  el panel tiene que arrancar aunque falle la parte de la tele
+        print(f"No pude arrancar la API de la tele: {exc}", flush=True)
     puerto = int(os.environ.get("PANEL_PUERTO") or conf.get("puerto") or 8080)
     print(f"Panel en http://0.0.0.0:{puerto}", flush=True)
-    try:
-        from waitress import serve
-        serve(app, host="0.0.0.0", port=puerto, threads=8)
-    except ImportError:
-        app.run(host="0.0.0.0", port=puerto, threaded=True)
+    _servir(app, puerto, 8)
 
 
 if __name__ == "__main__":

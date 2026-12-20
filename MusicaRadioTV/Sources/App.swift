@@ -35,7 +35,7 @@ struct ContentView: View {
             }
             backupSynced = true
             // Al abrir la app: pedir al descargador que busque versión nueva
-            // (dockge la instala en 1-2 min si pasa los tests y no hay descargas).
+            // (el panel del Mint la instala en 1-2 min si pasa los tests y no hay descargas).
             Task.detached {
                 guard let u = URL(string: CleanupAPI.base + "/api/self-update") else { return }
                 var req = URLRequest(url: u); req.httpMethod = "POST"; req.timeoutInterval = 5

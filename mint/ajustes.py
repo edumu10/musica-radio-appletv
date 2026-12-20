@@ -56,6 +56,12 @@ POR_DEFECTO: dict = {
         "identificar": True,  # identificar la película (TMDB/IMDb) y añadir metadatos
         "tmdb_key": "",
     },
+    # Carpetas de la app «Música y Radio» del Apple TV (API en el puerto 8090, tv_api.py)
+    "tv": {
+        "videos": "/mnt/nas/router/Videos/Youtube",          # vídeos que ve la tele y los que baja
+        "musica_youtube": "/mnt/nas/router/Musica/YouTube",  # YouTube «solo audio» (MP3)
+        "podcasts": "/mnt/nas/router/Musica/Podcasts",       # episodios de podcasts
+    },
     "mantenimiento": {
         # Actualiza yt-dlp y spotDL una vez por semana, de madrugada, si no hay nada en marcha
         "auto_actualizar": True,

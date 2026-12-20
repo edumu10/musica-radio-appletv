@@ -155,8 +155,8 @@ struct TVView: View {
     @State var query = ""
     @State var playingIndex: Int?
     var base: String {
-        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
-        return v.isEmpty ? "http://192.168.8.165:8090" : v
+        PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
+                              fallback: PureLogic.defaultServiceBase)
     }
     var visible: [TVChannel] {
         let q = VideosView.fold(query.trimmingCharacters(in: .whitespaces))

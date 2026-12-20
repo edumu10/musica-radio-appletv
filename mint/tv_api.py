@@ -1,32 +1,94 @@
+"""API de la app «Música y Radio» (Apple TV) dentro del panel de descargas del Mint.
+
+Antes era el «Descargador» de Docker (ytdl, LXC dockge 192.168.8.165:8090). Ahora
+app.py del panel lo arranca en el puerto 8090 del Mint, en el mismo proceso, y:
+
+- lee y escribe directamente en las carpetas del Mint (disco del router montado en
+  /mnt/nas/router, discos USB...), sin WebDAV, SMB ni contraseñas;
+- manda las descargas de YouTube y Real-Debrid a las colas del panel: la tele y la
+  página web comparten cola, historial, carpetas y token de Real-Debrid;
+- Spotify y podcasts los baja él mismo y los apunta en el historial del panel.
+
+Las rutas /api/... y sus respuestas son las mismas que ya usaba la app.
+"""
 import asyncio, hashlib, json, os, shutil, subprocess, tempfile, posixpath, re, threading, time, unicodedata, uuid, urllib.request, urllib.parse, base64
+import urllib.error
 from datetime import datetime, timezone, timedelta
+from email.utils import formatdate
 from flask import Flask, request, jsonify, send_file, Response
 import yt_dlp
 
 app = Flask(__name__)
-DATA = os.environ.get('YTDL_DATA', '/data')
+DATA = os.environ.get('YTDL_DATA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'datos-tv')
 CONF = os.path.join(DATA, 'config.json')
 JOBS = {}
 LOCK = threading.Lock()
 
+# --- Enlace con el panel ----------------------------------------------------
+# app.py llama a conectar() con: ajustes, historial, cola_yt (ColaYouTube),
+# yt (Trabajo de YouTube), rd (GestorRD), actualizar() y ocupado().
+# Sin panel (tests) el módulo funciona solo, con las carpetas por defecto.
+PANEL = None
+
+def conectar(panel):
+    global PANEL
+    PANEL = panel
+
+def _ajustes():
+    if PANEL is not None:
+        try:
+            return PANEL.ajustes.cargar()
+        except Exception:
+            return {}
+    return {}
+
+# Carpetas de la app (sección "tv" de ajustes.json; se pueden cambiar ahí).
+TV_DIRS = {
+    'videos': '/mnt/nas/router/Videos/Youtube',          # vídeos de YouTube que ve la tele
+    'musica_youtube': '/mnt/nas/router/Musica/YouTube',  # YouTube «solo audio» (MP3)
+    'podcasts': '/mnt/nas/router/Musica/Podcasts',       # episodios de podcasts
+}
+
+def tv_dir(clave):
+    env = os.environ.get('TV_' + clave.upper())
+    val = env or (_ajustes().get('tv') or {}).get(clave) or TV_DIRS[clave]
+    return val.rstrip('/') or '/'
+
+PANEL_URL = os.environ.get('PANEL_URL', 'http://192.168.8.113:8080')
+NO_DISK = ('No encuentro la carpeta de vídeos del disco del router en el Mint. Mira en el panel '
+           f'({PANEL_URL} → Ajustes) si el disco del router está montado (sudo mount -a).')
+
+def local_url(path):
+    """Carpeta local -> 'file:///ruta/' (el resto del código trabaja con URL de carpeta)."""
+    return 'file://' + urllib.parse.quote(path.rstrip('/')) + '/'
+
+def url_path(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != 'file':
+        raise ValueError('ruta no local: ' + url[:80])
+    return urllib.parse.unquote(parts.path)
+
 def normalize_base(u):
-    u=(u or '').strip()
-    if u.startswith('davs://'): u='https://'+u[7:]
-    elif u.startswith('dav://'): u='http://'+u[6:]
-    if u and not u.endswith('/'): u+='/'
-    # Si apunta a la raíz del disco, completar a la carpeta de vídeos
-    if re.search(r'/disk\d+_part\d+/$', u): u+='Videos/Youtube/'
+    u = (u or '').strip()
+    if u.startswith('/'): u = local_url(u)
+    if u and not u.endswith('/'): u += '/'
     return u
 
 def load_conf():
     try:
-        c=json.load(open(CONF))
-        for k in ('base','music_base'):
-            if c.get(k): c[k]=normalize_base(c[k])
-        return c
-    except Exception: return {}
+        c = json.load(open(CONF))
+    except Exception:
+        c = {}
+    c['base'] = local_url(tv_dir('videos'))
+    c['music_base'] = local_url(tv_dir('musica_youtube'))
+    # Antes era el usuario del disco del router; ahora el disco es una carpeta del
+    # Mint y no hay contraseñas. Se deja como marca de «disco configurado».
+    c['user'] = 'mint'
+    return c
+
 def save_conf(c):
     os.makedirs(DATA, exist_ok=True)
+    c = {k: v for k, v in c.items() if k not in ('base', 'music_base', 'user', 'password')}
     fd = os.open(CONF, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
     with os.fdopen(fd,'w') as f: json.dump(c,f)
 
@@ -205,10 +267,8 @@ def check_channels():
             c['new'] = fresh + c.get('new',[]); changed = True
             if c.get('auto'):
                 for v in fresh:
-                    jid = uuid.uuid4().hex[:8]
-                    JOBS[jid] = {'id': jid, 'url': f"https://www.youtube.com/watch?v={v['id']}",
-                                 'status': 'en cola', 'progress': 0, 'title': v['title']}
-                    threading.Thread(target=run_job, args=(jid, JOBS[jid]['url'], c.get('quality','1080'), False), daemon=True).start()
+                    queue_youtube(f"https://www.youtube.com/watch?v={v['id']}",
+                                  c.get('quality', '1080'), False, False, v['title'])
                     c['seen'].append(v['id'])
                 c['new'] = [v for v in c['new'] if v['id'] not in c['seen']]
         c['last_check'] = int(time.time()); changed = True
@@ -226,50 +286,134 @@ def channels_loop():
         except Exception: pass
 threading.Thread(target=channels_loop, daemon=True).start()
 
-def smb_write(method, url, conf, data=None):
-    # El WebDAV del router es de solo lectura para este usuario; SMB sí escribe.
-    parts = urllib.parse.urlsplit(url)
-    segs = [urllib.parse.unquote(x) for x in parts.path.split('/') if x]
-    share, rel = segs[0], '/'.join(segs[1:])
-    fd, cred = tempfile.mkstemp(); os.chmod(cred, 0o600)
-    with os.fdopen(fd, 'w') as f: f.write(f"username={conf.get('user','')}\npassword={conf.get('password','')}\n")
-    tmp = None
+# --- Disco: carpetas locales del Mint --------------------------------------
+# Las funciones conservan el nombre y la forma de cuando el disco del router se
+# leía por WebDAV (dav_*), para no tocar el resto del código: ahora todo son
+# archivos locales y solo se permite tocar dentro de las carpetas de TV_DIRS.
+
+def _sin_montar(path):
     try:
-        if method == 'PUT':
-            fd, tmp = tempfile.mkstemp()
-            with os.fdopen(fd, 'wb') as f: f.write(data or b'')
-            cmd = f'put "{tmp}" "{rel}"'
-        elif method == 'MKCOL':
-            cmd = f'mkdir "{rel}"'
-        elif method == 'DELETE':
-            cmd = f'del "{rel}"'
-        else:
-            raise ValueError(method)
-        r = subprocess.run(['smbclient', f'//{parts.hostname}/{share}', '-A', cred, '-c', cmd],
-                           capture_output=True, text=True, timeout=600)
-        out = r.stdout + r.stderr
-        if r.returncode != 0 or 'NT_STATUS' in out:
-            if method == 'MKCOL' and 'OBJECT_NAME_COLLISION' in out: return
-            raise RuntimeError(f'SMB {method} {rel}: {out.strip()[-200:]}')
-    finally:
-        os.unlink(cred)
-        if tmp: os.unlink(tmp)
+        from carpetas import nas_sin_montar
+    except Exception:
+        return None
+    try:
+        from pathlib import Path
+        return nas_sin_montar(Path(path))
+    except Exception:
+        return None
+
+def _local_target(url, borrar=False):
+    path = os.path.realpath(url_path(url))
+    claves = ('videos',) if borrar else tuple(TV_DIRS)
+    for clave in claves:
+        root = os.path.realpath(tv_dir(clave))
+        if path == root or path.startswith(root.rstrip(os.sep) + os.sep):
+            return path
+    raise PermissionError('Fuera de las carpetas de la app: ' + path[:120])
+
+class _LocalResp:
+    """Respuesta tipo urllib para un archivo local (GET con Range)."""
+    def __init__(self, status=200, fh=None, data=b'', headers=None, remaining=None):
+        self.status = status
+        self._fh = fh
+        self._data = data
+        self.headers = headers or {}
+        self._left = remaining
+    def read(self, n=-1):
+        if self._fh is None:
+            out, self._data = (self._data, b'') if n is None or n < 0 else (self._data[:n], self._data[n:])
+            return out
+        if self._left is not None:
+            if self._left <= 0:
+                return b''
+            n = self._left if n is None or n < 0 else min(n, self._left)
+        out = self._fh.read(n if n is not None else -1)
+        if self._left is not None:
+            self._left -= len(out)
+        return out
+    def close(self):
+        if self._fh is not None:
+            self._fh.close()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.close()
+
+def _http_error(url, code, msg):
+    return urllib.error.HTTPError(url, code, msg, {}, None)
+
+def _propfind_xml(path, depth):
+    def entry(p):
+        st = os.stat(p)
+        is_dir = os.path.isdir(p)
+        href = urllib.parse.quote(p.rstrip('/') + ('/' if is_dir else ''))
+        props = ('<d:resourcetype><d:collection/></d:resourcetype>' if is_dir else
+                 f'<d:resourcetype/><d:getcontentlength>{st.st_size}</d:getcontentlength>')
+        props += f'<d:getlastmodified>{formatdate(st.st_mtime, usegmt=True)}</d:getlastmodified>'
+        return props, href
+    out = ['<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">']
+    props, href = entry(path)
+    if os.path.isdir(path):
+        try:
+            du = shutil.disk_usage(path)
+            props += (f'<d:quota-available-bytes>{du.free}</d:quota-available-bytes>'
+                      f'<d:quota-used-bytes>{du.total - du.free}</d:quota-used-bytes>')
+        except OSError:
+            pass
+    out.append(f'<d:response><d:href>{href}</d:href><d:propstat><d:prop>{props}</d:prop></d:propstat></d:response>')
+    if depth != '0' and os.path.isdir(path):
+        for name in sorted(os.listdir(path)):
+            if name.startswith('.'):
+                continue
+            try:
+                props, href = entry(os.path.join(path, name))
+            except OSError:
+                continue
+            out.append(f'<d:response><d:href>{href}</d:href><d:propstat><d:prop>{props}</d:prop></d:propstat></d:response>')
+    out.append('</d:multistatus>')
+    return '\n'.join(out).encode()
 
 def dav_request(method, url, conf, data=None, headers=None):
-    if method in ('PUT', 'MKCOL', 'DELETE'):
-        smb_write(method, url, conf, data)
-        class R:
-            status = 200
-            def read(self): return b''
-            def __enter__(self): return self
-            def __exit__(self, *a): pass
-        return R()
-    req = urllib.request.Request(url, data=data, method=method)
-    if conf.get('user'):
-        tok = base64.b64encode(f"{conf['user']}:{conf.get('password','')}".encode()).decode()
-        req.add_header('Authorization', 'Basic ' + tok)
-    for k,v in (headers or {}).items(): req.add_header(k,v)
-    return urllib.request.urlopen(req, timeout=120)
+    path = _local_target(url, borrar=(method == 'DELETE'))
+    headers = headers or {}
+    if method == 'GET':
+        if not os.path.isfile(path):
+            raise _http_error(url, 404, 'Not Found')
+        size = os.path.getsize(path)
+        m = re.match(r'bytes=(\d*)-(\d*)$', (headers.get('Range') or '').strip())
+        fh = open(path, 'rb')
+        if m and (m.group(1) or m.group(2)) and size:
+            if m.group(1):
+                start = int(m.group(1)); end = int(m.group(2)) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2))); end = size - 1
+            end = min(end, size - 1)
+            if start > end:
+                fh.close()
+                raise _http_error(url, 416, 'Range Not Satisfiable')
+            fh.seek(start)
+            n = end - start + 1
+            return _LocalResp(206, fh, headers={'Content-Length': str(n),
+                              'Content-Range': f'bytes {start}-{end}/{size}'}, remaining=n)
+        return _LocalResp(200, fh, headers={'Content-Length': str(size)}, remaining=size)
+    if method == 'PROPFIND':
+        if not os.path.exists(path):
+            raise _http_error(url, 404, 'Not Found')
+        return _LocalResp(207, data=_propfind_xml(path, headers.get('Depth', '1')))
+    if method == 'PUT':
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + '.subiendo'
+        with open(tmp, 'wb') as f:
+            f.write(data or b'')
+        os.replace(tmp, path)
+        return _LocalResp(201)
+    if method == 'MKCOL':
+        os.makedirs(path, exist_ok=True)
+        return _LocalResp(201)
+    if method == 'DELETE':
+        if not os.path.isfile(path):
+            raise _http_error(url, 404, 'Not Found')
+        os.remove(path)
+        return _LocalResp(204)
+    raise ValueError(method)
 
 def dav_list(url, conf):
     with dav_request('PROPFIND', url, conf, headers={'Depth':'1'}) as r:
@@ -278,23 +422,26 @@ def dav_list(url, conf):
     return [urllib.parse.unquote(n) for n in names]
 
 def dav_mkdir_p(url, conf):
-    # url http://host/a/b/c/ -> MKCOL each level
-    parts = urllib.parse.urlsplit(url)
-    segs = [x for x in parts.path.split('/') if x]
-    cur = f'{parts.scheme}://{parts.netloc}'
-    for seg in segs:
-        cur += '/' + seg
-        try: dav_request('MKCOL', cur + '/', conf)
-        except Exception: pass
+    dav_request('MKCOL', url, conf)
+
+def local_file(base, rel):
+    """Ruta local de `rel` dentro de la carpeta `base` (o None si no es local)."""
+    try:
+        return _local_target(_dav_url(base, rel))
+    except Exception:
+        return None
 
 def detect_base(conf):
-    if conf.get('base'): return conf['base']
-    for cand in ['http://192.168.8.1:6008/disk1_part1/Videos/Youtube/',
-                 'http://192.168.8.1:6008/disk2_part1/Videos/Youtube/']:
-        try:
-            dav_list(cand, conf); return cand
-        except Exception: pass
-    return None
+    base = conf.get('base')
+    if not base:
+        return None
+    try:
+        path = url_path(base)
+    except ValueError:
+        return None
+    if _sin_montar(path) or not os.path.isdir(path):
+        return None
+    return base
 
 def sanitize(s):
     s = re.sub(r'[\\/:*?"<>|]', '', s or 'video').strip()
@@ -304,7 +451,7 @@ def run_job(job_id, url, quality='1080', audio=False):
     job = JOBS[job_id]
     conf = load_conf()
     if not conf.get('user'):
-        job.update(status='error', error='Falta configurar el disco: abre http://192.168.8.165:8090 y mete usuario y contraseña del disco del router.')
+        job.update(status='error', error=NO_DISK)
         return
     base = detect_base(conf)
     if audio and base:
@@ -312,7 +459,7 @@ def run_job(job_id, url, quality='1080', audio=False):
         if not base.endswith('/'): base += '/'
         dav_mkdir_p(base, conf)
     if not base:
-        job.update(status='error', error='No se encuentra la carpeta Videos/Youtube en el disco. Revisa credenciales y ruta en http://192.168.8.165:8090')
+        job.update(status='error', error=NO_DISK)
         return
     try:
         job['status'] = 'descargando'
@@ -398,7 +545,7 @@ def run_playlist(job_id, url, quality, audio):
     job = JOBS[job_id]
     conf = load_conf()
     if not conf.get('user'):
-        job.update(status='error', error='Falta configurar el disco: abre http://192.168.8.165:8090 y mete usuario y contraseña del disco del router.')
+        job.update(status='error', error=NO_DISK)
         return
     try:
         job['status'] = 'leyendo lista'
@@ -422,30 +569,92 @@ def run_playlist(job_id, url, quality, audio):
     except Exception as ex:
         job.update(status='error', error=str(ex)[:300])
 
+# Calidades de la app -> calidades del panel (youtube.CALIDADES)
+YT_QUALITY = {'360': '360p', '480': '480p', '720': '720p', '1080': '1080p',
+              '1440': '1440p', '2160': '2160p (4K)', 'best': 'Mejor disponible'}
+
+def queue_youtube(url, quality='1080', audio=False, playlist=False, title=''):
+    """Crea el trabajo que sigue la app. Con el panel conectado, la descarga va a
+    la cola de YouTube del panel (la misma que la página web)."""
+    quality = str(quality or '1080')
+    job_id = uuid.uuid4().hex[:8]
+    job = {'id': job_id, 'url': url, 'status': 'en cola', 'progress': 0,
+           'title': title or '', 'quality': quality, 'audio': bool(audio),
+           'type': 'playlist' if playlist else 'video', 'done': 0, 'total': 0}
+    JOBS[job_id] = job
+    if PANEL is not None:
+        carpeta = tv_dir('musica_youtube') if audio else tv_dir('videos')
+        job['cola_id'] = PANEL.cola_yt.anadir_ids(
+            [url], carpeta, YT_QUALITY.get(quality, '1080p'), bool(playlist), not audio,
+            audio=bool(audio), preguntar=False, origen='tele', titulo=title or '')[0]
+    else:
+        target = run_playlist if playlist else run_job
+        threading.Thread(target=target, args=(job_id, url, quality, bool(audio)), daemon=True).start()
+    return job
+
 @app.route('/api/download', methods=['POST'])
 def download():
     body = request.get_json(force=True, silent=True) or {}
     url = body.get('url') or (f"https://www.youtube.com/watch?v={body['id']}" if body.get('id') else '')
     if not url: return jsonify({'error':'falta url o id'}), 400
-    quality = str(body.get('quality') or '1080')
-    audio = bool(body.get('audio'))
     is_playlist = bool(body.get('playlist')) or ('list=' in url and 'watch' not in url) or '/playlist' in url
-    job_id = uuid.uuid4().hex[:8]
-    JOBS[job_id] = {'id': job_id, 'url': url, 'status': 'en cola', 'progress': 0,
-                    'title': body.get('title',''), 'quality': quality, 'audio': audio,
-                    'type': 'playlist' if is_playlist else 'video', 'done': 0, 'total': 0}
-    if is_playlist:
-        threading.Thread(target=run_playlist, args=(job_id, url, quality, audio), daemon=True).start()
-    else:
-        threading.Thread(target=run_job, args=(job_id, url, quality, audio), daemon=True).start()
-    return jsonify(JOBS[job_id])
+    job = queue_youtube(url, body.get('quality') or '1080', bool(body.get('audio')),
+                        is_playlist, body.get('title', ''))
+    return jsonify({k: v for k, v in job.items() if k != 'cola_id'})
+
+def _yt_state(item, job):
+    """Copia en `job` (formato de la app) el estado de un enlace de la cola del panel."""
+    est = item.get('estado')
+    if est == 'descargando':
+        t = PANEL.yt
+        job['status'] = 'descargando'
+        try: job['progress'] = int(t.progreso or 0)
+        except Exception: job['progress'] = 0
+        if t.estado: job['note'] = str(t.estado)[:160]
+        if t.etiqueta:
+            job['current'] = str(t.etiqueta)[:160]
+            if not job.get('title'): job['title'] = job['current']
+    elif est == 'hecho':
+        job.update(status='hecho', progress=100, note=item.get('resultado') or '')
+    elif est == 'en cola':
+        job['status'] = 'en cola'
+    else:  # error, cancelado
+        job.update(status='error',
+                   error=('Cancelado en el panel' if est == 'cancelado' else
+                          item.get('resultado') or 'Error (mira el registro en el panel)'))
+    return job
+
+def _panel_jobs():
+    """Trabajos del panel para /api/jobs: los de la tele y también los de la web."""
+    out = []
+    if PANEL is None:
+        return out
+    linked = set()
+    for j in list(JOBS.values()):
+        if j.get('cola_id'):
+            linked.add(j['cola_id'])
+            item = PANEL.cola_yt.buscar(j['cola_id'])
+            if item is None:
+                if j.get('status') not in ('hecho', 'error'):
+                    j.update(status='error', error='Quitado de la cola en el panel')
+            else:
+                _yt_state(item, j)
+    for item in list(PANEL.cola_yt.items)[-30:]:
+        if item['id'] in linked:
+            continue
+        job = {'id': 'yt-' + item['id'], 'url': item.get('url'), 'title': item.get('titulo') or item.get('url'),
+               'status': 'en cola', 'progress': 0, 'type': 'video', 'origin': item.get('origen') or 'web',
+               'audio': bool(item.get('audio')), '_folder': item.get('carpeta')}
+        out.append(_yt_state(item, job))
+    out += _rd_jobs()
+    return out
 
 JOB_KINDS = {
-    'youtube': ('YouTube', 'Disco del router · Videos/Youtube/<canal>/Season 01'),
-    'rd-pelis': ('Películas RD', '//192.168.8.113/Pelis'),
-    'rd-series': ('Series RD', '//192.168.8.113/Series'),
-    'rd-otra': ('Real-Debrid (otra)', 'Carpeta otra configurada'),
-    'spotify': ('Canciones Spotify', '//192.168.8.113/Musica/<álbum>'),
+    'youtube': ('YouTube', 'Disco del router · Videos/Youtube/<canal>'),
+    'rd-pelis': ('Películas RD', 'Disco Pelis del Mint'),
+    'rd-series': ('Series RD', 'Disco Series del Mint'),
+    'rd-otra': ('Real-Debrid (otra)', 'Carpeta «Otra» del panel'),
+    'spotify': ('Canciones Spotify', 'Música del Mint/<artista>/<álbum>'),
     'podcast': ('Podcasts', 'Disco del router · Musica/Podcasts/<podcast>'),
 }
 def job_kind(j):
@@ -456,21 +665,27 @@ def job_kind(j):
         return t
     return 'youtube'
 def job_folder(j, conf):
+    if j.get('_folder'):
+        return j['_folder']
     kind = job_kind(j)
     if kind == 'youtube':
-        return (detect_base(conf) or 'Videos/Youtube/') + '<canal>/Season 01'
+        return (tv_dir('musica_youtube') if j.get('audio') else tv_dir('videos')) + '/<canal>'
     if kind.startswith('rd-'):
         key = kind[3:]
-        return conf.get('rd_' + key) or JOB_KINDS[kind][1]
+        return (_ajustes().get('realdebrid') or {}).get(key) or JOB_KINDS[kind][1]
     if kind == 'spotify':
-        return (conf.get('spotify_dest') or '//192.168.8.113/Musica') + '/<álbum>'
-    return 'Musica/Podcasts/<podcast> (disco del router)'
+        return sp_conf()['dest'] + '/<artista>/<álbum>'
+    return tv_dir('podcasts') + '/<podcast>'
 @app.route('/api/jobs')
 def jobs():
     conf = load_conf()
     out = []
-    for j in list(JOBS.values())[-40:]:
-        d = {k: v for k, v in j.items() if k != 'link'}
+    try:
+        extra = _panel_jobs()
+    except Exception:
+        extra = []
+    for j in list(JOBS.values())[-40:] + extra:
+        d = {k: v for k, v in j.items() if k not in ('link', 'cola_id', '_folder')}
         d['kind'] = job_kind(j)
         d['kind_label'] = JOB_KINDS.get(d['kind'], (d['kind'], ''))[0]
         d['folder'] = job_folder(j, conf)
@@ -483,256 +698,57 @@ def jobs():
 
 @app.route('/api/config', methods=['GET','POST'])
 def config():
-    if request.method == 'POST':
-        c = load_conf(); body = request.get_json(force=True, silent=True) or request.form
-        for k in ('user','password','base','music_base'):
-            if body.get(k) is not None: c[k] = normalize_base(body[k]) if k in ('base','music_base') else body[k]
-        save_conf(c)
+    # Ya no hay nada que configurar aquí: las carpetas son las del Mint
+    # (sección "tv" de ajustes.json) y las claves se meten en el panel.
     c = load_conf()
-    base = detect_base(c) if c.get('user') else None
-    return jsonify({'user': c.get('user',''), 'base': c.get('base',''),
-                    'detected_base': base, 'music_base': c.get('music_base',''), 'configured': bool(c.get('user'))})
+    base = detect_base(c)
+    return jsonify({'user': '', 'base': c['base'], 'detected_base': base,
+                    'music_base': c['music_base'], 'configured': bool(base),
+                    'carpetas': {k: tv_dir(k) for k in TV_DIRS}, 'panel': PANEL_URL})
 
 @app.route('/')
 def index():
     c = load_conf()
-    base = detect_base(c) if c.get('user') else None
-    estado = ('Disco configurado · ' + str(base)) if base else 'Disco sin configurar o sin acceso'
+    base = detect_base(c)
+    estado = (f'✔ Vídeos en {tv_dir("videos")}' if base else '✖ ' + NO_DISK)
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Descargar YouTube</title>
-<link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/icon.svg">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Descargar YouTube">
-<meta name="theme-color" content="#111827">
+<title>Descargador de la tele</title>
+<link rel="icon" href="/icon.svg">
 <style>
 *{{box-sizing:border-box}} body{{font-family:system-ui,sans-serif;margin:0;background:#0b1220;color:#f3f4f6}}
-main{{max-width:640px;margin:0 auto;padding:20px 16px 48px}}
+main{{max-width:640px;margin:0 auto;padding:20px 16px 48px}} a{{color:#93c5fd}}
 h1{{font-size:24px;margin:8px 0}} h2{{font-size:18px;margin:28px 0 10px}}
 .card{{background:#151f33;border-radius:14px;padding:16px;margin:12px 0}}
-input,select,button{{width:100%;padding:14px;font-size:17px;border-radius:10px;border:1px solid #334155;margin:6px 0;background:#0f172a;color:#f3f4f6}}
-button{{background:#dc2626;border:0;font-weight:700}} button.sec{{background:#334155}}
-label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
-.job{{padding:10px 0;border-bottom:1px solid #263449}} .bar{{height:8px;background:#263449;border-radius:4px;overflow:hidden}}
-.bar i{{display:block;height:100%;background:#22c55e}} details summary{{cursor:pointer;padding:8px 0;font-weight:600}}
+button{{width:100%;padding:14px;font-size:17px;border-radius:10px;border:0;margin:6px 0;background:#334155;color:#f3f4f6;font-weight:700}}
+.muted{{color:#94a3b8;font-size:14px}} .job{{padding:10px 0;border-bottom:1px solid #263449}}
 </style></head><body><main>
-<h1>⬇ Descargar YouTube</h1>
+<h1>📺 Descargador de la tele</h1>
+<p class="muted">Lo que pide la app «Música y Radio» del Apple TV. Las descargas, el token de
+Real-Debrid, las carpetas y el historial están en el <a href="{PANEL_URL}">panel de descargas del Mint</a>.</p>
 <p class="muted">{estado}</p>
-<div class="card">
-<label>Enlace de vídeo o playlist</label>
-<input id="url" type="url" inputmode="url" placeholder="Pega aquí el enlace de YouTube">
-<label>Calidad</label>
-<select id="quality"><option value="720">720p</option><option value="1080" selected>1080p</option><option value="best">Mejor</option></select>
-<label>Tipo</label>
-<select id="kind"><option value="video">Vídeo al disco</option><option value="audio">Solo audio MP3</option></select>
-<button id="go">Descargar</button>
-<p id="msg" class="muted"></p>
-<p class="muted">Consejo: en el móvil, menú ⋮ → «Añadir a pantalla de inicio» y queda como una app.</p>
-</div>
 <h2>Trabajos</h2><div class="card" id="jobs"><p class="muted">Cargando…</p></div>
-<h2>Música Spotify</h2>
-<div class="card">
-<input id="spq" placeholder="Nombre del artista">
-<button class="sec" id="spsearch">Buscar artista</button>
-<p id="spmsg" class="muted"></p>
-<div id="spartists"></div>
-<div id="spalbums"></div>
-<button id="spgo" style="display:none">⬇ Descargar álbumes marcados</button>
-</div>
-<details class="card"><summary>Configuración Spotify</summary>
-<form id="spf" method="post" action="javascript:void(0)">
-<p><input name="dest" placeholder="Carpeta de música SMB"></p>
-<p><input name="client_id" placeholder="Spotify Client ID (opcional)"></p>
-<p><input name="client_secret" type="password" placeholder="Spotify Client Secret (opcional, vacío = conservar)"></p>
-<p class="muted">Sin credenciales usa la web pública. Las credenciales SMB son las de Real-Debrid.</p>
-<button class="sec">Guardar Spotify</button></form></details>
-<h2>Real-Debrid</h2>
-<div class="card">
-<p id="rdstatus" class="muted">Comprobando…</p>
-<input id="rdq" placeholder="Buscar en tus torrents">
-<button class="sec" id="rdsearch">Buscar / actualizar</button>
-<label>Destino</label>
-<select id="rddest"><option value="pelis">Películas</option><option value="series">Series</option><option value="otra">Otra</option></select>
-<label><input type="checkbox" id="rdplex" checked style="width:auto"> Renombrar para Plex</label><br>
-<label><input type="checkbox" id="rdident" checked style="width:auto"> Identificar película (pregunta si hay dudas)</label>
-<p id="rdmsg" class="muted"></p>
-<div id="rdlist"></div>
-<div id="rdchoice"></div>
-</div>
-<details class="card"><summary>Configuración Real-Debrid</summary>
-<form id="rdf" method="post" action="javascript:void(0)">
-<p><input name="token" type="password" placeholder="API token de Real-Debrid (vacío = conservar)"></p>
-<p class="muted">Token en real-debrid.com/apitoken</p>
-<p><input name="tmdb_key" type="password" placeholder="Clave TMDB opcional (vacío = conservar)"></p>
-<p><input name="pelis" placeholder="Películas SMB"></p>
-<p><input name="series" placeholder="Series SMB"></p>
-<p><input name="otra" placeholder="Otra carpeta SMB o local (opcional)"></p>
-<p><input name="smb_user" placeholder="Usuario SMB de 192.168.8.113"></p>
-<p><input name="smb_password" type="password" placeholder="Contraseña SMB (vacío = conservar)"></p>
-<label>Descargas simultáneas</label>
-<select name="simultaneas"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
-<button class="sec">Guardar Real-Debrid</button></form></details>
-<details class="card"><summary>Configuración del disco del router</summary>
-<form id="f" method="post" action="javascript:void(0)">
-<p><input name="user" placeholder="Usuario del disco" value="{c.get('user','')}"></p>
-<p><input name="password" type="password" placeholder="Contraseña del disco"></p>
-<p><input name="base" placeholder="Ruta WebDAV vídeos (vacío = detectar)" value="{c.get('base','')}"></p>
-<p><input name="music_base" placeholder="Ruta WebDAV música MP3 (vacío = automática)" value="{c.get('music_base','')}"></p>
-<button class="sec">Guardar configuración</button></form></details>
-<h2>Estado yt-dlp / spotDL</h2><div class="card" id="ytdlp"><p class="muted">Comprobando…</p></div>
-<h2>Actualizar el descargador</h2><div class="card"><p class="muted" id="suinfo">Se actualiza solo al abrir la app en la tele (pasando los tests antes).</p>
-<button class="sec" id="subtn">Buscar actualización ahora</button><pre id="sulog" class="muted" style="white-space:pre-wrap"></pre></div>
+<h2>Actualización desde GitHub</h2><div class="card"><div id="upd" class="muted">…</div>
+<button id="updgo">Buscar actualización ahora</button></div>
 <h2>Errores de la app</h2><div class="card" id="clientlog"><p class="muted">Cargando…</p></div>
 <script>
 const $=id=>document.getElementById(id);
-$('go').onclick=async()=>{{
-  const url=$('url').value.trim(); if(!url){{$('msg').textContent='Pega primero un enlace.';return;}}
-  $('msg').textContent='Encolando…';
-  const r=await fetch('/api/download',{{method:'POST',headers:{{'Content-Type':'application/json'}},
-    body:JSON.stringify({{url:url,quality:$('quality').value,audio:$('kind').value==='audio',title:url}})}});
-  const j=await r.json();
-  $('msg').textContent=j.error?('Error: '+j.error):'En cola. Se verá abajo el progreso.';
-  if(!j.error)$('url').value=''; loadJobs();
-}};
-async function loadJobs(){{
-  try{{
-    const jobs=(await (await fetch('/api/jobs')).json()).slice(-30).reverse();
-    const order=['youtube','rd-pelis','rd-series','spotify','podcast','rd-otra'];
-    let html='';
-    for(const kind of order){{
-      const group=jobs.filter(j=>(j.kind||'youtube')===kind);
-      if(!group.length)continue;
-      html+='<h3>'+escapeHtml(group[0].kind_label||kind)+'</h3>'
-        +'<p class="muted">📁 '+escapeHtml(group[0].folder||'')+'</p>'
-        +group.map(j=>
-        '<div class="job"><b>'+escapeHtml(j.title||j.url||'')+'</b><br><span class="muted">'
-        +escapeHtml(j.status||'')+' '+(j.progress||0)+'%'
-        +(j.total?(' · '+(j.done||0)+' de '+j.total):'')
-        +(j.file?(' · 📁 '+escapeHtml(j.file)):'')
-         +(j.error?(' · '+escapeHtml(j.error)):'')
-        +(j.ytdlp_hint?('<br>⚠ '+escapeHtml(j.ytdlp_hint)):'')+'</span>'
-        +'<div class="bar"><i style="width:'+(j.progress||0)+'%"></i></div></div>').join('');
-    }}
-    $('jobs').innerHTML=html||'<p class="muted">Ningún trabajo todavía.</p>';
-  }}catch(e){{$('jobs').innerHTML='<p class="muted">No responde el descargador.</p>';}}
-}}
-function escapeHtml(s){{return String(s).replace(/[&<>"']/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));}}
-document.getElementById('f').onsubmit=async e=>{{e.preventDefault();
-  const d=Object.fromEntries(new FormData(e.target));
-  await fetch('/api/config',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}});
-  location.reload();}};
-loadJobs(); setInterval(loadJobs,3000);
-async function loadSU(){{try{{const j=await (await fetch('/api/self-update')).json();
-  $('suinfo').textContent=(j.deployed?'Versión instalada: '+j.deployed+'. ':'')+(j.requested?'Comprobando… (tarda 1-2 min; si se actualiza, la página se reinicia)':'Se actualiza solo al abrir la app en la tele (pasando los tests antes).');
-  $('sulog').textContent=(j.log||[]).join('\\n');}}catch(e){{}}}}
-$('subtn').onclick=async()=>{{await fetch('/api/self-update',{{method:'POST'}});loadSU();}};
-loadSU(); setInterval(loadSU,10000);
-let rdPending=null;
-function humanBytes(n){{if(!n&&n!==0)return '?';const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){{n/=1024;i++;}}return n.toFixed(i?2:0)+' '+u[i];}}
-async function loadRDStatus(){{
-  try{{const r=await fetch('/api/rd/status');const j=await r.json();
-    $('rdstatus').textContent=j.error?j.error:('👤 '+j.username+' · '+j.type+' · caduca '+j.expiration+(j.premium_days!=null?(' ('+j.premium_days+' días)'):''));}}
-  catch(e){{$('rdstatus').textContent='No responde el descargador.';}}
-  try{{const c=await (await fetch('/api/rd/config')).json();const f=document.getElementById('rdf');
-    f.pelis.value=c.pelis||'';f.series.value=c.series||'';f.otra.value=c.otra||'';f.smb_user.value=c.smb_user||'';
-    f.simultaneas.value=String(c.simultaneas||2);$('rdplex').checked=!!c.plex;$('rdident').checked=!!c.identificar;}}catch(e){{}}
-}}
-async function loadRDTorrents(){{
-  $('rdmsg').textContent='Cargando torrents…';
-  const q=encodeURIComponent($('rdq').value.trim());
-  const r=await fetch('/api/rd/torrents?q='+q);const j=await r.json();
-  if(j.error){{$('rdmsg').textContent=j.error;$('rdlist').innerHTML='';return;}}
-  $('rdmsg').textContent=j.length+' torrents';
-  $('rdlist').innerHTML=j.slice(0,100).map(t=>'<div class="job"><b>'+escapeHtml(t.filename)+'</b><br><span class="muted">'
-    +humanBytes(t.bytes)+' · '+(t.status==='downloaded'?'listo':escapeHtml(t.status||''))+' · '+t.links+' enlaces</span>'
-    +(t.status==='downloaded'?'<br><button class="sec" data-id="'+escapeHtml(t.id)+'" onclick="rdDownload(this.dataset.id)">⬇ Descargar</button>':'')
-    +'</div>').join('')+(j.length>100?'<p class="muted">Se muestran 100; busca para afinar.</p>':'');
-}}
-async function rdDownload(tid,movie,skip){{
-  const body={{torrent_id:tid,destination:$('rddest').value,plex:$('rdplex').checked,identificar:$('rdident').checked}};
-  if(movie)body.movie=movie; if(skip)body.skip_identify=true;
-  $('rdmsg').textContent='Encolando…';
-  const r=await fetch('/api/rd/download',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(body)}});
-  const j=await r.json();
-  if(r.status===409&&j.needs_choice){{
-    rdPending=tid;
-    $('rdchoice').innerHTML='<p><b>¿Qué película es?</b></p>'+j.candidates.slice(0,10).map((c,i)=>
-      '<div class="job"><b>'+escapeHtml(c.title)+'</b> <span class="muted">'+(c.year||'')+' · '+escapeHtml(c.original_title||'')+'</span><br>'
-      +'<button class="sec" onclick="rdChoose('+i+')">Usar esta</button></div>').join('')
-      +'<button class="sec" onclick="rdDownload(rdPending,null,true)">Descargar sin identificar</button>';
-    window.rdCandidates=j.candidates; $('rdmsg').textContent=j.error; return;
-  }}
-  $('rdchoice').innerHTML='';
-  $('rdmsg').textContent=j.error?('Error: '+j.error):('En cola: '+j.jobs.length+' archivo(s)'+(j.movie?(' · '+j.movie.title+' ('+(j.movie.year||'')+')'):''));
-  loadJobs();
-}}
-function rdChoose(i){{rdDownload(rdPending,window.rdCandidates[i],false);}}
-document.getElementById('rdsearch').onclick=loadRDTorrents;
-document.getElementById('rdf').onsubmit=async e=>{{e.preventDefault();
-  const d=Object.fromEntries(new FormData(e.target));d.simultaneas=parseInt(d.simultaneas);
-  await fetch('/api/rd/config',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}});
-  $('rdmsg').textContent='Configuración guardada.';loadRDStatus();}};
-loadRDStatus();
-let spAlbums=[];
-async function loadSPConfig(){{
-  try{{const c=await (await fetch('/api/spotify/config')).json();
-    document.getElementById('spf').dest.value=c.dest||'';}}catch(e){{}}
-}}
-document.getElementById('spsearch').onclick=async()=>{{
-  const q=$('spq').value.trim(); if(!q)return;
-  $('spmsg').textContent='Buscando artista… (puede tardar unos segundos)';
-  const r=await fetch('/api/spotify/search?q='+encodeURIComponent(q));const j=await r.json();
-  if(j.error){{$('spmsg').textContent=j.error;return;}}
-  $('spmsg').textContent=j.length?'Elige el artista:':'Sin resultados';
-  $('spartists').innerHTML=j.map(a=>'<div class="job"><button class="sec" data-id="'+escapeHtml(a.id)+'" data-name="'+escapeHtml(a.name)+'" onclick="spLoadAlbums(this.dataset.id,this.dataset.name)">'+escapeHtml(a.name)+'</button></div>').join('');
-}};
-async function spLoadAlbums(id,name){{
-  $('spmsg').textContent='Leyendo discografía de '+name+'…';
-  const r=await fetch('/api/spotify/artist/'+id+'/albums');const j=await r.json();
-  if(j.error){{$('spmsg').textContent=j.error;return;}}
-  spAlbums=j;
-  $('spmsg').textContent=j.length+' álbumes (sin lanzamientos de menos de 3 pistas)';
-  $('spalbums').innerHTML=j.map((a,i)=>'<div class="job"><label><input type="checkbox" class="spalb" value="'+i+'" style="width:auto"> <b>'+escapeHtml(a.name)+'</b> <span class="muted">'+(a.year||'')+' · '+(a.tracks!=null?a.tracks+' pistas':'')+'</span></label></div>').join('');
-  $('spgo').style.display=j.length?'block':'none';
-}}
-document.getElementById('spgo').onclick=async()=>{{
-  const sel=[...document.querySelectorAll('.spalb:checked')].map(c=>spAlbums[parseInt(c.value)]);
-  if(!sel.length){{$('spmsg').textContent='Marca algún álbum.';return;}}
-  const r=await fetch('/api/spotify/download',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{albums:sel}})}});
-  const j=await r.json();
-  $('spmsg').textContent=j.error?('Error: '+j.error):'En cola. Se verá en Trabajos.';
-  loadJobs();
-}};
-document.getElementById('spf').onsubmit=async e=>{{e.preventDefault();
-  const d=Object.fromEntries(new FormData(e.target));
-  await fetch('/api/spotify/config',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}});
-  $('spmsg').textContent='Configuración guardada.';}};
-loadSPConfig();
-async function loadReliability(){{
-  try{{const s=await (await fetch('/api/ytdlp/status')).json();const y=s.yt_dlp||{{}};const sp=s.spotdl||{{}};
-    $('ytdlp').innerHTML='<div class="job"><b>yt-dlp '+escapeHtml(y.installed||'?')+'</b> <span class="muted">'
-    +(y.update_available?('· hay actualización a '+escapeHtml(y.latest||'')):'· al día según la última comprobación')
-    +'<br>Última comprobación: '+escapeHtml(y.last_check||'todavía ninguna')
-    +(y.last_update?('<br>Última actualización: '+escapeHtml(y.last_update)+(y.previous_version?(' (antes '+escapeHtml(y.previous_version)+')'):'')):'')
-    +(y.message?('<br>'+escapeHtml(y.message)):'')
-    +(y.pending_restart?'<br>⚠ Actualizado: reiniciará cuando no haya trabajos en marcha.':'')
-    +'<br>spotDL '+escapeHtml(sp.installed||'?')+(sp.update_available?(' · hay '+escapeHtml(sp.latest||'')+' (no se actualiza solo: se revisa al reconstruir la imagen)'):' · al día según la última comprobación')
-    +'</span><br><button class="sec" id="ytdlpcheck">Comprobar actualización ahora</button></div>';
-    $('ytdlpcheck').onclick=async()=>{{ $('ytdlpcheck').textContent='Comprobando… (si actualiza, puede tardar)';
-      try{{await fetch('/api/ytdlp/check',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:'{{}}'}});}}catch(e){{}}
-      loadReliability(); }};
-  }}catch(e){{$('ytdlp').innerHTML='<p class="muted">No responde el descargador.</p>';}}
+function esc(s){{return String(s==null?'':s).replace(/[&<>"']/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));}}
+async function load(){{
+  try{{const j=await (await fetch('/api/jobs')).json();
+    $('jobs').innerHTML=j.length?j.slice().reverse().map(x=>'<div class="job"><b>'+esc(x.title||x.url||'')+'</b><br><span class="muted">'
+      +esc(x.kind_label)+' · '+esc(x.status)+' '+(x.progress||0)+'%'+(x.error?' · '+esc(x.error):'')+'</span></div>').join('')
+      :'<p class="muted">Nada en marcha.</p>';}}catch(e){{$('jobs').innerHTML='<p class="muted">No responde.</p>';}}
+  try{{const u=await (await fetch('/api/self-update')).json();
+    $('upd').innerHTML='Versión instalada: '+esc(u.deployed||'?')+'<br>'+(u.log||[]).map(esc).join('<br>');}}catch(e){{}}
   try{{const d=await (await fetch('/api/client-log?limit=20')).json();const rows=d.entries||[];
-    $('clientlog').innerHTML=rows.length?rows.map(e=>'<div class="job"><b>'+escapeHtml(e.level||'error')+'</b> <span class="muted">'
-      +escapeHtml(e.received_at||e.ts||'')+' · '+escapeHtml(e.tab||'sin pestaña')
-      +(e.app_version?(' · app '+escapeHtml(e.app_version)):'')+'</span><br>'+escapeHtml(e.message||'')+'</div>').join('')
-      :'<p class="muted">Sin errores registrados de la app.</p>';
-  }}catch(e){{$('clientlog').innerHTML='<p class="muted">No se pudo leer el registro.</p>';}}
+    $('clientlog').innerHTML=rows.length?rows.map(e=>'<div class="job"><b>'+esc(e.level||'error')+'</b> <span class="muted">'
+      +esc(e.received_at||e.ts||'')+' · '+esc(e.tab||'sin pestaña')+(e.app_version?(' · app '+esc(e.app_version)):'')
+      +'</span><br>'+esc(e.message||'')+'</div>').join(''):'<p class="muted">Sin errores registrados de la app.</p>';}}catch(e){{}}
 }}
-loadReliability(); setInterval(loadReliability,60000);
-
-
+$('updgo').addEventListener('click',async()=>{{$('upd').textContent='Buscando…';
+  try{{await fetch('/api/self-update',{{method:'POST'}});}}catch(e){{}} setTimeout(load,3000);}});
+load(); setInterval(load,5000);
 </script></main></body></html>"""
 
 
@@ -775,11 +791,11 @@ def diskstats():
     conf = load_conf()
     if not conf.get('user'):
         return jsonify({'configured': False,
-                        'error': 'Falta configurar el disco: abre http://192.168.8.165:8090 y mete usuario y contraseña del disco del router.'})
+                        'error': NO_DISK})
     base = detect_base(conf)
     if not base:
         return jsonify({'configured': True, 'base': None,
-                        'error': 'No se encuentra la carpeta Videos/Youtube en el disco. Revisa credenciales y ruta.'})
+                        'error': NO_DISK})
     result = {'configured': True, 'base': base, 'free_bytes': None,
               'used_bytes': None, 'total_bytes': None,
               'videos_bytes': 0, 'videos_files': 0, 'truncated': False}
@@ -848,7 +864,6 @@ VIDEO_EXTS = {'.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'}
 ASSOC_SUFFIXES = ['.jpg', '.jpeg', '.png', '.webp', '.txt', '.nfo',
                   '.es.srt', '.en.srt', '.srt', '.es.vtt', '.en.vtt', '.vtt',
                   '.description']
-NO_DISK = 'Falta configurar el disco: abre http://192.168.8.165:8090 y mete usuario y contraseña del disco del router.'
 
 def _disk_or_error():
     conf = load_conf()
@@ -857,7 +872,7 @@ def _disk_or_error():
     base = detect_base(conf)
     if not base:
         return None, None, (jsonify({'configured': True, 'base': None,
-            'error': 'No se encuentra la carpeta Videos/Youtube en el disco. Revisa credenciales y ruta en http://192.168.8.165:8090'}), 400)
+            'error': NO_DISK}), 400)
     if not base.endswith('/'): base += '/'
     return conf, base, None
 
@@ -1020,19 +1035,25 @@ def _remux_worker(key, conf, base, rel, size, final):
     try:
         cleanup_remux_cache(keep=final)
         free = shutil.disk_usage(d).free
-        if size and not disk_has_room(d, size * 2.2):
+        need = (size or 0) * (1.1 if local_file(base, rel) else 2.2)
+        if size and not disk_has_room(d, need):
             raise RuntimeError(
                 f'Sin espacio en la caché del servicio para convertir este vídeo '
-                f'({free // 1024**2} MB libres, hacen falta ~{int(size * 2.2) // 1024**2} MB).')
-        with dav_request('GET', _dav_url(base, rel), conf) as upstream, open(src, 'wb') as fh:
-            while True:
-                chunk = upstream.read(1048576)
-                if not chunk: break
-                fh.write(chunk)
-        got = os.path.getsize(src)
-        if size and got != size:
-            raise RuntimeError(f'Descarga del disco incompleta ({got} de {size} bytes).')
-        ok, err = _ffmpeg_remux(src, part)
+                f'({free // 1024**2} MB libres, hacen falta ~{int(need) // 1024**2} MB).')
+        local = local_file(base, rel)
+        if local and os.path.isfile(local):
+            src_in = local  # el MKV está en el Mint: ffmpeg lo lee directamente
+        else:
+            with dav_request('GET', _dav_url(base, rel), conf) as upstream, open(src, 'wb') as fh:
+                while True:
+                    chunk = upstream.read(1048576)
+                    if not chunk: break
+                    fh.write(chunk)
+            got = os.path.getsize(src)
+            if size and got != size:
+                raise RuntimeError(f'Descarga del disco incompleta ({got} de {size} bytes).')
+            src_in = src
+        ok, err = _ffmpeg_remux(src_in, part)
         if not ok:
             raise RuntimeError(err)
         os.replace(part, final)
@@ -1093,65 +1114,43 @@ def _tcp_ok(host, port, timeout=3):
     except Exception as ex:
         return False, int((time.time() - t0) * 1000), f'{type(ex).__name__}: {ex}'[:200]
 
-def _health_router():
+def _check_dir(path, writable=False):
     t0 = time.time()
-    conf = load_conf()
-    if not conf.get('user'):
-        return {'ok': False, 'configured': False, 'latency_ms': 0,
-                'error': 'Disco del router sin configurar en la página del servicio.'}
-    bases = [conf['base']] if conf.get('base') else [
-        'http://192.168.8.1:6008/disk1_part1/Videos/Youtube/',
-        'http://192.168.8.1:6008/disk2_part1/Videos/Youtube/']
-    last = None
-    for base in bases:
+    out = {'ok': False, 'path': path, 'latency_ms': 0, 'error': None,
+           'free_bytes': None, 'used_bytes': None}
+    problem = _sin_montar(path)
+    if not problem and not os.path.isdir(path):
+        problem = 'la carpeta no existe'
+    if not problem and writable and not os.access(path, os.W_OK):
+        problem = 'no se puede escribir'
+    if not problem:
         try:
-            req = urllib.request.Request(
-                base, method='PROPFIND',
-                data=(b'<?xml version="1.0"?><propfind xmlns="DAV:"><prop>'
-                      b'<quota-available-bytes/><quota-used-bytes/>'
-                      b'</prop></propfind>'),
-                headers={'Depth': '0', 'Content-Type': 'application/xml',
-                         'Authorization': 'Basic ' + base64.b64encode(
-                             f"{conf['user']}:{conf.get('password','')}".encode()).decode()})
-            with urllib.request.urlopen(req, timeout=4) as r:
-                xml = r.read().decode('utf-8', 'ignore')
-            out = {'ok': True, 'configured': True, 'base': base,
-                   'latency_ms': int((time.time() - t0) * 1000), 'error': None,
-                   'free_bytes': None, 'used_bytes': None}
-            free = re.search(r'quota-available-bytes[^>]*>(\d+)<', xml, re.I)
-            used = re.search(r'quota-used-bytes[^>]*>(\d+)<', xml, re.I)
-            if free: out['free_bytes'] = int(free.group(1))
-            if used: out['used_bytes'] = int(used.group(1))
-            return out
-        except Exception as ex:
-            last = ex
-    return {'ok': False, 'configured': True, 'base': bases[0],
-            'latency_ms': int((time.time() - t0) * 1000),
-            'error': f'WebDAV no responde: {type(last).__name__}: {last}'[:200]}
+            du = shutil.disk_usage(path)
+            out['free_bytes'], out['used_bytes'] = du.free, du.total - du.free
+            os.listdir(path)
+        except OSError as ex:
+            problem = ex.strerror or str(ex)
+    out['latency_ms'] = int((time.time() - t0) * 1000)
+    out['ok'] = not problem
+    out['error'] = f'{path}: {problem}' if problem else None
+    return out
+
+def _health_router():
+    """Disco del router, montado en el Mint (antes se miraba por WebDAV)."""
+    out = _check_dir(tv_dir('videos'), writable=True)
+    out.update(configured=True, base=local_url(tv_dir('videos')))
+    return out
 
 def _health_media_pc():
-    host = os.environ.get('MEDIA_PC_HOST', '192.168.8.113')
-    ok, ms, err = _tcp_ok(host, 445, timeout=3)
-    out = {'ok': ok, 'host': host, 'port': 445, 'latency_ms': ms,
-           'smb_checked': False, 'error': err}
-    if not ok:
-        out['error'] = f'Puerto SMB 445 no alcanzable: {err}'
-        return out
+    """Discos del Mint (Pelis, Series y Música): ahora son locales, sin SMB."""
+    t0 = time.time()
     rd = rd_conf()
-    if rd.get('smb_user'):
-        out['smb_checked'] = True
-        try:
-            r = rd_smb_cmd(f'//{host}/Pelis', rd, 'ls', timeout=8)
-            text = (r.stdout or '') + (r.stderr or '')
-            if r.returncode != 0 or 'NT_STATUS' in text:
-                out['ok'] = False
-                out['error'] = 'SMB responde pero el acceso a Pelis falló (credenciales o share).'
-        except Exception as ex:
-            out['ok'] = False
-            out['error'] = f'SMB falló: {type(ex).__name__}'[:200]
-    else:
-        out['note'] = 'Solo TCP 445: sin credenciales SMB guardadas no se prueba el acceso.'
-    return out
+    folders = {'pelis': rd.get('pelis'), 'series': rd.get('series'), 'musica': sp_conf()['dest']}
+    checks = {k: _check_dir(v, writable=True) for k, v in folders.items() if v}
+    bad = [c['error'] for c in checks.values() if not c['ok']]
+    return {'ok': not bad, 'host': 'local', 'latency_ms': int((time.time() - t0) * 1000),
+            'smb_checked': False, 'folders': {k: v['ok'] for k, v in checks.items()},
+            'error': '; '.join(bad)[:300] if bad else None}
 
 def _health_atvloadly():
     t0 = time.time()
@@ -1283,6 +1282,15 @@ def api_videos_stream():
         return resp
     if prepare:
         return jsonify({'status': 'ready', 'path': rel, 'remux': False})
+    local = local_file(base, rel)
+    if local:
+        if not os.path.isfile(local):
+            return jsonify({'error': 'El vídeo no está en el disco.'}), 404
+        resp = send_file(local, mimetype=STREAM_TYPES.get(os.path.splitext(rel)[1].lower(),
+                                                          'application/octet-stream'),
+                         conditional=True)
+        resp.headers['Accept-Ranges'] = 'bytes'
+        return resp
     headers = {}
     rng = request.headers.get('Range')
     if rng: headers['Range'] = rng
@@ -1809,7 +1817,7 @@ def room_left(path):
     room = disk_free(path) - MIN_FREE_BYTES
     if room <= 0:
         raise RuntimeError('Disco del servicio casi lleno: descarga cancelada '
-                           'para no llenarlo (mira la caché en dockge)')
+                           'para no llenarlo (mira el espacio libre del Mint)')
     return room
 
 def _newest_mtime(path):
@@ -2191,19 +2199,13 @@ def run_podcast_job(job_id, url, title, podcast, artwork):
     job = JOBS[job_id]
     conf = load_conf()
     if not conf.get('user'):
-        job.update(status='error', error='Falta configurar el disco: abre http://192.168.8.165:8090 y mete usuario y contraseña del disco del router.')
+        job.update(status='error', error=NO_DISK)
         return
     base = detect_base(conf)
     if not base:
-        job.update(status='error', error='No se encuentra la carpeta de vídeos en el disco. Revisa credenciales y ruta en http://192.168.8.165:8090')
+        job.update(status='error', error=NO_DISK)
         return
-    # Musica/Podcasts junto a Musica/YouTube
-    music = conf.get('music_base') or base.replace('Videos/Youtube', 'Musica/YouTube')
-    if not music.endswith('/'):
-        music += '/'
-    pod_base = music.replace('Musica/YouTube/', 'Musica/Podcasts/')
-    if 'Musica/Podcasts' not in pod_base:
-        pod_base = base.replace('Videos/Youtube/', 'Musica/Podcasts/')
+    pod_base = local_url(tv_dir('podcasts'))
     try:
         job['status'] = 'descargando'
         tmp = f'/tmp/pod-{job_id}'
@@ -2255,11 +2257,14 @@ def run_podcast_job(job_id, url, title, podcast, artwork):
             data = fh.read()
         dav_request('PUT', chan_url + urllib.parse.quote(name), conf, data=data)
         job.update(status='hecho', progress=100,
-                   file=f'Musica/Podcasts/{channel}/{name}')
+                   file=f'{channel}/{name}')
     except Exception as ex:
         job.update(status='error', error=str(ex)[:300])
     finally:
         shutil.rmtree(f'/tmp/pod-{job_id}', ignore_errors=True)
+        if job.get('status') in ('hecho', 'error'):
+            _historial('Podcast', f"{podcast} · {title}", job.get('error') or job.get('file') or '',
+                       'error' if job['status'] == 'error' else 'ok')
 
 @app.route('/api/podcast/download', methods=['POST'])
 def podcast_download():
@@ -2277,123 +2282,19 @@ def podcast_download():
                      daemon=True).start()
     return jsonify(JOBS[job_id])
 
-# --- Real-Debrid: descargador como el programa de PC de Eduardo ---
-import difflib, shutil, string
-from xml.sax.saxutils import escape as _xml_escape
+# --- Real-Debrid: lo hace el panel ------------------------------------------
+# Token, clave de TMDB, carpetas y cola son los del panel (pestaña Real-Debrid).
+# Estas rutas solo traducen lo que pide la app al gestor del panel (GestorRD).
+RD_NO_TOKEN = ('Falta el token de Real-Debrid: mételo en el panel del Mint '
+               f'({PANEL_URL} → Real-Debrid → Cuenta).')
+RD_NO_PANEL = 'El panel de descargas no está conectado.'
+RD_MEDIA_EXT = ('.mkv', '.mp4', '.avi', '.m4v', '.mov', '.wmv', '.ts', '.iso',
+                '.srt', '.ass', '.ssa', '.sub', '.idx', '.vtt')
+RD_STATES = {'queued': 'en cola', 'running': 'descargando', 'done': 'hecho',
+             'error': 'error', 'paused': 'pausado'}
 
-RD_API = 'https://api.real-debrid.com/rest/1.0'
-RD_UA = 'RDDownloader/1.0'
-RD_NO_TOKEN = 'Falta el token de Real-Debrid: mételo en http://192.168.8.165:8090 (sección Real-Debrid).'
-RD_VIDEO_EXT = ('.mkv', '.mp4', '.avi', '.m4v', '.mov', '.wmv', '.ts', '.iso')
-RD_SUB_EXT = ('.srt', '.ass', '.ssa', '.sub', '.idx', '.vtt')
-RD_MEDIA_EXT = RD_VIDEO_EXT + RD_SUB_EXT
-RD_LANGS = {'es','spa','esp','en','eng','fr','fre','fra','it','ita','de','ger','deu','pt','por','ca','cat','lat','ja','jpn'}
-RD_JUNK_RE = re.compile(r'(?i)(?<![a-z0-9])(?:2160p|1080[pi]|720p|576p|480p|4k|uhd|hdr(?:10)?|bluray|blu-ray|bdrip|brrip|bdremux|remux|web-?dl|web-?rip|webrip|hdtv|hdrip|dvdrip|dvdscr|xvid|divx|x264|x265|h\.?26[45]|hevc|aac|ac3|eac3|dts(?:-hd)?|truehd|ddp?5|atmos|10bit|proper|repack|unrated|remastered|castellano|spanish|español|latino|vose|microhd|screener|amzn|dsnp|hmax|atvp|temporada)(?![a-z0-9])')
-RD_EP_SE_RE = re.compile(r'(?i)(?<![a-z0-9])S(\d{1,2})[ ._-]?E(\d{1,3})(?:-?E(\d{1,3})|-(\d{1,3})(?!\d))?(?!\d)')
-RD_EP_X_RE = re.compile(r'(?i)(?<![a-z0-9])(\d{1,2})x(\d{2,3})(?!\d)')
-RD_EP_CAP_RE = re.compile(r'(?i)(?<![a-z])Cap[ií]?(?:tulo)?\.?\s*(\d{3,4})(?:[_-](\d{3,4}))?')
-RD_SEASON_RE = re.compile(r'(?i)(?<![a-z0-9])(?:S\d{1,2}(?![a-z0-9])|(?:season|temporada)\s*\d{1,2}(?!\d))')
-RD_YEAR_RE = re.compile(r'(?<!\d)(19[2-9]\d|20[0-3]\d)(?!\d)')
-RD_JUNK_EXT = ('.nfo', '.txt', '.url', '.jpg', '.jpeg', '.png', '.exe', '.html', '.htm', '.lnk', '.sfv', '.md5')
-RD_CLAIMED = set()
-RD_CLAIM_LOCK = threading.Lock()
-RD_TMP = os.path.join(DATA, 'rdtmp')
-
-def rd_conf():
-    c = load_conf()
-    return {
-        'token': c.get('rd_token', ''), 'tmdb_key': c.get('tmdb_key', ''),
-        'pelis': c.get('rd_pelis') or '//192.168.8.113/Pelis',
-        'series': c.get('rd_series') or '//192.168.8.113/Series',
-        'otra': c.get('rd_otra', ''),
-        'smb_user': c.get('rd_smb_user', ''), 'smb_password': c.get('rd_smb_password', ''),
-        'simultaneas': max(1, min(6, int(c.get('rd_simultaneas') or 2))),
-        'plex': c.get('rd_plex', True) is not False,
-        'identificar': c.get('rd_identificar', True) is not False,
-        'subcarpeta': bool(c.get('rd_subcarpeta')),
-    }
-
-def rd_safe_name(name):
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', name or '').strip().rstrip('.')
-    return name or 'archivo'
-
-def rd_folder_name(torrent_name):
-    base = torrent_name or ''
-    if base.lower().endswith(RD_VIDEO_EXT):
-        base = os.path.splitext(base)[0]
-    return rd_safe_name(base)
-
-def rd_parse_release(name):
-    s = re.sub(r'(?i)www\.[^\s\[\]()]+', ' ', name or '')
-    s = re.sub(r'^\s*(?:\[[^\]]*\]\s*)+', '', s)
-    s = re.sub(r'[._]', ' ', s) if ' ' not in s.strip() else s.replace('_', ' ')
-    season, eps, cuts = None, [], [len(s)]
-    m = RD_EP_SE_RE.search(s)
-    if m:
-        season, first = int(m.group(1)), int(m.group(2))
-        last = m.group(3) or m.group(4)
-        eps = [first] + ([int(last)] if last and int(last) > first else [])
-    else:
-        m = RD_EP_X_RE.search(s)
-        if m:
-            season, eps = int(m.group(1)), [int(m.group(2))]
-        else:
-            m = RD_EP_CAP_RE.search(s)
-            if m:
-                n = int(m.group(1)); season, eps = n // 100, [n % 100]
-                if m.group(2) and int(m.group(2)) % 100 > n % 100:
-                    eps.append(int(m.group(2)) % 100)
-    if m: cuts.append(m.start())
-    sm = RD_SEASON_RE.search(s)
-    if sm: cuts.append(sm.start())
-    j = RD_JUNK_RE.search(s)
-    if j: cuts.append(j.start())
-    if '[' in s: cuts.append(s.index('['))
-    cut = min(cuts); year = None
-    for y in RD_YEAR_RE.finditer(s):
-        if 0 < y.start() <= cut:
-            year = int(y.group(1)); ycut = y.start()
-    if year: cut = min(cut, ycut)
-    title = re.sub(r'\s+', ' ', s[:cut])
-    title = re.sub(r'[\s\-–(\[{.,]+$', '', title).strip(' -.')
-    if title and (title.islower() or title.isupper()):
-        title = string.capwords(title)
-    return {'title': title, 'year': year, 'season': season, 'eps': eps}
-
-def rd_plex_target(kind, filename, torrent_name='', override='', movie=None):
-    """(carpeta_relativa, nombre) según convención Plex, o None."""
-    stem, ext = os.path.splitext(filename); ext = ext.lower()
-    if kind not in ('pelis', 'series') or ext not in RD_MEDIA_EXT or 'sample' in stem.lower():
-        return None
-    lang = ''
-    if ext in RD_SUB_EXT:
-        m = re.search(r'(?i)[ .]([a-z]{2,3})((?:[ .]forced)?)$', stem)
-        if m and m.group(1).lower() in RD_LANGS:
-            lang = '.' + m.group(1).lower() + ('.forced' if m.group(2) else '')
-    if kind == 'pelis' and movie:
-        full = rd_safe_name(f"{movie['title']} ({movie['year']})" if movie.get('year') else movie['title'])
-        folder = f"{full} {{{movie['source']}-{movie['id']}}}"
-        return folder, f'{full}{lang}{ext}'
-    f = rd_parse_release(stem); t = rd_parse_release(torrent_name)
-    o = rd_parse_release(override) if override.strip() else None
-    if o and not o['title']: o = None
-    title = (o and o['title']) or f['title'] or t['title']
-    year = (o and o['year']) or f['year'] or (t['year'] if not o or o['title'] == t['title'] else None)
-    if not title: return None
-    full = rd_safe_name(f'{title} ({year})' if year else title)
-    if kind == 'series':
-        if f['season'] is None: return None
-        e = f['eps']
-        ep = f"S{f['season']:02d}E{e[0]:02d}" + (f'-E{e[-1]:02d}' if len(e) > 1 else '')
-        return f"{full}/Season {f['season']:02d}", f'{full} - {ep}{lang}{ext}'
-    return full, f'{full}{lang}{ext}'
-
-class RDError(Exception): pass
-
-def rd_http_get(url, headers=None, timeout=20):
-    req = urllib.request.Request(url, headers={'User-Agent': RD_UA, **(headers or {})})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+class RDError(Exception):
+    pass
 
 def rd_norm(s):
     s = unicodedata.normalize('NFKD', s or '')
@@ -2401,417 +2302,81 @@ def rd_norm(s):
     s = re.sub(r'^(the|el|la|los|las|le|les|il|der|die|das)\s+', '', s)
     return re.sub(r'[^a-z0-9]+', '', s.replace('&', 'and'))
 
-class RDMovieDB:
-    TMDB_API = 'https://api.themoviedb.org/3'
-    TMDB_IMG = 'https://image.tmdb.org/t/p/'
-    def __init__(self, tmdb_key=''):
-        self.key = (tmdb_key or '').strip()
-    @property
-    def source(self): return 'tmdb' if self.key else 'imdb'
-    def _tmdb(self, path, **params):
-        params.setdefault('language', 'es-ES')
-        headers = {'accept': 'application/json'}
-        if self.key.startswith('eyJ'):
-            headers['Authorization'] = 'Bearer ' + self.key
-        else:
-            params['api_key'] = self.key
-        try:
-            return json.loads(rd_http_get(f"{self.TMDB_API}{path}?{urllib.parse.urlencode(params)}", headers))
-        except urllib.error.HTTPError as e:
-            raise RDError('La clave de TMDB no es válida' if e.code == 401 else f'TMDB {e.code}')
-        except urllib.error.URLError as e:
-            raise RDError(f'TMDB: {e.reason}')
-    def search(self, title, year=None):
-        if not title.strip(): return []
-        if self.key:
-            res = self._tmdb('/search/movie', query=title, include_adult='false').get('results', [])
-            if year and not any(str(year) == (r.get('release_date') or '')[:4] for r in res):
-                res += self._tmdb('/search/movie', query=title, year=year).get('results', [])
-            out, seen = [], set()
-            for r in res:
-                if r['id'] in seen: continue
-                seen.add(r['id'])
-                y = (r.get('release_date') or '')[:4]
-                out.append({'source': 'tmdb', 'id': str(r['id']), 'title': r.get('title') or '',
-                            'original_title': r.get('original_title') or '',
-                            'year': int(y) if y.isdigit() else None,
-                            'overview': r.get('overview') or '',
-                            'poster': r.get('poster_path') and self.TMDB_IMG + 'w500' + r['poster_path'],
-                            'popularity': r.get('popularity') or 0})
-            return out
-        q = urllib.parse.quote(re.sub(r'\s+', ' ', re.sub(r'[^\w\s]', ' ', title.lower(), flags=re.U).strip()))
-        first = (unicodedata.normalize('NFKD', title.strip().lower()) or 'x')[0]
-        first = first if first.isalnum() and first.isascii() else 'x'
-        try:
-            data = json.loads(rd_http_get(f'https://v3.sg.media-imdb.com/suggestion/{first}/{q}.json'))
-        except Exception as e:
-            raise RDError(f'IMDb: {e}')
-        out = []
-        for r in data.get('d', []):
-            if r.get('qid') not in ('movie', 'tvMovie', 'video') or not str(r.get('id', '')).startswith('tt'):
-                continue
-            out.append({'source': 'imdb', 'id': r['id'], 'title': r.get('l', ''), 'original_title': '',
-                        'year': r.get('y'), 'overview': 'Reparto: ' + r.get('s', ''), 'actors': r.get('s', ''),
-                        'poster': (r.get('i') or {}).get('imageUrl'), 'popularity': 0})
-        return out
-    def details(self, m):
-        m = dict(m)
-        if m['source'] == 'tmdb' and self.key:
-            d = self._tmdb(f"/movie/{m['id']}", append_to_response='credits,external_ids')
-            crew = d.get('credits', {}).get('crew', [])
-            m.update({'title': d.get('title') or m['title'], 'original_title': d.get('original_title') or '',
-                      'overview': d.get('overview') or '', 'tagline': d.get('tagline') or '',
-                      'genres': [g['name'] for g in d.get('genres', [])],
-                      'director': ', '.join(c['name'] for c in crew if c.get('job') == 'Director'),
-                      'actors': ', '.join(c['name'] for c in d.get('credits', {}).get('cast', [])[:8]),
-                      'studio': ', '.join(c['name'] for c in d.get('production_companies', [])[:2]),
-                      'date': d.get('release_date') or '',
-                      'imdb': (d.get('external_ids') or {}).get('imdb_id') or d.get('imdb_id') or '',
-                      'poster': d.get('poster_path') and self.TMDB_IMG + 'original' + d['poster_path'],
-                      'fanart': d.get('backdrop_path') and self.TMDB_IMG + 'original' + d['backdrop_path']})
-        elif m['source'] == 'imdb':
-            m['imdb'] = m['id']; m['overview'] = ''
-        return m
+def _rdmod():
+    import realdebrid
+    return realdebrid
 
-def rd_auto_pick(cands, title, year):
-    nt = rd_norm(title)
-    if not nt: return None
-    def sim(c):
-        return max(difflib.SequenceMatcher(None, nt, rd_norm(c['title'])).ratio(),
-                   difflib.SequenceMatcher(None, nt, rd_norm(c.get('original_title'))).ratio() if c.get('original_title') else 0)
-    good = [c for c in cands if sim(c) >= 0.9]
-    if year:
-        exact = [c for c in good if c.get('year') == year]
-        if len(exact) == 1: return exact[0]
-        near = [c for c in good if c.get('year') and abs(c['year'] - year) <= 1]
-        return near[0] if len(near) == 1 else None
-    return good[0] if len(good) == 1 else None
-
-class RDClient:
-    def __init__(self, token): self.token = token.strip()
-    def _req(self, method, path, data=None, params=None):
-        url = RD_API + path
-        if params: url += '?' + urllib.parse.urlencode(params)
-        body = urllib.parse.urlencode(data).encode() if data is not None else None
-        req = urllib.request.Request(url, data=body, method=method,
-                                     headers={'Authorization': 'Bearer ' + self.token, 'User-Agent': RD_UA})
-        try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                raw = r.read()
-                return json.loads(raw) if raw else None
-        except urllib.error.HTTPError as e:
-            try: msg = json.loads(e.read()).get('error', e.reason)
-            except Exception: msg = e.reason
-            if e.code == 401: msg = 'Token incorrecto o caducado'
-            raise RDError(f'{e.code}: {msg}')
-        except urllib.error.URLError as e:
-            raise RDError(f'Error de conexión: {e.reason}')
-    def user(self): return self._req('GET', '/user')
-    def torrents(self):
-        out, page = [], 1
-        while True:
-            chunk = self._req('GET', '/torrents', params={'page': page, 'limit': 100}) or []
-            out += chunk
-            if len(chunk) < 100: return out
-            page += 1
-    def torrent_info(self, tid): return self._req('GET', '/torrents/info/' + urllib.parse.quote(str(tid), safe=''))
-    def unrestrict(self, link): return self._req('POST', '/unrestrict/link', data={'link': link})
-
-# --- SMB genérico para Pelis/Series (192.168.8.113) ---
-def rd_parse_smb(dest):
-    m = re.match(r'^(?://|\\\\)([^/\\]+)[/\\]([^/\\]+)(?:[/\\](.*))?$', (dest or '').strip())
-    if not m: return None
-    sub = (m.group(3) or '').replace('\\', '/').strip('/')
-    return m.group(1), m.group(2), sub
-
-def rd_smb_cmd(dest, conf, cmd, timeout=3600):
-    parsed = rd_parse_smb(dest)
-    if not parsed: raise RDError(f'Destino SMB no válido: {dest}')
-    host, share, _sub = parsed
-    cred = None
-    args = ['smbclient', f'//{host}/{share}']
-    if conf.get('smb_user'):
-        fd, cred = tempfile.mkstemp(); os.chmod(cred, 0o600)
-        with os.fdopen(fd, 'w') as f:
-            f.write(f"username={conf['smb_user']}\npassword={conf.get('smb_password','')}\n")
-        args += ['-A', cred]
-    else:
-        args += ['-N']
-    try:
-        r = subprocess.run(args + ['-c', cmd], capture_output=True, text=True, timeout=timeout)
-    finally:
-        if cred: os.unlink(cred)
-    return r
-
-def rd_smb_check(r, what):
-    out = (r.stdout or '') + (r.stderr or '')
-    if r.returncode != 0 or 'NT_STATUS' in out:
-        if 'LOGON_FAILURE' in out or 'ACCESS_DENIED' in out:
-            raise RDError('SMB: acceso denegado. Mete usuario y contraseña de 192.168.8.113 en http://192.168.8.165:8090 (sección Real-Debrid).')
-        raise RDError(f'SMB {what}: {out.strip()[-200:]}')
-    return out
-
-def rd_dest_rel(dest, rel):
-    _h, _s, sub = rd_parse_smb(dest)
-    return '/'.join(x for x in [sub, rel] if x)
-
-def rd_smb_mkdir_p(dest, conf, rel_dir):
-    full = rd_dest_rel(dest, rel_dir)
-    if not full: return
-    cur = ''
-    for seg in full.split('/'):
-        cur = f'{cur}/{seg}' if cur else seg
-        r = rd_smb_cmd(dest, conf, f'mkdir "{cur}"', timeout=120)
-        out = (r.stdout or '') + (r.stderr or '')
-        if 'OBJECT_NAME_COLLISION' in out: continue
-        rd_smb_check(r, f'mkdir {cur}')
-
-def rd_smb_size(dest, conf, rel):
-    full = rd_dest_rel(dest, rel)
-    r = rd_smb_cmd(dest, conf, f'ls "{full}"', timeout=120)
-    out = (r.stdout or '') + (r.stderr or '')
-    if 'NT_STATUS' in out: return None
-    # línea:  nombre   A   123456  fecha
-    for line in out.splitlines():
-        m = re.search(r'\s(\d{2,})\s+\w{3}\s+\w{3}\s+\d', line)
-        if m: return int(m.group(1))
-    return None
-
-def rd_smb_put(dest, conf, local, rel):
-    full = rd_dest_rel(dest, rel)
-    parent = posixpath.dirname(full)
-    if parent: rd_smb_mkdir_p(dest, conf, posixpath.dirname(rel))
-    r = rd_smb_cmd(dest, conf, f'put "{local}" "{full}"')
-    rd_smb_check(r, f'put {full}')
-
-def rd_write_metadata(job, db, local_path, dest, conf, rel_dir):
-    m = db.details(job['movie'])
-    done = []
-    tmpdir = os.path.dirname(local_path)
-    poster_local = None
-    for key, fname in (('poster', 'poster.jpg'), ('fanart', 'fanart.jpg')):
-        if m.get(key):
-            try:
-                data = rd_http_get(m[key], timeout=60)
-                lp = os.path.join(tmpdir, fname)
-                with open(lp, 'wb') as f: f.write(data)
-                if fname == 'poster.jpg': poster_local = lp
-                if rd_parse_smb(dest):
-                    if rd_smb_size(dest, conf, f'{rel_dir}/{fname}') is None:
-                        rd_smb_put(dest, conf, lp, f'{rel_dir}/{fname}')
-                else:
-                    target = os.path.join(dest, rel_dir, fname)
-                    if not os.path.exists(target): shutil.copyfile(lp, target)
-                done.append(fname.split('.')[0])
-            except Exception:
-                pass
-    year = str(m.get('year') or '')
-    tags = {'TITLE': m['title'], 'ORIGINAL_TITLE': m.get('original_title', ''),
-            'DATE_RELEASED': m.get('date') or year, 'GENRE': ', '.join(m.get('genres', [])),
-            'DIRECTOR': m.get('director', ''), 'ACTOR': m.get('actors', ''),
-            'PRODUCTION_STUDIO': m.get('studio', ''), 'SUMMARY': m.get('overview', ''),
-            'DESCRIPTION': m.get('tagline', ''), 'IMDB': m.get('imdb', ''),
-            'TMDB': f"movie/{m['id']}" if m['source'] == 'tmdb' else ''}
-    tags = {k: v for k, v in tags.items() if v}
-    ext = os.path.splitext(local_path)[1].lower()
-    full_title = f"{m['title']} ({year})" if year else m['title']
-    mkvpropedit = shutil.which('mkvpropedit'); ffmpeg = shutil.which('ffmpeg')
-    if ext == '.mkv' and mkvpropedit:
-        xml = ['<?xml version="1.0" encoding="UTF-8"?>', '<Tags><Tag><Targets><TargetTypeValue>50</TargetTypeValue></Targets>']
-        for k, v in tags.items():
-            xml.append(f'<Simple><Name>{k}</Name><String>{_xml_escape(v)}</String></Simple>')
-        xml.append('</Tag></Tags>')
-        tmp = os.path.join(tmpdir, 'rdtags.xml')
-        with open(tmp, 'w', encoding='utf-8') as f: f.write('\n'.join(xml))
-        cmd = [mkvpropedit, local_path, '--edit', 'info', '--set', f'title={full_title}', '--tags', f'global:{tmp}']
-        if poster_local and os.path.exists(poster_local):
-            cmd += ['--attachment-name', 'cover.jpg', '--attachment-mime-type', 'image/jpeg', '--add-attachment', poster_local]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-        if r.returncode not in (0, 1):
-            raise RDError('mkvpropedit: ' + ((r.stdout or r.stderr).strip().splitlines() or ['error'])[-1])
-        done.append('etiquetas')
-    elif ext in ('.mp4', '.m4v', '.mov') and ffmpeg:
-        out = local_path + '.tmp' + ext
-        meta = {'title': full_title, 'date': tags.get('DATE_RELEASED', ''), 'genre': tags.get('GENRE', ''),
-                'description': tags.get('SUMMARY', ''), 'synopsis': tags.get('SUMMARY', ''),
-                'artist': tags.get('DIRECTOR', ''), 'comment': tags.get('IMDB', '')}
-        cmd = [ffmpeg, '-y', '-v', 'error', '-i', local_path, '-map', '0', '-c', 'copy']
-        for k, v in meta.items():
-            if v: cmd += ['-metadata', f'{k}={v}']
-        r = subprocess.run(cmd + [out], capture_output=True, text=True, timeout=1800)
-        if r.returncode != 0:
-            if os.path.exists(out): os.remove(out)
-            raise RDError('ffmpeg: ' + r.stderr.strip()[-200:])
-        os.replace(out, local_path)
-        done.append('etiquetas')
-    return done
-
-def rd_download_file(url, part, job):
-    start = os.path.getsize(part) if os.path.exists(part) else 0
-    if job.get('size') and start >= job['size']:
-        job['done_bytes'] = start; return
-    headers = {'User-Agent': RD_UA}
-    if start: headers['Range'] = f'bytes={start}-'
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        if start and r.status != 206: start = 0
-        if not job.get('size'):
-            cl = r.headers.get('Content-Length')
-            if cl: job['size'] = int(cl) + start
-        job['done_bytes'] = start
-        job['status'] = 'descargando' if not start else 'reanudando'
-        t0, b0 = time.time(), job['done_bytes']
-        with open(part, 'ab' if start else 'wb') as f:
-            while True:
-                buf = r.read(1024 * 1024)
-                if not buf: break
-                f.write(buf); job['done_bytes'] += len(buf)
-                if job.get('size'):
-                    job['progress'] = int(job['done_bytes'] * 100 / job['size'])
-                now = time.time()
-                if now - t0 >= 1:
-                    job['speed'] = int((job['done_bytes'] - b0) / (now - t0))
-                    if job['speed'] and job.get('size'):
-                        job['eta'] = int((job['size'] - job['done_bytes']) / job['speed'])
-                    t0, b0 = now, job['done_bytes']
-    if job.get('size') and job['done_bytes'] < job['size']:
-        raise ConnectionError('Descarga incompleta')
-
-def rd_run_job(job_id):
-    job = JOBS[job_id]
-    conf = rd_conf()
-    # Respetar descargas simultáneas configuradas
-    while True:
-        active = sum(1 for j in JOBS.values()
-                      if j.get('type') == 'realdebrid' and j.get('status') in ('descargando', 'reanudando', 'subiendo', 'generando enlace', 'metadatos')
-                      and j['id'] != job_id)
-        if active < conf['simultaneas']: break
-        job['status'] = 'en cola'
-        time.sleep(3)
-    try:
-        if not conf['token']:
-            job.update(status='error', error=RD_NO_TOKEN); return
-        rd = RDClient(conf['token'])
-        job['status'] = 'generando enlace'
-        info = rd.unrestrict(job['link'])
-        url = info['download']
-        original = rd_safe_name(info.get('filename') or job['title'])
-        job['title'] = original
-        job['size'] = info.get('filesize') or None
-        kind = job['destination']
-        dest = conf[kind] if kind in ('pelis', 'series', 'otra') else ''
-        if not dest:
-            job.update(status='error', error='Destino «Otra» sin configurar en http://192.168.8.165:8090'); return
-        rel_dir, name = '', original
-        if job.get('subcarpeta') and job.get('torrent_name'):
-            rel_dir = rd_folder_name(job['torrent_name'])
-        renamed = False
-        if job.get('plex', True):
-            target = rd_plex_target(kind, original, job.get('torrent_name', ''),
-                                    job.get('override', ''), job.get('movie'))
-            if target:
-                key = f"{kind}/{target[0]}/{target[1]}".lower()
-                with RD_CLAIM_LOCK:
-                    if key in RD_CLAIMED:
-                        target = None
-                    else:
-                        RD_CLAIMED.add(key)
-            if target:
-                rel_dir, name = target; renamed = name != original
-            elif kind in ('pelis', 'series'):
-                stem, ext = os.path.splitext(original)
-                if ext.lower() in RD_JUNK_EXT or 'sample' in stem.lower():
-                    job.update(status='hecho', progress=100, note='Omitido (no es vídeo)'); return
-        rel = f'{rel_dir}/{name}' if rel_dir else name
-        job['file'] = rel
-        # ¿Ya existe con el mismo tamaño?
-        try:
-            if rd_parse_smb(dest):
-                existing = rd_smb_size(dest, conf, rel)
-            else:
-                lp = os.path.join(dest, rel)
-                existing = os.path.getsize(lp) if os.path.exists(lp) else None
-        except RDError:
-            raise
-        except Exception:
-            existing = None
-        if existing is not None and (job['size'] is None or existing == job['size']):
-            job.update(status='ya existe', progress=100); return
-        os.makedirs(RD_TMP, exist_ok=True)
-        if job.get('size') and not disk_has_room(RD_TMP, job['size']):
-            raise RDError('No cabe en el disco del servicio: '
-                          f"hacen falta {job['size'] / 1024**3:.1f} GB y deja "
-                          f'{MIN_FREE_BYTES / 1024**3:.0f} GB de margen')
-        tmpdir = os.path.join(RD_TMP, job_id)
-        os.makedirs(tmpdir, exist_ok=True)
-        local = os.path.join(tmpdir, name)
-        part = local + '.part'
-        attempts = 0
-        while True:
-            try:
-                rd_download_file(url, part, job); break
-            except Exception as e:
-                attempts += 1
-                if attempts >= 5: raise RDError(f'Fallo de red: {e}')
-                job['status'] = f'reintentando ({attempts}/5)'
-                time.sleep(3 * attempts)
-                info = rd.unrestrict(job['link']); url = info['download']
-        os.replace(part, local)
-        job['speed'] = 0; job['eta'] = 0
-        extra = []
-        if renamed and job.get('movie') and os.path.splitext(name)[1].lower() in RD_VIDEO_EXT:
-            job['status'] = 'metadatos'
-            try:
-                extra = rd_write_metadata(job, RDMovieDB(conf['tmdb_key']), local, dest, conf, rel_dir)
-            except Exception as e:
-                job['note'] = f'metadatos fallaron: {e}'
-        job['status'] = 'subiendo'
-        if rd_parse_smb(dest):
-            rd_smb_put(dest, conf, local, rel)
-            final_size = rd_smb_size(dest, conf, rel)
-        else:
-            target_path = os.path.join(dest, rel)
-            os.makedirs(os.path.dirname(target_path), exist_ok=True)
-            shutil.copyfile(local, target_path)
-            final_size = os.path.getsize(target_path)
-        if job.get('size') and final_size is not None and final_size != job['size'] and not extra:
-            raise RDError(f'Tamaño final no coincide: {final_size} ≠ {job["size"]}')
-        shutil.rmtree(tmpdir, ignore_errors=True)
-        job.update(status='hecho', progress=100,
-                   note=('Renombrado para Plex' + (' + ' + ' + '.join(extra) if extra else '')) if renamed else job.get('note', ''))
-    except Exception as e:
-        job.update(status='error', error=str(e)[:300], speed=0)
-        # El .part se guarda para reanudar; el conserje lo borra a las 12 h.
+def rd_conf():
+    c = _ajustes().get('realdebrid') or {}
+    return {'token': (c.get('token') or '').strip(), 'tmdb_key': (c.get('tmdb_key') or '').strip(),
+            'pelis': c.get('pelis') or '', 'series': c.get('series') or '', 'otra': c.get('otra') or '',
+            'simultaneas': c.get('simultaneas') or 2, 'plex': c.get('plex', True) is not False,
+            'identificar': c.get('identificar', True) is not False,
+            'subcarpeta': bool(c.get('subcarpeta'))}
 
 def rd_public_conf(conf):
     return {'configured': bool(conf['token']), 'tmdb_configured': bool(conf['tmdb_key']),
             'pelis': conf['pelis'], 'series': conf['series'], 'otra': conf['otra'],
-            'smb_user': conf['smb_user'], 'smb_configured': bool(conf['smb_user']),
+            # Ya no hace falta SMB: los discos son del propio Mint.
+            'smb_user': '', 'smb_configured': True,
             'simultaneas': conf['simultaneas'], 'plex': conf['plex'],
-            'identificar': conf['identificar'], 'subcarpeta': conf['subcarpeta']}
+            'identificar': conf['identificar'], 'subcarpeta': conf['subcarpeta'],
+            'panel': PANEL_URL}
+
+def _rd_jobs():
+    """Descargas de Real-Debrid del panel en el formato de /api/jobs."""
+    if PANEL is None or getattr(PANEL, 'rd', None) is None:
+        return []
+    out = []
+    with PANEL.rd.lock:
+        jobs = list(PANEL.rd.jobs)[-40:]
+    for j in jobs:
+        size = j.size or 0
+        speed = int(j.speed or 0) if j.state == 'running' else 0
+        d = {'id': 'rd-' + j.iid, 'type': 'realdebrid', 'destination': j.kind,
+             'title': j.name, 'status': RD_STATES.get(j.state, j.state),
+             'progress': int(j.done * 100 / size) if size else (100 if j.state == 'done' else 0),
+             'size': size or None, 'done_bytes': j.done, 'speed': speed,
+             'eta': int((size - j.done) / speed) if speed and size else None,
+             '_folder': j.dest_dir}
+        if j.state == 'error':
+            d['error'] = j.msg
+        elif j.msg:
+            d['note'] = j.msg
+        if j.state == 'done' and j.path:
+            d['file'] = os.path.basename(j.path)
+        out.append(d)
+    return out
 
 @app.route('/api/rd/config', methods=['GET', 'POST'])
 def rd_config():
     if request.method == 'POST':
-        c = load_conf()
+        if PANEL is None:
+            return jsonify({'error': RD_NO_PANEL}), 503
         body = request.get_json(force=True, silent=True) or {}
-        # Secretos: vacío = conservar el guardado; para borrar, clear_*=true
-        if body.get('clear_token'): c['rd_token'] = ''
-        elif (body.get('token') or '').strip(): c['rd_token'] = body['token'].strip()
-        if body.get('clear_tmdb'): c['tmdb_key'] = ''
-        elif (body.get('tmdb_key') or '').strip(): c['tmdb_key'] = body['tmdb_key'].strip()
-        if body.get('clear_smb_password'): c['rd_smb_password'] = ''
-        elif body.get('smb_password'): c['rd_smb_password'] = body['smb_password']
-        for src, dst in (('pelis', 'rd_pelis'), ('series', 'rd_series'), ('otra', 'rd_otra'),
-                         ('smb_user', 'rd_smb_user')):
-            if body.get(src) is not None: c[dst] = str(body[src]).strip()
+        nuevos = {}
+        if body.get('clear_token'): nuevos['token'] = ''
+        elif (body.get('token') or '').strip(): nuevos['token'] = body['token'].strip()
+        if body.get('clear_tmdb'): nuevos['tmdb_key'] = ''
+        elif (body.get('tmdb_key') or '').strip(): nuevos['tmdb_key'] = body['tmdb_key'].strip()
+        for k in ('pelis', 'series', 'otra'):
+            v = body.get(k)
+            if v is not None and (not str(v).strip() or str(v).strip().startswith('/')):
+                nuevos[k] = str(v).strip()
         if body.get('simultaneas') is not None:
-            try: c['rd_simultaneas'] = max(1, min(6, int(body['simultaneas'])))
+            try: nuevos['simultaneas'] = max(1, min(6, int(body['simultaneas'])))
             except Exception: pass
-        for src, dst in (('plex', 'rd_plex'), ('identificar', 'rd_identificar'), ('subcarpeta', 'rd_subcarpeta')):
-            if body.get(src) is not None: c[dst] = bool(body[src])
-        save_conf(c)
+        for k in ('plex', 'identificar', 'subcarpeta'):
+            if body.get(k) is not None: nuevos[k] = bool(body[k])
+        if nuevos:
+            PANEL.ajustes.guardar_seccion('realdebrid', nuevos)
     return jsonify(rd_public_conf(rd_conf()))
+
+def _rd_client():
+    conf = rd_conf()
+    if not conf['token']:
+        return None, (jsonify({'configured': False, 'error': RD_NO_TOKEN}), 400)
+    return _rdmod().RD(conf['token']), None
 
 @app.route('/api/rd/status')
 def rd_status():
@@ -2821,9 +2386,9 @@ def rd_status():
         out['error'] = RD_NO_TOKEN
         return jsonify(out), 400
     try:
-        u = RDClient(conf['token']).user()
-    except RDError as e:
-        out['error'] = str(e)
+        u = _rdmod().RD(conf['token']).user()
+    except Exception as e:
+        out['error'] = str(e)[:200]
         return jsonify(out), 502
     exp = (u.get('expiration') or '')[:10]
     days = None
@@ -2834,22 +2399,19 @@ def rd_status():
     out.update(username=u.get('username'), type=u.get('type'), expiration=exp, premium_days=days)
     return jsonify(out)
 
-def _rd_or_error():
-    conf = rd_conf()
-    if not conf['token']:
-        return None, None, (jsonify({'configured': False, 'error': RD_NO_TOKEN}), 400)
-    return conf, RDClient(conf['token']), None
-
 @app.route('/api/rd/torrents')
 def rd_torrents():
-    conf, rd, err = _rd_or_error()
+    rd, err = _rd_client()
     if err: return err
     q = unicodedata.normalize('NFKD', request.args.get('q', '')).lower()
     q = ''.join(c for c in q if not unicodedata.combining(c))
     try:
         ts = rd.torrents()
-    except RDError as e:
-        return jsonify({'error': str(e)}), 502
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 502
+    if PANEL is not None and getattr(PANEL, 'rd', None) is not None:
+        with PANEL.rd.lock:  # la lista de la web también queda al día
+            PANEL.rd.torrents = {t['id']: t for t in ts}
     out = []
     for t in ts:
         name = t.get('filename', '')
@@ -2863,12 +2425,12 @@ def rd_torrents():
 
 @app.route('/api/rd/torrents/<tid>')
 def rd_torrent_detail(tid):
-    conf, rd, err = _rd_or_error()
+    rd, err = _rd_client()
     if err: return err
     try:
         info = rd.torrent_info(tid)
-    except RDError as e:
-        return jsonify({'error': str(e)}), 502
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 502
     files = [f for f in info.get('files', []) if f.get('selected')]
     links = info.get('links') or []
     if len(files) != len(links):
@@ -2877,34 +2439,43 @@ def rd_torrent_detail(tid):
                     'files': [{'index': i, 'path': (f.get('path') or '').lstrip('/'),
                                'bytes': f.get('bytes')} for i, f in enumerate(files)]})
 
+def _rd_parse(name):
+    m = _rdmod()
+    stem, ext = os.path.splitext(name)
+    return m.parse_release(stem if ext.lower() in RD_MEDIA_EXT else name)
+
 @app.route('/api/rd/identify', methods=['POST'])
 def rd_identify():
     conf = rd_conf()
     body = request.get_json(force=True, silent=True) or {}
     name = body.get('override') or body.get('torrent_name') or body.get('title') or ''
-    stem, ext = os.path.splitext(name)
-    p = rd_parse_release(stem if ext.lower() in RD_MEDIA_EXT else name)
-    db = RDMovieDB(conf['tmdb_key'])
+    m = _rdmod()
+    p = _rd_parse(name)
+    db = m.MovieDB(conf['tmdb_key'])
     try:
         cands = db.search(p['title'], p['year'])
-    except RDError as e:
-        return jsonify({'parsed': p, 'candidates': [], 'pick': None, 'source': db.source, 'error': str(e)})
-    pick = rd_auto_pick(cands, p['title'], p['year'])
+    except Exception as e:
+        return jsonify({'parsed': p, 'candidates': [], 'pick': None, 'source': db.source, 'error': str(e)[:200]})
+    pick = m.auto_pick(cands, p['title'], p['year'])
     return jsonify({'parsed': p, 'candidates': cands, 'pick': pick, 'source': db.source})
 
 @app.route('/api/rd/download', methods=['POST'])
 def rd_download():
-    conf, rd, err = _rd_or_error()
+    if PANEL is None or getattr(PANEL, 'rd', None) is None:
+        return jsonify({'error': RD_NO_PANEL}), 503
+    rd, err = _rd_client()
     if err: return err
+    conf = rd_conf()
     body = request.get_json(force=True, silent=True) or {}
     destination = body.get('destination') or 'pelis'
     if destination not in ('pelis', 'series', 'otra'):
         return jsonify({'error': 'destino no válido'}), 400
-    if destination == 'otra' and not conf['otra']:
-        return jsonify({'error': 'Destino «Otra» sin configurar en http://192.168.8.165:8090'}), 400
+    base = (conf.get(destination) or '').strip()
+    if not base.startswith('/'):
+        return jsonify({'error': f'La carpeta «{destination}» no está elegida en el panel ({PANEL_URL} → Real-Debrid).'}), 400
     plex = body.get('plex', conf['plex']) is not False
     identificar = body.get('identificar', conf['identificar']) is not False
-    subcarpeta = bool(body.get('subcarpeta', conf['subcarpeta'] or destination == 'series'))
+    subcarpeta = bool(body.get('subcarpeta', conf['subcarpeta']))
     torrent_name = body.get('torrent_name', '')
     links, labels = [], []
     try:
@@ -2919,29 +2490,29 @@ def rd_download():
             if idx is None:
                 idx = list(range(len(all_links)))
             for i in idx:
-                if 0 <= int(i) < len(all_links):
-                    links.append(all_links[int(i)])
-                    labels.append(os.path.basename(files[int(i)]['path']) if int(i) < len(files) else torrent_name)
+                i = int(i)
+                if 0 <= i < len(all_links):
+                    links.append(all_links[i])
+                    labels.append(os.path.basename(files[i]['path']) if len(files) == len(all_links) else torrent_name)
         elif body.get('links'):
             links = [l for l in body['links'] if str(l).startswith('http')]
             labels = [torrent_name or l for l in links]
         elif body.get('link'):
             links = [body['link']]; labels = [torrent_name or body['link']]
-    except RDError as e:
-        return jsonify({'error': str(e)}), 502
+    except Exception as e:
+        return jsonify({'error': str(e)[:200]}), 502
     if not links:
         return jsonify({'error': 'No hay enlaces que descargar.'}), 400
     movie = body.get('movie')
-    # Identificación de película: si hay dudas, que elija la app/web
+    # Identificación de película: si hay dudas, que elija la app.
     if destination == 'pelis' and plex and identificar and not movie and not body.get('skip_identify'):
-        name = body.get('override') or torrent_name or labels[0]
-        stem, ext = os.path.splitext(name)
-        p = rd_parse_release(stem if ext.lower() in RD_MEDIA_EXT else name)
-        db = RDMovieDB(conf['tmdb_key'])
+        m = _rdmod()
+        p = _rd_parse(body.get('override') or torrent_name or labels[0])
+        db = m.MovieDB(conf['tmdb_key'])
         try:
             cands = db.search(p['title'], p['year'])
-            pick = rd_auto_pick(cands, p['title'], p['year'])
-        except RDError:
+            pick = m.auto_pick(cands, p['title'], p['year'])
+        except Exception:
             cands, pick = [], None
         if pick:
             movie = pick
@@ -2949,16 +2520,15 @@ def rd_download():
             return jsonify({'needs_choice': True, 'parsed': p, 'candidates': cands,
                             'source': db.source,
                             'error': 'No está claro qué película es: elige una o descarga sin identificar.'}), 409
-    jobs = []
-    for link, label in zip(links, labels):
-        job_id = uuid.uuid4().hex[:8]
-        JOBS[job_id] = {'id': job_id, 'type': 'realdebrid', 'link': link, 'status': 'en cola',
-                        'progress': 0, 'title': label, 'destination': destination,
-                        'torrent_name': torrent_name, 'override': body.get('override', ''),
-                        'plex': plex, 'subcarpeta': subcarpeta, 'movie': movie,
-                        'size': None, 'done_bytes': 0, 'speed': 0, 'eta': None, 'done': 0, 'total': 0}
-        threading.Thread(target=rd_run_job, args=(job_id,), daemon=True).start()
-        jobs.append({k: JOBS[job_id].get(k) for k in ('id', 'title', 'status', 'destination')})
+    dest = base
+    if subcarpeta and torrent_name:
+        dest = os.path.join(base, _rdmod().folder_name(torrent_name))
+    nuevos = PANEL.rd.anadir_lote({'links': links, 'labels': labels, 'dest': dest,
+                                   'torrent_name': torrent_name,
+                                   'override': body.get('override', '')},
+                                  kind=destination, plex=plex, movie=movie)
+    jobs = [{'id': 'rd-' + iid, 'title': label, 'status': 'en cola', 'destination': destination}
+            for iid, label in zip(nuevos, labels)]
     return jsonify({'jobs': jobs, 'movie': movie})
 
 
@@ -2966,20 +2536,21 @@ def rd_download():
 SPOTIFY_CACHE = {}
 
 def sp_conf():
-    c = load_conf(); rd = rd_conf()
+    c = load_conf()
+    # La música va a la misma carpeta que la pestaña Spotify del panel.
+    dest = ((_ajustes().get('spotify') or {}).get('carpeta') or '/mnt/nas/musica').rstrip('/')
     return {'client_id': c.get('spotify_client_id', ''), 'client_secret': c.get('spotify_client_secret', ''),
-            'dest': c.get('spotify_dest') or '//192.168.8.113/Musica',
+            'dest': dest,
             'market': c.get('spotify_market') or 'ES',
             'min_tracks': max(1, int(c.get('spotify_min_tracks') or 3)),
             'format': c.get('spotify_format') or 'mp3',
-            'bitrate': c.get('spotify_bitrate', ''),
-            'smb_user': rd['smb_user'], 'smb_password': rd['smb_password']}
+            'bitrate': c.get('spotify_bitrate', '')}
 
 def sp_public(conf):
     return {'configured': bool(conf['dest']), 'dest': conf['dest'], 'market': conf['market'],
             'min_tracks': conf['min_tracks'], 'format': conf['format'], 'bitrate': conf['bitrate'],
             'api_configured': bool(conf['client_id'] and conf['client_secret']),
-            'smb_configured': bool(conf['smb_user'])}
+            'smb_configured': True}
 
 @app.route('/api/spotify/config', methods=['GET', 'POST'])
 def sp_config():
@@ -2987,7 +2558,7 @@ def sp_config():
         c = load_conf(); body = request.get_json(force=True, silent=True) or {}
         if body.get('clear_secret'): c['spotify_client_secret'] = ''
         elif (body.get('client_secret') or '').strip(): c['spotify_client_secret'] = body['client_secret'].strip()
-        for src, dst in (('client_id', 'spotify_client_id'), ('dest', 'spotify_dest'),
+        for src, dst in (('client_id', 'spotify_client_id'),
                          ('market', 'spotify_market'), ('format', 'spotify_format'),
                          ('bitrate', 'spotify_bitrate')):
             if body.get(src) is not None: c[dst] = str(body[src]).strip()
@@ -3171,30 +2742,46 @@ def sp_albums(aid):
     SPOTIFY_CACHE[cache_key] = (time.time(), out)
     return jsonify(out)
 
-def sp_smb_ls(conf, rel=''):
-    dest = conf['dest']
-    full = rd_dest_rel(dest, rel)
-    r = rd_smb_cmd(dest, conf, f'ls "{full}"' if full else 'ls', timeout=120)
-    out = rd_smb_check(r, 'ls')
+def sp_existing_albums(dest):
+    """Álbumes que ya hay: <carpeta>/<Artista>/<Álbum> (como el panel) o <carpeta>/<Álbum>."""
     names = []
-    for line in out.splitlines():
-        m = re.match(r'\s{2}(.+?)\s+[A-Z]*\s+\d+\s+\w{3}\s+\w{3}\s+\d', line)
-        if m and m.group(1).strip() not in ('.', '..'):
-            names.append(m.group(1).strip())
+    try:
+        for top in os.scandir(dest):
+            if not top.is_dir() or top.name.startswith('.'):
+                continue
+            names.append(top.name)
+            try:
+                names += [d.name for d in os.scandir(top.path) if d.is_dir()]
+            except OSError:
+                pass
+    except OSError:
+        pass
     return names
+
+def _historial(tipo, que, detalle, resultado=None):
+    if PANEL is not None:
+        try:
+            PANEL.historial.registrar(tipo, '📺 ' + (que or '')[:200], detalle, resultado)
+        except Exception:
+            pass
 
 def sp_run_job(job_id, albums):
     job = JOBS[job_id]
     conf = sp_conf()
-    if not conf['dest']:
-        job.update(status='error', error='Falta configurar la carpeta de música en http://192.168.8.165:8090'); return
     try:
-        existing = []
-        if rd_parse_smb(conf['dest']):
-            try:
-                existing = sp_smb_ls(conf)
-            except RDError as e:
-                job.update(status='error', error=str(e)); return
+        _sp_run(job, conf, albums)
+    finally:
+        if job.get('status') in ('hecho', 'error', 'ya existe'):
+            _historial('Spotify', job.get('title'),
+                       job.get('error') or job.get('note') or job['status'],
+                       'error' if job['status'] == 'error' else 'ok')
+
+def _sp_run(job, conf, albums):
+    job_id = job['id']
+    if _sin_montar(conf['dest']) or not os.path.isdir(conf['dest']):
+        job.update(status='error', error=f"La carpeta de música {conf['dest']} no está disponible en el Mint."); return
+    try:
+        existing = sp_existing_albums(conf['dest'])
         todo = []
         for a in albums:
             if any(rd_norm(a['name']) == rd_norm(e) for e in existing):
@@ -3208,13 +2795,14 @@ def sp_run_job(job_id, albums):
         job['total'] = total_tracks
         # ~40 MB por canción en el peor caso (FLAC): si no cabe, no empieza.
         if room_left(DATA) < total_tracks * 40 * 1024**2:
-            raise RuntimeError('No cabe en el disco del servicio: descarga menos '
+            raise RuntimeError('No cabe en el disco del Mint: descarga menos '
                                'álbumes a la vez')
         tmp = os.path.join(DATA, 'spotdl-tmp', job_id)
         os.makedirs(tmp, exist_ok=True)
-        # Cada URL como argumento separado, nunca un .txt (spotDL 4.6)
+        # Cada URL como argumento separado, nunca un .txt (spotDL 4.6).
+        # Misma estructura que el panel: <Artista>/<Álbum>/<nº> - <título>
         cmd = ['spotdl', 'download'] + [a['url'] for a in todo] + [
-            '--output', os.path.join(tmp, '{album}', '{track-number} - {title}'),
+            '--output', os.path.join(tmp, '{album-artist}', '{album}', '{track-number} - {title}'),
             '--format', conf['format'] or 'mp3', '--overwrite', 'skip',
             '--simple-tui', '--log-level', 'INFO']
         if conf['bitrate']:
@@ -3242,16 +2830,14 @@ def sp_run_job(job_id, albums):
         if not files:
             job.update(status='error',
                        error='spotDL no descargó nada. ' + (job.get('note') or '')[:200]); return
-        job['status'] = 'subiendo'
+        job['status'] = 'copiando'
         for i, local in enumerate(sorted(files)):
             rel = os.path.relpath(local, tmp)
-            if rd_parse_smb(conf['dest']):
-                rd_smb_put(conf['dest'], conf, local, rel)
-            else:
-                target = os.path.join(conf['dest'], rel)
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                if not os.path.exists(target):
-                    shutil.copyfile(local, target)
+            target = os.path.join(conf['dest'], rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            if not os.path.exists(target):
+                shutil.copyfile(local, target + '.copiando')
+                os.replace(target + '.copiando', target)
             job['progress'] = int((i + 1) * 100 / len(files))
         shutil.rmtree(tmp, ignore_errors=True)
         job.update(status='hecho', progress=100,
@@ -3271,9 +2857,6 @@ def sp_download():
                            'tracks': a.get('tracks')})
     if not albums:
         return jsonify({'error': 'No hay álbumes seleccionados.'}), 400
-    conf = sp_conf()
-    if not conf['dest']:
-        return jsonify({'error': 'Falta configurar la carpeta de música en http://192.168.8.165:8090'}), 400
     job_id = uuid.uuid4().hex[:8]
     JOBS[job_id] = {'id': job_id, 'type': 'spotify', 'status': 'en cola', 'progress': 0,
                     'title': ', '.join(a['name'] for a in albums)[:160],
@@ -3743,6 +3326,12 @@ def api_ytdlp_status():
 @app.route('/api/ytdlp/check', methods=['POST'])
 def api_ytdlp_check():
     body = request.get_json(force=True, silent=True) or {}
+    if PANEL is not None and not body.get('dry_run'):
+        # En el Mint yt-dlp y spotDL los actualiza el panel (Ajustes → Actualizar ahora,
+        # y solo una vez por semana); al terminar se reinicia cuando no hay descargas.
+        started = PANEL.actualizar()
+        return jsonify({'status': 'actualizando' if started else 'ya se está actualizando',
+                        'message': f'Lo hace el panel del Mint ({PANEL_URL} → Ajustes).'})
     return jsonify(check_ytdlp_update(dry_run=bool(body.get('dry_run'))))
 
 def _ytdlp_update_loop():
@@ -3778,18 +3367,35 @@ def _start_ytdlp_update_loop():
     return True
 
 
-# --- Actualización manual del descargador ---------------------------------
-# El contenedor no puede reconstruirse a sí mismo: deja una marca en /data
-# (carpeta compartida con dockge) y el cron de dockge la ve en menos de un
-# minuto y lanza autoupdate.sh, que escribe su resultado en /data.
-UPDATE_FLAG = os.path.join(DATA, 'update-now')
+# --- Actualización del panel desde GitHub ----------------------------------
+# La app pide «¿hay versión nueva?» al abrirse y con el botón «Buscar actualización
+# ahora». actualizar-desde-github.sh mira la carpeta mint/ de la rama main, pasa los
+# tests y copia los archivos; luego el panel se reinicia solo cuando no hay descargas
+# (systemd lo vuelve a arrancar). Registro corto en DATA/autoupdate.log.
+UPDATE_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'actualizar-desde-github.sh')
+_UPDATE = {'running': False, 'last': 0.0}
+UPDATE_INSTALLED = 10  # código de salida del script cuando instala una versión nueva
+
+def _run_self_update():
+    try:
+        r = subprocess.run(['bash', UPDATE_SCRIPT], timeout=1800,
+                           env={**os.environ, 'MANUAL': '1', 'YTDL_DATA': DATA})
+        if r.returncode == UPDATE_INSTALLED and PANEL is not None:
+            PANEL.reiniciar_cuando_libre()
+    except Exception:
+        pass
+    finally:
+        _UPDATE['running'] = False
 
 @app.route('/api/self-update', methods=['GET', 'POST'])
 def self_update():
-    if request.method == 'POST':
-        os.makedirs(DATA, exist_ok=True)
-        with open(UPDATE_FLAG, 'w') as f:
-            f.write(str(time.time()))
+    if request.method == 'POST' and os.path.exists(UPDATE_SCRIPT):
+        with LOCK:
+            start = not _UPDATE['running'] and time.time() - _UPDATE['last'] > 60
+            if start:
+                _UPDATE.update(running=True, last=time.time())
+        if start:
+            threading.Thread(target=_run_self_update, daemon=True).start()
     def _read(name):
         try:
             with open(os.path.join(DATA, name), encoding='utf-8', errors='replace') as f:
@@ -3797,12 +3403,17 @@ def self_update():
         except OSError:
             return ''
     log = _read('autoupdate.log').splitlines()[-8:]
-    return jsonify({'requested': os.path.exists(UPDATE_FLAG),
+    return jsonify({'requested': _UPDATE['running'],
                     'deployed': _read('deployed-sha')[:7],
                     'log': log,
-                    'installed': bool(_read('autoupdate.log') or _read('deployed-sha'))})
+                    'installed': os.path.exists(UPDATE_SCRIPT)})
+
+def ocupado():
+    """¿Hay descargas propias (Spotify, podcasts) en marcha? (para no reiniciar)"""
+    return any(j.get('status') not in ('hecho', 'error', 'ya existe') and not j.get('cola_id')
+               for j in list(JOBS.values()))
 
 
 if __name__ == '__main__':
-    _start_ytdlp_update_loop()
-    app.run(host='0.0.0.0', port=8090)
+    # Normalmente lo arranca app.py del panel. Así solo sirve para pruebas.
+    app.run(host='0.0.0.0', port=int(os.environ.get('TV_PUERTO') or 8090))

@@ -2,11 +2,14 @@
 
 ## Resumen rápido (desde 0.7.0)
 
-- **Descargador (ytdl):** se actualiza solo cada vez que se abre la app en la
-  tele (o con el botón «Buscar actualización ahora»): dockge mira la rama `main`; si hay cambios en `service/`, construye la imagen,
-  pasa los tests y solo entonces la instala (espera si hay descargas en
-  marcha). Registro: `/var/log/ytdl-autoupdate.log` en dockge. No hace falta
-  pegar comandos.
+- **Descargador (desde 0.8.0, en el Linux Mint 192.168.8.113):** es el panel
+  de descargas del Mint (`mint/`; la app usa el puerto 8090). Se actualiza
+  solo cada vez que se abre la app en la tele (o con «Buscar actualización
+  ahora»): mira la rama `main`; si hay cambios en `mint/`, pasa los tests y
+  solo entonces los instala (se reinicia cuando no hay descargas). Registro:
+  `/opt/panel-descargas/datos-tv/autoupdate.log` en el Mint. El Docker
+  «ytdl» de dockge (`service/`) está parado; dockge solo lleva atvloadly y
+  atvtext.
 - **App:** cada versión nueva se compila en GitHub Actions y se instala con
   atvloadly (pasos 2 y 3). Cierra la app en la tele antes de instalar.
 - **Firma:** la renovación semanal la hace Muse, como hasta ahora.

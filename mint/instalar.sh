@@ -8,6 +8,7 @@ set -euo pipefail
 
 DESTINO=/opt/panel-descargas
 PUERTO=8080
+PUERTO_TV=8090   # API de la app «Música y Radio» del Apple TV (tv_api.py)
 SERVICIO=panel-descargas
 CRED_DIR=/etc/panel-descargas
 
@@ -56,15 +57,15 @@ verde "Paquetes listos."
 
 # --------------------------------------------------------------------------- programa
 paso "Copiando el programa a $DESTINO"
-mkdir -p "$DESTINO/bin" "$DESTINO/static"
+mkdir -p "$DESTINO/bin" "$DESTINO/static" "$DESTINO/datos-tv"
 if [[ $ORIGEN != "$DESTINO" ]]; then
-  for f in app.py ajustes.py carpetas.py trabajos.py youtube.py espejo.py spotify.py \
-           spotify_api.py spotify_web.py spotdl_runner.py realdebrid.py historial.py requirements.txt \
-           spotify.env.example instalar.sh actualizar.sh LEEME.md DESCRIPCION.md DOCUMENTACION.md; do
-    [[ -f $ORIGEN/$f ]] && cp "$ORIGEN/$f" "$DESTINO/$f"
-  done
-  cp "$ORIGEN"/static/* "$DESTINO/static/"
+  cp -f "$ORIGEN"/*.py "$ORIGEN"/*.sh "$ORIGEN"/*.md "$ORIGEN/requirements.txt" \
+        "$ORIGEN/spotify.env.example" "$DESTINO/"
+  cp -f "$ORIGEN"/static/* "$DESTINO/static/"
+  if [[ -d $ORIGEN/tests ]]; then rm -rf "$DESTINO/tests" && cp -r "$ORIGEN/tests" "$DESTINO/tests"; fi
 fi
+chmod +x "$DESTINO"/*.sh
+chmod 700 "$DESTINO/datos-tv"
 [[ -f $DESTINO/spotify.env ]] || cp "$DESTINO/spotify.env.example" "$DESTINO/spotify.env"
 chown -R "$USUARIO:$GRUPO" "$DESTINO"
 verde "Programa copiado."
@@ -198,11 +199,30 @@ for unidad in "${UNIDADES[@]}"; do
   fi
 done
 
+# --------------------------------------------------------------------------- datos del Docker antiguo
+# La API de la tele estaba antes en el Docker «ytdl» de Proxmox. Si aún responde, se traen
+# los canales seguidos y la copia de ajustes de la app (sin contraseñas). Solo la primera vez.
+VIEJO=${DESCARGADOR_VIEJO:-http://192.168.8.165:8090}
+for par in "channels|channels.json" "app-backup|app-backup.json"; do
+  IFS='|' read -r RUTA ARCHIVO <<<"$par"
+  [[ -s $DESTINO/datos-tv/$ARCHIVO ]] && continue
+  if curl -fsS --max-time 10 "$VIEJO/api/$RUTA" -o "$DESTINO/datos-tv/$ARCHIVO.tmp" 2>/dev/null \
+     && "$DESTINO/venv/bin/python" -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d and "error" not in d else 1)' \
+        "$DESTINO/datos-tv/$ARCHIVO.tmp" 2>/dev/null; then
+    mv "$DESTINO/datos-tv/$ARCHIVO.tmp" "$DESTINO/datos-tv/$ARCHIVO"
+    chmod 600 "$DESTINO/datos-tv/$ARCHIVO"
+    verde "Traído del descargador antiguo: $ARCHIVO"
+  else
+    rm -f "$DESTINO/datos-tv/$ARCHIVO.tmp"
+  fi
+done
+chown -R "$USUARIO:$GRUPO" "$DESTINO/datos-tv"
+
 # --------------------------------------------------------------------------- servicio
 paso "Dejando el panel como servicio (arranca solo al encender el Mint)"
 cat >/etc/systemd/system/$SERVICIO.service <<EOF
 [Unit]
-Description=Panel de descargas (YouTube, Spotify y copia espejo)
+Description=Panel de descargas (YouTube, Spotify, Real-Debrid, copia espejo y API del Apple TV)
 Wants=network-online.target
 After=network-online.target remote-fs.target
 
@@ -214,6 +234,8 @@ Environment=PATH=$DESTINO/bin:$DESTINO/venv/bin:/usr/local/bin:/usr/bin:/bin
 Environment=HOME=$CASA
 Environment=PYTHONUNBUFFERED=1
 Environment=PANEL_PUERTO=$PUERTO
+Environment=TV_PUERTO=$PUERTO_TV
+Environment=PANEL_URL=http://$IP_MINT:$PUERTO
 ExecStart=$DESTINO/venv/bin/python $DESTINO/app.py
 Restart=always
 RestartSec=3
@@ -229,7 +251,8 @@ systemctl restart $SERVICIO || true
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow from 192.168.0.0/16 to any port $PUERTO proto tcp >/dev/null
-  verde "Cortafuegos: abierto el puerto $PUERTO para la red de casa."
+  ufw allow from 192.168.0.0/16 to any port $PUERTO_TV proto tcp >/dev/null
+  verde "Cortafuegos: abiertos los puertos $PUERTO y $PUERTO_TV para la red de casa."
 fi
 
 sleep 3
@@ -238,6 +261,7 @@ echo
 if systemctl is-active --quiet $SERVICIO; then
   verde "¡Listo! Abre en el navegador de cualquier equipo de casa:"
   verde "    http://$IP:$PUERTO"
+  verde "La app del Apple TV usa: http://$IP:$PUERTO_TV  (Ajustes de la app → Descargador)"
 else
   rojo "El panel no ha arrancado. Mira qué pasa con:  journalctl -u $SERVICIO -n 50"
 fi

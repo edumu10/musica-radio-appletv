@@ -10,7 +10,7 @@ import subprocess
 
 import pytest
 
-import app as svc
+import tv_api as svc
 
 BASE = 'http://192.168.8.1:6008/disk1_part1/Videos/Youtube/'
 

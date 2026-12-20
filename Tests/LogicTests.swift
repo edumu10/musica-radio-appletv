@@ -16,13 +16,22 @@ final class LogicTests: XCTestCase {
     }
 
     func testServiceBase() {
-        let fallback = "http://192.168.8.165:8090"
+        let fallback = "http://192.168.8.113:8090"
         XCTAssertEqual(PureLogic.serviceBase(raw: nil, fallback: fallback), fallback)
         XCTAssertEqual(PureLogic.serviceBase(raw: "", fallback: fallback), fallback)
-        XCTAssertEqual(PureLogic.serviceBase(raw: "192.168.8.165:8090/", fallback: fallback),
-                       "http://192.168.8.165:8090")
+        XCTAssertEqual(PureLogic.serviceBase(raw: "192.168.8.50:8090/", fallback: fallback),
+                       "http://192.168.8.50:8090")
         XCTAssertEqual(PureLogic.serviceBase(raw: "http://casa:8090///", fallback: fallback),
                        "http://casa:8090")
+    }
+
+    func testServiceBaseAntiguoPasaAlMint() {
+        XCTAssertEqual(PureLogic.defaultServiceBase, "http://192.168.8.113:8090")
+        XCTAssertEqual(PureLogic.serviceBase(raw: "http://192.168.8.165:8090/",
+                                             fallback: PureLogic.defaultServiceBase),
+                       "http://192.168.8.113:8090")
+        XCTAssertEqual(PureLogic.serviceBase(raw: nil, fallback: PureLogic.defaultServiceBase),
+                       "http://192.168.8.113:8090")
     }
 
     func testParseCuesSRT() {

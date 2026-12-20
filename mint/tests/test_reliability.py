@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-import app as svc
+import tv_api as svc
 
 
 @pytest.fixture()
@@ -263,13 +263,13 @@ def test_status_endpoint_y_pagina(client, monkeypatch):
     assert set(d) == {'yt_dlp', 'spotdl'}
     assert d['spotdl']['autoupdate'] is False
     html = client.get('/').get_data(as_text=True)
-    assert 'Estado yt-dlp / spotDL' in html
+    assert 'Descargador de la tele' in html
     assert 'Errores de la app' in html
     assert "fetch('/api/client-log?limit=20')" in html
-    assert "fetch('/api/ytdlp/status')" in html
+    assert "fetch('/api/self-update')" in html
     # el JS va en un f-string: no deben quedar llaves dobladas sin renderizar
-    assert 'loadReliability(){{' not in html
-    assert 'async function loadReliability(){' in html
+    assert 'load(){{' not in html
+    assert 'async function load(){' in html
 
 
 def test_cache_play_limpia_restos_y_respeta_limite(tmp_path, monkeypatch):
@@ -346,12 +346,27 @@ def test_pagina_js_sin_errores_y_formularios_sin_get(client):
     assert r.returncode == 0, r.stderr[-400:]
 
 
-def test_actualizacion_manual_deja_marca_y_lee_estado(client, tmp_path, monkeypatch):
+def test_actualizacion_manual_lanza_script_y_reinicia_si_instala(client, tmp_path, monkeypatch):
+    import time, types
     monkeypatch.setattr(svc, 'DATA', str(tmp_path))
-    monkeypatch.setattr(svc, 'UPDATE_FLAG', str(tmp_path / 'update-now'))
+    script = tmp_path / 'actualizar.sh'
+    script.write_text('echo "$MANUAL" > "$YTDL_DATA/manual"; exit 10\n')
+    monkeypatch.setattr(svc, 'UPDATE_SCRIPT', str(script))
+    monkeypatch.setattr(svc, '_UPDATE', {'running': False, 'last': 0.0})
+    reinicios = []
+    monkeypatch.setattr(svc, 'PANEL', types.SimpleNamespace(
+        reiniciar_cuando_libre=lambda: reinicios.append(1)))
     (tmp_path / 'autoupdate.log').write_text('a\nInstalada versión abc1234\n')
     (tmp_path / 'deployed-sha').write_text('abc1234deadbeef')
     j = client.post('/api/self-update').get_json()
-    assert j['requested'] and j['deployed'] == 'abc1234'
+    assert j['deployed'] == 'abc1234' and j['installed']
     assert j['log'][-1] == 'Instalada versión abc1234'
-    assert (tmp_path / 'update-now').exists()
+    for _ in range(50):
+        if reinicios: break
+        time.sleep(0.05)
+    assert reinicios == [1]
+    assert (tmp_path / 'manual').read_text().strip() == '1'
+    # Un segundo aviso seguido (la app al abrirse) no lanza otra vez el script.
+    client.post('/api/self-update')
+    time.sleep(0.2)
+    assert reinicios == [1]

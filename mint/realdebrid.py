@@ -765,17 +765,28 @@ class GestorRD:
                 self.identificando.append(b)
         self._ident_evento.set()
 
-    def _anadir(self, b: dict, movie=None) -> None:
+    def _anadir(self, b: dict, movie=None, kind: str | None = None, plex: bool | None = None) -> list[str]:
+        """Mete en la cola los enlaces del lote `b`. `kind` y `plex` cambian, solo para este
+        lote, el destino (pelis/series/otra) y el renombrado de los ajustes (lo usa la tele)."""
         c = self.conf()
-        kind = c.get("destino") or "pelis"
+        kind = kind or c.get("destino") or "pelis"
         base = (c.get(kind) or "").strip()
+        plex = bool(c.get("plex")) if plex is None else bool(plex)
         labels = b.get("labels")
+        ids = []
         with self.lock:
             for i, link in enumerate(b["links"]):
                 label = labels[i] if labels else link
-                self.jobs.append(self._nuevo_job(link, b["dest"], label, kind, base, b.get("torrent_name", ""),
-                                                 bool(c.get("plex")), b.get("override", ""), movie))
+                job = self._nuevo_job(link, b["dest"], label, kind, base, b.get("torrent_name", ""),
+                                      plex, b.get("override", ""), movie)
+                self.jobs.append(job)
+                ids.append(job.iid)
         self._guardar_cola()
+        return ids
+
+    def anadir_lote(self, b: dict, kind: str, plex: bool, movie=None) -> list[str]:
+        """Para la app de la tele: la película ya viene identificada (o se pidió sin identificar)."""
+        return self._anadir(b, movie=movie, kind=kind, plex=plex)
 
     # ------------------------------------------------------------ identificación de películas
     def _identificador(self) -> None:

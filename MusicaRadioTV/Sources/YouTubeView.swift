@@ -505,8 +505,8 @@ struct YouTubeView: View {
     @State var shortsIndex = 0
     @State var quality = UserDefaults.standard.string(forKey: "ytQuality") ?? "1080"
     var base: String {
-        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
-        return v.isEmpty ? "http://192.168.8.165:8090" : v
+        PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
+                              fallback: PureLogic.defaultServiceBase)
     }
     static func loadLater() -> [YTResult] {
         if let d = UserDefaults.standard.data(forKey: "ytWatchLater"),

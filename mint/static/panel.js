@@ -79,6 +79,7 @@ async function descargarYouTube() {
     const r = await api("/api/youtube/descargar", {
       url: $("#yt-url").value, carpeta: $("#yt-carpeta").value, calidad: $("#yt-calidad").value,
       lista_completa: $("#yt-lista").checked, subtitulos: $("#yt-subs").checked,
+      audio: $("#yt-audio").checked,
     });
     $("#yt-url").value = "";
     aviso(r.anadidos === 1 ? "Añadido a la cola" : `${r.anadidos} enlaces añadidos a la cola`, true);

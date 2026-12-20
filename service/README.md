@@ -1,3 +1,10 @@
+> **Parado desde la 0.8.0 (20-12-2026).** La app ya no usa este Docker: el
+> descargador vive en el panel del Linux Mint (carpeta `mint/`, puerto 8090).
+> Se conserva para poder volver atrás (en dockge: arrancar el stack `ytdl` y
+> poner `http://192.168.8.165:8090` en Ajustes de la app no basta, porque la
+> app la trata como antigua: habría que quitarla de `retiredServiceBases` en
+> `PureLogic.swift`).
+
 # Descargador (:8090) — código del servicio
 
 Copia sincronizada del servicio que corre en el LXC dockge (104),

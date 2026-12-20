@@ -3,6 +3,22 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.0 — 20-12-2026
+
+Descargador en el Linux Mint:
+- La app usa ahora el panel de descargas del Mint (http://192.168.8.113:8090)
+  en lugar del Docker «ytdl» de Proxmox. Si en Ajustes estaba guardada la
+  dirección antigua (192.168.8.165:8090), se usa la nueva sola.
+- Las descargas de la tele (YouTube, Real-Debrid) entran en las mismas colas
+  que la página del panel, con el mismo token, carpetas e historial (📺).
+- Disco del router y discos Pelis/Series como carpetas del Mint: sin WebDAV,
+  sin SMB y sin contraseñas en el descargador.
+- YouTube «solo audio» (MP3) también desde la página del panel.
+- El panel se actualiza solo desde GitHub (carpeta `mint/`) al abrir la app,
+  pasando los tests antes de instalar.
+- Ajustes › Salud: «Discos del Mint (Pelis, Series, Música)».
+- Proxmox queda solo con atvloadly (firma) y atvtext.
+
 ## 0.7.0 — 20-12-2026
 
 App (Apple TV):

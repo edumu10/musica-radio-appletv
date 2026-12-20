@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
 jobs:
   service-tests:
-    name: Tests del servicio (pytest)
+    name: Tests del servicio y del panel del Mint (pytest)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +21,10 @@ jobs:
           else
             echo "Sin service/tests en el repo todavía: job preparado, nada que ejecutar."
           fi
+      - name: Ejecutar pytest del panel del Mint (descargador de la app)
+        run: |
+          python -m pip install flask yt-dlp pytest
+          cd mint && python -m pytest tests -q
   logic-tests:
     name: Tests Swift de lógica pura (macOS)
     runs-on: macos-latest

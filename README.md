@@ -2,7 +2,10 @@
 
 App tvOS (SwiftUI, tvOS 17+) que reúne Música de Plex, Radio, Vídeos del
 disco, YouTube, TV TDT, Podcasts y Descargas. El trabajo pesado lo hace el
-servicio de casa («Descargador», `service/`, 192.168.8.165:8090).
+panel de descargas del Linux Mint (`mint/`, http://192.168.8.113:8090 para la
+app y :8080 para la web). `service/` es el Descargador de Docker antiguo
+(Proxmox, 192.168.8.165:8090), parado desde la 0.8.0; se conserva por si hay
+que volver atrás.
 
 **Para compilar e instalar: lee [MUSE.md](MUSE.md).** Son 4 pasos.
 

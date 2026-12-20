@@ -42,8 +42,11 @@ PLANTILLA_CANAL = (f"{_CANAL}/Season %(upload_date>%Y|0000)s/"
                    f"{_CANAL} - %(upload_date>%Y-%m-%d|0000-00-00)s - %(title).70s.%(ext)s")
 PLANTILLA_LISTA = ("%(playlist_title).40s/Season 01/"
                    "%(playlist_title).40s - S01E%(playlist_index)03d - %(title).70s.%(ext)s")
+# Solo audio (MP3), p. ej. desde la app de la tele: Canal/Título.mp3
+PLANTILLA_AUDIO = f"{_CANAL}/%(title).90s.%(ext)s"
 
 MAX_SIN_PREGUNTAR = 5  # con más vídeos que esto, se pregunta cuáles bajar
+MAX_SIN_ELEGIR = 100   # si nadie puede elegir (pedido desde la tele), se bajan como mucho estos
 
 
 def avisos_herramientas() -> list[str]:
@@ -274,7 +277,10 @@ def _item_label(info: dict) -> str:
     return f"[{idx}/{total}] {title}" if idx and total else title
 
 
-def _build_opts(t: Trabajo, dest: Path, height: int | None, whole_list: bool, subs: bool) -> dict:
+def _build_opts(t: Trabajo, dest: Path, height: int | None, whole_list: bool, subs: bool,
+                audio: bool = False) -> dict:
+    if audio:
+        subs = False
     sort = ["vcodec:h264", "ext:mp4:m4a"]
     if height:
         sort.insert(0, f"res:{height}")
@@ -306,7 +312,7 @@ def _build_opts(t: Trabajo, dest: Path, height: int | None, whole_list: bool, su
         elif d["status"] == "finished":
             t.poner(progreso=100, etiqueta=_item_label(info), estado="Procesando…")
 
-    return {
+    opts = {
         **subs_opts,
         "format": "bv*+ba/b" if has_ffmpeg else "b",
         "format_sort": sort,
@@ -343,6 +349,22 @@ def _build_opts(t: Trabajo, dest: Path, height: int | None, whole_list: bool, su
         "noprogress": True,
         "js_runtimes": {r: {} for r in ("deno", "node") if shutil.which(r)} or {"deno": {}},
     }
+    if audio:
+        # Solo el sonido, en MP3 con la carátula dentro (sin subtítulos ni descripción).
+        opts.update({
+            "format": "bestaudio/best",
+            "outtmpl": {"default": PLANTILLA_AUDIO, "pl_thumbnail": ""},
+            "writedescription": False,
+            "writethumbnail": has_ffmpeg,
+            "postprocessors": [
+                {"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"},
+                {"key": "FFmpegMetadata", "add_metadata": True},
+                {"key": "EmbedThumbnail"},
+            ] if has_ffmpeg else [],
+        })
+        opts.pop("merge_output_format", None)
+        opts.pop("format_sort", None)
+    return opts
 
 
 def _flatten(ydl, info: dict) -> list[dict]:
@@ -360,7 +382,9 @@ def _flatten(ydl, info: dict) -> list[dict]:
 
 
 def descargar(t: Trabajo, url: str, carpeta: str, calidad: str, lista_completa: bool,
-              subtitulos: bool) -> str:
+              subtitulos: bool, audio: bool = False, preguntar: bool = True) -> str:
+    """`audio`: solo MP3. `preguntar`: False si nadie puede elegir vídeos en la página
+    (pedido desde la tele): se bajan todos, hasta MAX_SIN_ELEGIR."""
     dest = Path(carpeta).expanduser()
     problema = problema_escritura(dest)
     if problema:
@@ -373,7 +397,7 @@ def descargar(t: Trabajo, url: str, carpeta: str, calidad: str, lista_completa: 
 
     t.log(f"\n=== {url}")
     t.poner(progreso=None, etiqueta="", estado="Obteniendo la lista de vídeos…")
-    opts = _build_opts(t, dest, CALIDADES.get(calidad), lista_completa, subtitulos)
+    opts = _build_opts(t, dest, CALIDADES.get(calidad), lista_completa, subtitulos, audio)
     targets = [url]
     try:
         with SubsYDL({**opts, "progress_hooks": [], "postprocessors": [],
@@ -389,14 +413,18 @@ def descargar(t: Trabajo, url: str, carpeta: str, calidad: str, lista_completa: 
             if is_channel:
                 t.log(f"Canal: {nombre or first.get('title')}")
             else:
-                opts["outtmpl"] = {"default": PLANTILLA_LISTA, "pl_thumbnail": ""}
+                if not audio:
+                    opts["outtmpl"] = {"default": PLANTILLA_LISTA, "pl_thumbnail": ""}
                 t.log(f"Lista: {nombre}")
             t.log(f"{len(entries)} vídeos encontrados.")
             if not entries:
                 return "No hay vídeos que descargar en ese enlace."
 
             chosen = list(range(1, len(entries) + 1))
-            if len(entries) > MAX_SIN_PREGUNTAR:
+            if not preguntar and len(entries) > MAX_SIN_ELEGIR:
+                t.log(f"Pedido desde la tele: se bajan los {MAX_SIN_ELEGIR} primeros de {len(entries)}.")
+                chosen = chosen[:MAX_SIN_ELEGIR]
+            elif preguntar and len(entries) > MAX_SIN_PREGUNTAR:
                 t.poner(estado="Elige qué vídeos descargar…")
                 chosen = t.preguntar({
                     "tipo": "videos",
@@ -471,17 +499,33 @@ class ColaYouTube:
         tmp.write_text(self._json.dumps(self.items, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.archivo)
 
-    def anadir(self, urls: list[str], carpeta: str, calidad: str, lista_completa: bool, subtitulos: bool) -> int:
+    def anadir(self, urls: list[str], carpeta: str, calidad: str, lista_completa: bool, subtitulos: bool,
+               **extra) -> int:
+        self.anadir_ids(urls, carpeta, calidad, lista_completa, subtitulos, **extra)
+        return len(urls)
+
+    def anadir_ids(self, urls: list[str], carpeta: str, calidad: str, lista_completa: bool,
+                   subtitulos: bool, audio: bool = False, preguntar: bool = True, origen: str = "web",
+                   titulo: str = "") -> list[str]:
+        """Como anadir, pero devuelve los ids. `origen`: "web" o "tele" (la app del Apple TV)."""
         import time
+        ids = []
         with self._lock:
             for n, url in enumerate(urls):
+                ident = f"{time.time():.6f}-{n}"
                 self.items.append({
-                    "id": f"{time.time():.6f}-{n}", "url": url, "carpeta": carpeta, "calidad": calidad,
+                    "id": ident, "url": url, "carpeta": carpeta, "calidad": calidad,
                     "lista_completa": lista_completa, "subtitulos": subtitulos,
+                    "audio": audio, "preguntar": preguntar, "origen": origen, "titulo": titulo,
                     "estado": "en cola", "resultado": "",
                 })
+                ids.append(ident)
             self._guardar()
-        return len(urls)
+        return ids
+
+    def buscar(self, ident: str) -> dict | None:
+        with self._lock:
+            return next((dict(i) for i in self.items if i["id"] == ident), None)
 
     def quitar(self, ident: str) -> bool:
         with self._lock:
@@ -534,8 +578,10 @@ class ColaYouTube:
 
             if not self.t.iniciar(
                     lambda t, i=item: descargar(t, i["url"], i["carpeta"], i["calidad"],
-                                                i["lista_completa"], i["subtitulos"]),
-                    resumen=item["url"], al_terminar=terminar):
+                                                i["lista_completa"], i["subtitulos"],
+                                                bool(i.get("audio")), i.get("preguntar", True)),
+                    resumen=("📺 " if item.get("origen") == "tele" else "") + (item.get("titulo") or item["url"]),
+                    al_terminar=terminar):
                 # otro trabajo se ha adelantado: el ítem vuelve a la cola y se reintenta
                 with self._lock:
                     item["estado"] = "en cola"

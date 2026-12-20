@@ -11,6 +11,7 @@ Un único panel web que sustituye a las herramientas de Windows
 | **Copia espejo** | el `robocopy /MIR` de `Copia espejo de Musica` | Varias copias espejo (Música, Series, Películas…), con simulación previa y copia automática diaria opcional |
 | **Historial** | — | Todo lo descargado y copiado, con fecha y resultado |
 | **Ajustes** | `actualizar_yt-dlp.bat` | Muestra si las unidades están montadas y actualiza yt-dlp y spotDL (a mano o sola cada semana) |
+| **API de la tele** (puerto 8090) | el Docker «ytdl» de Proxmox | La app «Música y Radio» del Apple TV: vídeos del disco, streaming, YouTube, TDT, radio, podcasts y sus descargas (que entran en las colas de este panel) |
 
 Se maneja desde el navegador de cualquier equipo o móvil de casa: `http://IP-DEL-MINT:8080`.
 Lo que está en marcha sigue en el Mint aunque cierres el navegador o apagues el PC de Windows.

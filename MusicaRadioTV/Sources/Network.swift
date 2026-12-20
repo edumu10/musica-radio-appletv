@@ -136,7 +136,7 @@ enum WebDAV {
 enum CleanupAPI {
     static var base: String {
         PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
-                              fallback: "http://192.168.8.165:8090")
+                              fallback: PureLogic.defaultServiceBase)
     }
     static func fmtSize(_ bytes: Double?) -> String {
         guard let bytes else { return "tamaño desconocido" }
@@ -215,7 +215,7 @@ enum HealthAPI {
         ("downloader", "Descargador"),
         ("plex", "Plex"),
         ("router_disk", "Disco del router"),
-        ("media_113", "Equipo 192.168.8.113"),
+        ("media_113", "Discos del Mint (Pelis, Series, Música)"),
     ]
 
     static func fetch(plex: Plex?) async -> HealthReport {

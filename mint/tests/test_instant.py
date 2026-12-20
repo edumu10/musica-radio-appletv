@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-import app as svc
+import tv_api as svc
 
 
 @pytest.fixture()

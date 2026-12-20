@@ -42,6 +42,9 @@ copia de Música → `/mnt/nas/router/MUSICA`.
 | Archivo | Para qué |
 |---|---|
 | `app.py` | Servidor web (Flask) y API del panel |
+| `tv_api.py` | API de la app «Música y Radio» del Apple TV (puerto 8090); manda sus descargas a las colas del panel |
+| `actualizar-desde-github.sh` | Instala sola la última versión de la carpeta `mint/` de GitHub si pasa los tests |
+| `tests/` | Tests (pytest) de la API de la tele y de las colas |
 | `youtube.py` | Lógica de descarga de YouTube (yt-dlp) |
 | `spotify.py`, `spotify_api.py`, `spotify_web.py`, `spotdl_runner.py` | Búsqueda de discografías y descarga con spotDL |
 | `espejo.py` | Copias espejo con rsync |
@@ -57,7 +60,8 @@ copia de Música → `/mnt/nas/router/MUSICA`.
 
 ## Actualizar el programa en el Mint
 
-Copia la carpeta al Mint y vuelve a ejecutar `sudo bash instalar.sh`: actualiza el programa y
-conserva los ajustes. Para reiniciar el panel: `sudo systemctl restart panel-descargas`.
+Se actualiza solo desde GitHub (carpeta `mint/` del repositorio `edumu10/musica-radio-appletv`)
+cada vez que se abre la app en la tele. A mano: copia la carpeta al Mint y vuelve a ejecutar
+`sudo bash instalar.sh`: actualiza el programa y conserva los ajustes. Para reiniciar el panel: `sudo systemctl restart panel-descargas`.
 
 Descarga solo contenido que tengas derecho a guardar.
