@@ -7,8 +7,12 @@ Todo se ejecuta en el Mint: lo que esté en marcha sigue aunque cierres el naveg
 el PC de Windows. Las colas se guardan en disco, así que también siguen tras un reinicio del panel.
 
 Desde el 20/12/2026 el panel también atiende a la app **«Música y Radio» del Apple TV** en
-**http://192.168.8.113:8090** (antes lo hacía el Docker «ytdl» de Proxmox, ver
-[sección 1b](#1b-app-del-apple-tv-puerto-8090)).
+**http://192.168.8.113:8090** (antes lo hacía el Docker «ytdl» de Proxmox, hoy parado sin
+borrar, ver [sección 1b](#1b-app-del-apple-tv-puerto-8090)). La app va por la **v1.0.8**.
+
+**Si se rompe este ordenador, Proxmox o hay que reinstalar la app en el Apple TV,
+la guía completa es [../RESCATE.md](../RESCATE.md)** (también viaja una copia con la
+copia diaria del panel en el disco del router).
 
 ---
 
