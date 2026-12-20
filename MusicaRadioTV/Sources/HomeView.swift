@@ -318,19 +318,37 @@ struct HomeView: View {
                                      artworkURL: URL(string: sub.artwork))])
     }
 
-    // Igual que en la pestaña YouTube: el servicio prepara y luego suena.
+    // Igual que en la pestaña YouTube: preparar y consultar el estado,
+    // sin descargar el vídeo entero para sondear si ya está listo.
     func playYT(_ r: YTResult) async {
         ytStatus = "Preparando vídeo…"
-        for _ in 0..<60 {
+        var req = URLRequest(url: URL(string: CleanupAPI.base + "/api/play/prepare")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["ids": [r.id]])
+        _ = try? await URLSession.shared.data(for: req)
+        let started = Date()
+        for _ in 0..<170 {
             do {
-                let (_, resp) = try await URLSession.shared.data(
-                    from: URL(string: CleanupAPI.base + "/api/play/" + r.id)!)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if code == 206 || code == 200 {
-                    ytPlaying = r
-                    ytPlayingURL = URL(string: CleanupAPI.base + "/api/play/" + r.id)
-                    ytStatus = ""
-                    return
+                var sreq = URLRequest(url: URL(string: CleanupAPI.base + "/api/play/" + r.id + "/status")!)
+                sreq.timeoutInterval = 10
+                let (data, _) = try await URLSession.shared.data(for: sreq)
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let st = obj["status"] as? String ?? ""
+                    if st == "ready" {
+                        ytPlaying = r
+                        ytPlayingURL = URL(string: CleanupAPI.base + "/api/play/" + r.id)
+                        ytStatus = ""
+                        return
+                    }
+                    if st == "error" {
+                        ytStatus = "No se pudo preparar: \(obj["error"] as? String ?? "")"
+                        return
+                    }
+                    let pr = obj["progress"] as? Int ?? 0
+                    let secs = Int(Date().timeIntervalSince(started))
+                    ytStatus = pr > 0 ? "Preparando vídeo… \(pr)% (\(secs) s)"
+                                      : "Preparando vídeo… (\(secs) s)"
                 }
             } catch {
                 ytStatus = "El descargador no responde en \(CleanupAPI.base)"
@@ -338,7 +356,7 @@ struct HomeView: View {
                                  message: "El descargador no responde al preparar vídeo de YouTube")
                 return
             }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 700_000_000)
         }
         ytStatus = "Tarda demasiado en preparar el vídeo"
         ClientLog.report(tab: "Inicio", category: "reproduccion",
