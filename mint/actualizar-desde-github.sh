@@ -16,7 +16,14 @@ set -euo pipefail
 
 REPO="edumu10/musica-radio-appletv"
 BRANCH="${RAMA:-main}"   # RAMA=otra-rama solo para probar
-DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+DIR=${PANEL_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+# Este script se sobrescribe a sí mismo al instalar: se ejecuta desde una copia.
+if [[ -z ${PANEL_DIR:-} ]]; then
+    copia=$(mktemp)
+    cp "${BASH_SOURCE[0]}" "$copia"
+    PANEL_DIR=$DIR exec bash "$copia" "$@"
+fi
+trap 'rm -f "${BASH_SOURCE[0]}"' EXIT
 DATOS=${YTDL_DATA:-$DIR/datos-tv}
 LOG="$DATOS/autoupdate.log"
 STATE="$DATOS/deployed-sha"
@@ -34,8 +41,9 @@ exec 9>"$DATOS/.autoupdate.lock"
 flock -n 9 || exit 0
 [[ ${MANUAL:-0} == 1 ]] && log "Buscando actualización…"
 
-sha=$(curl -fsS --max-time 20 "https://api.github.com/repos/$REPO/commits?sha=$BRANCH&path=mint&per_page=1" \
-      | grep -m1 '"sha"' | cut -d'"' -f4) || { log "GitHub no responde"; exit 0; }
+json=$(curl -fsS --max-time 20 "https://api.github.com/repos/$REPO/commits?sha=$BRANCH&path=mint&per_page=1") \
+    || { log "GitHub no responde"; exit 0; }
+sha=$(printf '%s\n' "$json" | grep -m1 '"sha"' | cut -d'"' -f4 || true)
 [[ -n $sha ]] || exit 0
 if [[ "$(cat "$STATE" 2>/dev/null || true)" == "$sha" ]]; then
     [[ ${MANUAL:-0} == 1 ]] && log "Ya tienes la última versión (${sha:0:7})"
@@ -43,7 +51,7 @@ if [[ "$(cat "$STATE" 2>/dev/null || true)" == "$sha" ]]; then
 fi
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" "${BASH_SOURCE[0]}"' EXIT
 curl -fsSL --max-time 300 "https://codeload.github.com/$REPO/tar.gz/$sha" | tar -xz -C "$tmp" --strip-components=1
 src="$tmp/mint"
 [[ -f $src/app.py && -f $src/tv_api.py && -d $src/tests ]] || { log "Descarga incompleta de ${sha:0:7}"; exit 0; }
