@@ -85,6 +85,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Si desde la última Release no ha cambiado la app (solo el panel del Mint,
+          # documentación…), no se publica otra: la tele no se reinstala para nada.
+          PREV=$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName 2>/dev/null || true)
+          if [ -n "$PREV" ]; then
+            git fetch -q --unshallow --tags origin || git fetch -q --tags origin || true
+            if git diff --quiet "$PREV" HEAD -- MusicaRadioTV project.yml 2>/dev/null; then
+              echo "La app no cambia desde $PREV: no se publica Release."
+              exit 0
+            fi
+          fi
           VER=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
           TAG="v${VER}-${{ github.run_number }}"
           gh release create "$TAG" MusicaRadioTV-unsigned.ipa \
