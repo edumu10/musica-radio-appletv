@@ -75,6 +75,62 @@ def actualizar_app(api: Callable = _api) -> str:
     return f"instalando la versión {r.get('version') or src.get('latest_version') or nueva}"
 
 
+def estado_version(api: Callable = _api) -> dict:
+    """Versión instalada y última Release según atvloadly, sin instalar nada.
+
+    La app lo consulta al abrir para avisar en pantalla si hay versión
+    nueva. Nunca devuelve campos sensibles de atvloadly.
+    """
+    instalando = bool(api('GET', '/api/apps/installing'))
+    apps = api('POST', '/api/sources/check', timeout=120) or []
+    app = next((a for a in apps if a.get('bundle_identifier') == BUNDLE), None)
+    if app is None:
+        return {'installed': None, 'latest': None,
+                'update_available': False, 'installing': instalando}
+    src = app.get('source') or {}
+    nueva = src.get('latest_build_id') or ''
+    return {
+        'installed': app.get('version') or src.get('version'),
+        'latest': src.get('latest_version') or None,
+        'update_available': bool(nueva and nueva != src.get('build_id')),
+        'installing': instalando,
+    }
+
+
+_pendiente: threading.Timer | None = None
+_pendiente_lock = threading.Lock()
+
+
+def programar_actualizacion(log: Callable[[str], None], espera: float = 30,
+                            api: Callable = _api) -> bool:
+    """Reintenta la instalación cuando la app se cierra en la tele.
+
+    La app avisa al panel al pasar a segundo plano; se espera un poco
+    (por si solo cambió de app un instante) y se pide a atvloadly que
+    instale si hay Release nueva. Un solo intento pendiente: avisos
+    seguidos reinician la espera, nunca hay dos instalaciones a la vez
+    (actualizar_app además comprueba /api/apps/installing).
+    """
+    global _pendiente
+
+    def _intentar():
+        global _pendiente
+        with _pendiente_lock:
+            _pendiente = None
+        try:
+            log('App cerrada en la tele: ' + actualizar_app(api))
+        except Exception as exc:  # noqa: BLE001  nunca tumbar el panel
+            log(f'App cerrada: no pude hablar con atvloadly ({type(exc).__name__})')
+
+    with _pendiente_lock:
+        if _pendiente is not None:
+            _pendiente.cancel()
+        _pendiente = threading.Timer(espera, _intentar)
+        _pendiente.daemon = True
+        _pendiente.start()
+    return True
+
+
 class Vigilante:
     """Detecta un reinicio del Apple TV (caída corta y vuelta) sin hilos ni red: testeable."""
 

@@ -13,6 +13,7 @@ struct ContentView: View {
     @State var showQueue = false
     @State var showNowPlaying = false
     @State var backupSynced = false
+    @State var newVersion = ""   // Release nueva esperando a que se cierre la app
     @Environment(\.scenePhase) var scenePhase
     var body: some View {
         Group {
@@ -41,15 +42,31 @@ struct ContentView: View {
                 var req = URLRequest(url: u); req.httpMethod = "POST"; req.timeoutInterval = 5
                 _ = try? await URLSession.shared.data(for: req)
             }
-            // Subir cambios de ajustes mientras la app está abierta.
+            await checkNewVersion()
+            // Subir cambios de ajustes mientras la app está abierta y
+            // mirar de vez en cuando si ha salido una versión nueva.
+            var minutes = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
                 await SettingsBackup.uploadIfChanged()
+                minutes += 1
+                if minutes % 30 == 0 { await checkNewVersion() }
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
                 Task { await SettingsBackup.uploadIfChanged() }
+                // Al cerrarse, el panel reintenta instalar la versión
+                // nueva (un solo intento, sin instalaciones en paralelo).
+                if !newVersion.isEmpty {
+                    Task.detached {
+                        guard let u = URL(string: CleanupAPI.base + "/api/app-closed")
+                        else { return }
+                        var req = URLRequest(url: u)
+                        req.httpMethod = "POST"; req.timeoutInterval = 5
+                        _ = try? await URLSession.shared.data(for: req)
+                    }
+                }
             }
         }
     }
@@ -87,6 +104,17 @@ struct ContentView: View {
             // Barra compacta de altura fija encima de todo; cada pestaña
             // deja libre ese hueco abajo (playerBarSpace) para que la barra
             // no tape listas ni fichas.
+            if !newVersion.isEmpty {
+                // Aviso no enfocable: no roba el mando a la pestaña.
+                Text("⬆️ Hay versión nueva (\(newVersion)): cierra la app para instalarla")
+                    .font(.headline)
+                    .padding(.horizontal, 28).padding(.vertical, 14)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .shadow(radius: 12, y: 4)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 90)
+                    .allowsHitTesting(false)
+            }
             if !player.title.isEmpty {
                 playerBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -103,6 +131,23 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $showLyrics) {
             LyricsView { showLyrics = false }
         }
+    }
+
+    // Pregunta al panel si atvloadly ve una Release más nueva que la
+    // instalada; si la hay, aviso en pantalla en vez de esperar en
+    // silencio a que la instalación se quede colgada con la app abierta.
+    func checkNewVersion() async {
+        guard let u = URL(string: CleanupAPI.base + "/api/app-update") else { return }
+        var req = URLRequest(url: u); req.timeoutInterval = 15
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              obj["update_available"] as? Bool == true,
+              let latest = obj["latest"] as? String, !latest.isEmpty
+        else { newVersion = ""; return }
+        let current = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        newVersion = PureLogic.isNewerVersion(latest: latest, current: current)
+            ? latest : ""
     }
 
     // Una línea: miniatura, título/artista truncados y controles.

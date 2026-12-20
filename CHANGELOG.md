@@ -3,6 +3,20 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.4 — 20-12-2026
+
+- Una sola vía de reproducción: Inicio, Buscar, YouTube y Shorts
+  preparan y reproducen el vídeo con el mismo código compartido
+  (VideoPlayback: preparar, sondear el estado con progreso y URL
+  lista), sin copias por pestaña que puedan divergir.
+- Pruebas de botones: catálogo de botones por pestaña con tests y
+  chequeo estático en CI que rompe el build si aparece un botón sin
+  acción o una copia divergente de la reproducción.
+- Versión nueva sin silencio: si hay Release nueva, la app avisa en
+  pantalla «Hay versión nueva: cierra la app para instalarla» y, al
+  cerrarse, el panel del Mint reintenta la instalación una sola vez,
+  sin instalaciones en paralelo.
+
 ## 0.8.3 — 20-12-2026
 
 - Arreglo: en Buscar, los botones Ver, Descargar y Después de YouTube

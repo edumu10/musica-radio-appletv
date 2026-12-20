@@ -24,6 +24,8 @@ jobs:
           else
             echo "Sin service/tests en el repo todavía: job preparado, nada que ejecutar."
           fi
+      - name: Chequeo de botones y vía única de reproducción
+        run: python3 Tests/check_buttons.py
       - name: Ejecutar pytest del panel del Mint (descargador de la app)
         run: |
           python -m pip install flask yt-dlp pytest

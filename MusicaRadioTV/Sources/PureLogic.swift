@@ -269,6 +269,58 @@ enum PureLogic {
         }
         return current
     }
+    // Catálogo de botones que deben tener acción en cada pestaña.
+    // Los tests lo comprueban y el chequeo estático de CI
+    // (Tests/check_buttons.py) rompe el build si aparece un botón
+    // sin acción o una copia divergente de la reproducción.
+    struct TabButtonSpec: Equatable {
+        let tab: String
+        let id: String
+        let label: String
+    }
+    static let tabButtons: [TabButtonSpec] = [
+        .init(tab: "Inicio", id: "ver", label: "Ver"),
+        .init(tab: "Inicio", id: "escuchar-podcast", label: "Escuchar"),
+        .init(tab: "Inicio", id: "radio", label: "Radio"),
+        .init(tab: "Buscar", id: "ver", label: "▶ Ver"),
+        .init(tab: "Buscar", id: "descargar", label: "⬇ Descargar"),
+        .init(tab: "Buscar", id: "despues", label: "🕐 Después"),
+        .init(tab: "Buscar", id: "buscar", label: "🔍 Buscar"),
+        .init(tab: "YouTube", id: "ver", label: "Ver"),
+        .init(tab: "YouTube", id: "descargar", label: "Descargar"),
+        .init(tab: "YouTube", id: "despues", label: "Ver después"),
+        .init(tab: "Shorts", id: "descargar", label: "⬇ Descargar"),
+        .init(tab: "Shorts", id: "quitar", label: "Quitar"),
+        .init(tab: "Vídeos", id: "reproducir", label: "Reproducir"),
+        .init(tab: "Música", id: "reproducir", label: "Reproducir"),
+        .init(tab: "Radio", id: "reproducir", label: "Reproducir"),
+        .init(tab: "Podcasts", id: "escuchar", label: "▶ Escuchar"),
+        .init(tab: "Podcasts", id: "descargar", label: "Descargar al disco"),
+        .init(tab: "Reproductor", id: "pausa", label: "Pausa"),
+        .init(tab: "Reproductor", id: "parar", label: "⏹ Parar"),
+    ]
+    static func buttons(tab: String) -> [TabButtonSpec] {
+        tabButtons.filter { $0.tab == tab }
+    }
+
+    // ¿La versión `latest` es más nueva que `current`? Comparación
+    // numérica por tramos ("0.8.10" > "0.8.9"); admite prefijo "v".
+    static func isNewerVersion(latest: String, current: String) -> Bool {
+        func parts(_ v: String) -> [Int] {
+            v.trimmingCharacters(in: .whitespaces)
+                .drop(while: { $0 == "v" || $0 == "V" })
+                .split(separator: ".")
+                .map { Int($0.filter { $0.isNumber }) ?? 0 }
+        }
+        let a = parts(latest), b = parts(current)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0
+            let y = i < b.count ? b[i] : 0
+            if x != y { return x > y }
+        }
+        return false
+    }
 }
 
 struct LyricLine: Identifiable, Equatable {

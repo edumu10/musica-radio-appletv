@@ -3433,6 +3433,26 @@ def self_update():
                     'log': log,
                     'installed': os.path.exists(UPDATE_SCRIPT)})
 
+# --- Versión nueva de la app: aviso en pantalla y reintento al cerrar ---
+# La app pregunta al abrir si hay Release nueva (para avisar en la tele
+# «cierra la app para instalarla») y avisa al panel cuando se cierra;
+# el panel pide entonces la instalación a atvloadly, sin paralelismos.
+@app.route('/api/app-update')
+def api_app_update():
+    import reinicios
+    try:
+        return jsonify(reinicios.estado_version())
+    except Exception as ex:  # noqa: BLE001  sin atvloadly no hay aviso, no error
+        return jsonify({'installed': None, 'latest': None,
+                        'update_available': False, 'installing': False,
+                        'error': type(ex).__name__})
+
+@app.route('/api/app-closed', methods=['POST'])
+def api_app_closed():
+    import reinicios
+    reinicios.programar_actualizacion(_log_update)
+    return jsonify({'scheduled': True})
+
 def _log_update(msg):
     try:
         with open(os.path.join(DATA, 'autoupdate.log'), 'a', encoding='utf-8') as f:

@@ -318,49 +318,16 @@ struct HomeView: View {
                                      artworkURL: URL(string: sub.artwork))])
     }
 
-    // Igual que en la pestaña YouTube: preparar y consultar el estado,
-    // sin descargar el vídeo entero para sondear si ya está listo.
+    // Vía única de reproducción (VideoPlayback), como en YouTube.
     func playYT(_ r: YTResult) async {
-        ytStatus = "Preparando vídeo…"
-        var req = URLRequest(url: URL(string: CleanupAPI.base + "/api/play/prepare")!)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["ids": [r.id]])
-        _ = try? await URLSession.shared.data(for: req)
-        let started = Date()
-        for _ in 0..<170 {
-            do {
-                var sreq = URLRequest(url: URL(string: CleanupAPI.base + "/api/play/" + r.id + "/status")!)
-                sreq.timeoutInterval = 10
-                let (data, _) = try await URLSession.shared.data(for: sreq)
-                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let st = obj["status"] as? String ?? ""
-                    if st == "ready" {
-                        ytPlaying = r
-                        ytPlayingURL = URL(string: CleanupAPI.base + "/api/play/" + r.id)
-                        ytStatus = ""
-                        return
-                    }
-                    if st == "error" {
-                        ytStatus = "No se pudo preparar: \(obj["error"] as? String ?? "")"
-                        return
-                    }
-                    let pr = obj["progress"] as? Int ?? 0
-                    let secs = Int(Date().timeIntervalSince(started))
-                    ytStatus = pr > 0 ? "Preparando vídeo… \(pr)% (\(secs) s)"
-                                      : "Preparando vídeo… (\(secs) s)"
-                }
-            } catch {
-                ytStatus = "El descargador no responde en \(CleanupAPI.base)"
-                ClientLog.report(tab: "Inicio", category: "red",
-                                 message: "El descargador no responde al preparar vídeo de YouTube")
-                return
-            }
-            try? await Task.sleep(nanoseconds: 700_000_000)
+        let outcome = await VideoPlayback.waitReady(
+            id: r.id, base: CleanupAPI.base, tab: "Inicio") { ytStatus = $0 }
+        switch outcome {
+        case .ready(let url):
+            ytPlaying = r; ytPlayingURL = url; ytStatus = ""
+        case .failed(let message):
+            ytStatus = message
         }
-        ytStatus = "Tarda demasiado en preparar el vídeo"
-        ClientLog.report(tab: "Inicio", category: "reproduccion",
-                         message: "Tarda demasiado en preparar el vídeo de YouTube")
     }
 
     func load() async {

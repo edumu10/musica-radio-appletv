@@ -189,4 +189,31 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(PureLogic.seekLabel(30), "+30 s")
         XCTAssertEqual(PureLogic.seekLabel(-20), "−20 s")
     }
+
+    // Mejora 2: cada pestaña declara sus botones con acción; sin
+    // duplicados y con Ver/Descargar/Después donde tocan.
+    func testCatalogoBotonesPorPestana() {
+        let keys = PureLogic.tabButtons.map { $0.tab + "/" + $0.id }
+        XCTAssertEqual(Set(keys).count, keys.count, "botones duplicados en el catálogo")
+        for tab in ["Buscar", "YouTube"] {
+            let ids = Set(PureLogic.buttons(tab: tab).map { $0.id })
+            XCTAssertTrue(ids.isSuperset(of: ["ver", "descargar", "despues"]), tab)
+        }
+        for tab in ["Inicio", "Vídeos", "Música", "Radio", "Podcasts", "Shorts"] {
+            XCTAssertFalse(PureLogic.buttons(tab: tab).isEmpty, tab)
+        }
+        let player = Set(PureLogic.buttons(tab: "Reproductor").map { $0.id })
+        XCTAssertTrue(player.isSuperset(of: ["pausa", "parar"]))
+        XCTAssertTrue(PureLogic.tabButtons.allSatisfy { !$0.label.isEmpty })
+    }
+
+    // Mejora 3: aviso de versión nueva solo si es de verdad más nueva.
+    func testIsNewerVersion() {
+        XCTAssertTrue(PureLogic.isNewerVersion(latest: "0.8.4", current: "0.8.3"))
+        XCTAssertTrue(PureLogic.isNewerVersion(latest: "v0.9.0", current: "0.8.9"))
+        XCTAssertTrue(PureLogic.isNewerVersion(latest: "0.8.10", current: "0.8.9"))
+        XCTAssertFalse(PureLogic.isNewerVersion(latest: "0.8.3", current: "0.8.3"))
+        XCTAssertFalse(PureLogic.isNewerVersion(latest: "0.8.2", current: "0.8.3"))
+        XCTAssertFalse(PureLogic.isNewerVersion(latest: "", current: "0.8.3"))
+    }
 }

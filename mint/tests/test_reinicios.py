@@ -73,3 +73,33 @@ def test_al_arrancar_busca_actualizacion_una_vez(monkeypatch):
     tv_api._UPDATE.update(running=False)
     tv_api._update_on_boot(wait=0)
     assert llamadas == [1]
+
+
+def test_estado_version_sin_instalar_ni_secretos():
+    from reinicios import estado_version
+    api, ll = _api([_app('150', '151', latest_version='0.9.0')])
+    estado = estado_version(api)
+    assert estado == {'installed': '0.8.1', 'latest': '0.9.0',
+                      'update_available': True, 'installing': False}
+    assert not any('source/update' in r for _, r, _ in ll)
+    assert 'password' not in str(estado)
+
+    api, _ = _api([_app('151', '151', latest_version='0.9.0')],
+                  installing=[{'ID': 3}])
+    estado = estado_version(api)
+    assert estado['update_available'] is False
+    assert estado['installing'] is True
+
+
+def test_programar_actualizacion_un_solo_intento():
+    import time as _time
+    from reinicios import programar_actualizacion
+    api, ll = _api([_app('150', '151')])
+    logs = []
+    # Dos avisos seguidos: solo queda un intento pendiente.
+    programar_actualizacion(logs.append, espera=0.05, api=api)
+    programar_actualizacion(logs.append, espera=0.05, api=api)
+    _time.sleep(0.4)
+    updates = [r for _, r, _ in ll if 'source/update' in r]
+    assert len(updates) == 1
+    assert any('instalando' in m for m in logs)

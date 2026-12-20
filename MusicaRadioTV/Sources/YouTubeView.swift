@@ -446,14 +446,7 @@ struct ShortsPlayerView: View {
         load()
     }
     func prepare(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        Task {
-            var req = URLRequest(url: URL(string: base + "/api/play/prepare")!)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: ["ids": ids])
-            _ = try? await URLSession.shared.data(for: req)
-        }
+        VideoPlayback.prepare(ids: ids, base: base)
     }
     func load() {
         guard let r = current else { return }
@@ -466,40 +459,29 @@ struct ShortsPlayerView: View {
         if items.indices.contains(index - 1) { neighbours.append(items[index - 1].id) }
         prepare([r.id] + neighbours)
         loadTask = Task {
-            for _ in 0..<90 {
-                if Task.isCancelled { return }
-                if let u = URL(string: base + "/api/play/" + r.id + "/status"),
-                   let (data, _) = try? await URLSession.shared.data(from: u),
-                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let st = obj["status"] as? String ?? ""
-                    if st == "ready" {
-                        if Task.isCancelled { return }
-                        let p = AVPlayer(url: URL(string: base + "/api/play/" + r.id)!)
-                        p.actionAtItemEnd = .none
-                        player = p
-                        status = ""
-                        if let endObserver {
-                            NotificationCenter.default.removeObserver(endObserver)
-                        }
-                        endObserver = NotificationCenter.default.addObserver(
-                            forName: .AVPlayerItemDidPlayToEndTime,
-                            object: p.currentItem, queue: .main) { _ in
-                            p.seek(to: .zero); p.play()   // bucle
-                        }
-                        p.play()
-                        playerFocused = true
-                        return
-                    }
-                    if st == "error" {
-                        status = "No se pudo preparar: \(obj["error"] as? String ?? "")"
-                        return
-                    }
-                    let pr = obj["progress"] as? Int ?? 0
-                    status = pr > 0 ? "Preparando… \(pr)%" : "Preparando…"
+            // Vía única de reproducción (VideoPlayback), como en YouTube.
+            let outcome = await VideoPlayback.waitReady(
+                id: r.id, base: base, tab: "Shorts", attempts: 90) { status = $0 }
+            guard !Task.isCancelled, current?.id == r.id else { return }
+            switch outcome {
+            case .ready(let url):
+                let p = AVPlayer(url: url)
+                p.actionAtItemEnd = .none
+                player = p
+                status = ""
+                if let endObserver {
+                    NotificationCenter.default.removeObserver(endObserver)
                 }
-                try? await Task.sleep(nanoseconds: 700_000_000)
+                endObserver = NotificationCenter.default.addObserver(
+                    forName: .AVPlayerItemDidPlayToEndTime,
+                    object: p.currentItem, queue: .main) { _ in
+                    p.seek(to: .zero); p.play()   // bucle
+                }
+                p.play()
+                playerFocused = true
+            case .failed(let message):
+                if !message.isEmpty { status = message }
             }
-            status = "Tarda demasiado en preparar el Short"
         }
     }
 }
@@ -875,14 +857,7 @@ struct YouTubeView: View {
     }
     // Pide al servicio que prepare vídeos en caché (precarga).
     func prepare(_ ids: [String]) {
-        guard !ids.isEmpty else { return }
-        Task {
-            var req = URLRequest(url: URL(string: base + "/api/play/prepare")!)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: ["ids": ids])
-            _ = try? await URLSession.shared.data(for: req)
-        }
+        VideoPlayback.prepare(ids: ids, base: base)
     }
     func loadShorts(open: Bool) async {
         shortsStatus = "Buscando Shorts…"
@@ -911,49 +886,19 @@ struct YouTubeView: View {
     }
     func play(_ r: YTResult) async {
         // Precarga también del siguiente de la lista mientras se ve este.
-        var ids = [r.id]
         if let i = results.firstIndex(where: { $0.id == r.id }),
            results.indices.contains(i + 1) {
-            ids.append(results[i + 1].id)
+            prepare([results[i + 1].id])
         }
-        prepare(ids)
-        status = "Preparando vídeo…"
-        let started = Date()
-        for _ in 0..<120 {
-            do {
-                var req = URLRequest(url: URL(string: base + "/api/play/" + r.id + "/status")!)
-                req.timeoutInterval = 10
-                let (data, _) = try await URLSession.shared.data(for: req)
-                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                    let st = obj["status"] as? String ?? ""
-                    if st == "ready" {
-                        playing = r
-                        playingURL = URL(string: base + "/api/play/" + r.id)
-                        status = ""
-                        return
-                    }
-                    if st == "error" {
-                        status = "No se pudo preparar: \(obj["error"] as? String ?? "")"
-                        ClientLog.report(tab: "YouTube", category: "reproduccion",
-                                         message: "Error preparando vídeo de YouTube")
-                        return
-                    }
-                    let pr = obj["progress"] as? Int ?? 0
-                    let secs = Int(Date().timeIntervalSince(started))
-                    status = pr > 0 ? "Preparando vídeo… \(pr)% (\(secs) s)"
-                                    : "Preparando vídeo… (\(secs) s)"
-                }
-            } catch {
-                status = "El descargador no responde en \(base)"
-                ClientLog.report(tab: "YouTube", category: "red",
-                                 message: "El descargador no responde al preparar vídeo")
-                return
-            }
-            try? await Task.sleep(nanoseconds: 700_000_000)
+        // Vía única de reproducción (VideoPlayback), como en Buscar/Inicio.
+        let outcome = await VideoPlayback.waitReady(
+            id: r.id, base: base, tab: "YouTube") { status = $0 }
+        switch outcome {
+        case .ready(let url):
+            playing = r; playingURL = url; status = ""
+        case .failed(let message):
+            status = message
         }
-        status = "Tarda demasiado en preparar el vídeo"
-        ClientLog.report(tab: "YouTube", category: "reproduccion",
-                         message: "Tarda demasiado en preparar el vídeo")
     }
     func download(url: String?, key: String, title: String, audio: Bool = false) async {
         var body: [String: Any] = ["title": title, "quality": quality, "audio": audio]
