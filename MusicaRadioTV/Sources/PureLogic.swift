@@ -241,6 +241,7 @@ enum PureLogic {
                 if before.count > 1 { before.removeFirst() }
                 t = before.joined(separator: " - ")
             }
+            parts = segments(t)
         } else if let r = t.range(of: epPattern, options: .regularExpression) {
             // Código pegado al texto: "Serie S01E01 Título",
             // "[S01E01] Título" o "Título S01E01".
