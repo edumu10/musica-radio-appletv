@@ -336,6 +336,44 @@ enum PureLogic {
         return v >= 0 ? "+\(v) s" : "−\(abs(v)) s"
     }
 
+    // Scrubbing deslizando el dedo por el pad del mando: un deslizamiento
+    // completo recorre la mitad del vídeo, con un mínimo de 1 minuto
+    // (vídeos cortos, precisión) y un máximo de 15 minutos (películas:
+    // se repite el gesto para ir más lejos, como en las apps comerciales).
+    static func scrubSpan(duration: Double) -> Double {
+        guard duration.isFinite, duration > 0 else { return 60 }
+        return min(max(duration * 0.5, 60), 900)
+    }
+    // Destino al deslizar `fraction` del pad (1 = deslizamiento completo
+    // a la derecha) desde `from`, sin salirse del vídeo.
+    static func scrubTarget(from: Double, fraction: Double,
+                            duration: Double) -> Double {
+        let f = fraction.isFinite ? fraction : 0
+        var t = max(0, from + f * scrubSpan(duration: duration))
+        if duration.isFinite, duration > 0 {
+            t = min(t, max(0, duration - 1))
+        }
+        return t
+    }
+    // Solo cuenta como scrubbing el deslizamiento claramente horizontal:
+    // deslizar en vertical sigue siendo para subtítulos/foco.
+    static func isHorizontalScrub(width: Double, height: Double) -> Bool {
+        abs(width) >= 12 && abs(width) > abs(height) * 0.8
+    }
+    static func scrubDeltaLabel(from: Double, target: Double) -> String {
+        let d = Int((target - from).rounded())
+        if d == 0 { return "Sin mover" }
+        let sign = d > 0 ? "+" : "−"
+        let a = abs(d)
+        if a < 60 { return "\(sign)\(a) s" }
+        return "\(sign)\(a / 60):" + String(format: "%02d", a % 60)
+    }
+    // HLS progresivo: destino más allá de lo ya generado/cargado. No es
+    // un error: se salta igual y AVPlayer espera, pero hay que decirlo.
+    static func beyondBuffered(target: Double, bufferedEnd: Double) -> Bool {
+        bufferedEnd > 0 && target > bufferedEnd + 5
+    }
+
     // Índice de la línea que suena en `elapsed` (-1 si aún no empezó).
     static func currentLyricIndex(lines: [LyricLine], elapsed: Double) -> Int {
         var current = -1

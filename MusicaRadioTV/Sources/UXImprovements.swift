@@ -88,7 +88,8 @@ struct HelpView: View {
     private let topics: [(String, String, [String])] = [
         ("play.rectangle", "Ver vídeos", [
             "OK reproduce. Mantén pulsado OK para más acciones: descargar, marcar visto o ver después.",
-            "En el vídeo: flechas para saltar, arriba y abajo para subtítulos, Menu para salir.",
+            "En el vídeo: desliza el dedo por el pad del mando para avanzar o retroceder; suelta para ir ahí y Menu para cancelar.",
+            "Flechas para saltar 10 segundos, arriba y abajo para subtítulos, Menu para salir.",
             "Si quitas algo por error, pulsa Deshacer en el aviso de abajo.",
         ]),
         ("magnifyingglass", "Buscar", [

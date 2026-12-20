@@ -226,6 +226,33 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(PureLogic.seekLabel(-20), "−20 s")
     }
 
+    // Scrubbing con el pad: recorrido, destino acotado, gesto horizontal
+    // y aviso de destino más allá de lo generado (HLS progresivo).
+    func testScrubbing() {
+        XCTAssertEqual(PureLogic.scrubSpan(duration: 120), 60)     // mínimo 1 min
+        XCTAssertEqual(PureLogic.scrubSpan(duration: 1200), 600)   // mitad
+        XCTAssertEqual(PureLogic.scrubSpan(duration: 7200), 900)   // máximo 15 min
+        XCTAssertEqual(PureLogic.scrubSpan(duration: 0), 60)
+        // Deslizamiento completo a la derecha en un vídeo de 20 min: +10 min.
+        XCTAssertEqual(PureLogic.scrubTarget(from: 60, fraction: 1, duration: 1200), 660)
+        XCTAssertEqual(PureLogic.scrubTarget(from: 60, fraction: 0.5, duration: 1200), 360)
+        XCTAssertEqual(PureLogic.scrubTarget(from: 60, fraction: -1, duration: 1200), 0)
+        // Nunca pasa del final ni baja de cero.
+        XCTAssertEqual(PureLogic.scrubTarget(from: 1100, fraction: 1, duration: 1200), 1199)
+        XCTAssertEqual(PureLogic.scrubTarget(from: 30, fraction: .nan, duration: 1200), 30)
+        XCTAssertTrue(PureLogic.isHorizontalScrub(width: 80, height: 10))
+        XCTAssertTrue(PureLogic.isHorizontalScrub(width: -80, height: 20))
+        XCTAssertFalse(PureLogic.isHorizontalScrub(width: 10, height: 80))
+        XCTAssertFalse(PureLogic.isHorizontalScrub(width: 5, height: 0))
+        XCTAssertEqual(PureLogic.scrubDeltaLabel(from: 60, target: 90), "+30 s")
+        XCTAssertEqual(PureLogic.scrubDeltaLabel(from: 60, target: 30), "−30 s")
+        XCTAssertEqual(PureLogic.scrubDeltaLabel(from: 60, target: 660), "+10:00")
+        XCTAssertEqual(PureLogic.scrubDeltaLabel(from: 60, target: 60), "Sin mover")
+        XCTAssertTrue(PureLogic.beyondBuffered(target: 600, bufferedEnd: 300))
+        XCTAssertFalse(PureLogic.beyondBuffered(target: 302, bufferedEnd: 300))
+        XCTAssertFalse(PureLogic.beyondBuffered(target: 600, bufferedEnd: 0))
+    }
+
     // Mejora 2: cada pestaña declara sus botones con acción; sin
     // duplicados y con Ver/Descargar/Después donde tocan.
     func testCatalogoBotonesPorPestana() {

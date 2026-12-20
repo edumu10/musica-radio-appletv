@@ -85,14 +85,18 @@ struct YTPlayerView: View {
                     .focused($ytPlayerFocused)
                     .modifier(ConditionalMoveCommand(active: !ui.panelOpen) { direction in
                         switch direction {
-                        case .left: ui.step(-10)
-                        case .right: ui.step(10)
-                        case .down: cycleSubtitles(1)
-                        case .up: cycleSubtitles(-1)
+                        case .left: if ui.scrubbing { ui.nudgeScrub(-10) } else { ui.step(-10) }
+                        case .right: if ui.scrubbing { ui.nudgeScrub(10) } else { ui.step(10) }
+                        case .down: if !ui.scrubbing { cycleSubtitles(1) }
+                        case .up: if !ui.scrubbing { cycleSubtitles(-1) }
                         @unknown default: break
                         }
                     })
-                    .onTapGesture { ui.openPanel() }
+                    .modifier(ScrubPadModifier(model: ui, active: !ui.panelOpen))
+                    .onTapGesture {
+                        if ui.scrubbing { ui.confirmScrub() }
+                        else { ui.openPanel() }
+                    }
                 VideoChromeView(model: ui,
                                 title: title.isEmpty ? "YouTube" : title,
                                 subtitle: channel,
@@ -128,7 +132,8 @@ struct YTPlayerView: View {
             }
         }
         .onExitCommand {
-            if ui.panelOpen { ui.closePanel(); ytPlayerFocused = true }
+            if ui.scrubbing { ui.cancelScrub() }
+            else if ui.panelOpen { ui.closePanel(); ytPlayerFocused = true }
             else { player?.pause(); dismiss() }
         }
         .onChange(of: musicPlayer.sleepRemaining) { _, left in
@@ -279,6 +284,7 @@ struct YTPlayerView: View {
             seconds = now
             MainActor.assumeIsolated {
                 ui.tick(now)
+                if ui.scrubbing { return }
                 for (a, b) in segments where now >= a && now < b - 0.5 {
                     p.seek(to: CMTime(seconds: b, preferredTimescale: 600))
                     ui.flash("Patrocinio saltado")

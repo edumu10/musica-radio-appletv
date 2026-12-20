@@ -38,6 +38,16 @@ final class VideoChromeModel: ObservableObject {
     @Published var toast = ""
     @Published var subPickerVisible = false
     @Published var panelOpen = false
+    // Scrubbing con el pad del mando: destino en vista previa mientras
+    // se desliza el dedo; se confirma al soltar u OK, Menu cancela.
+    @Published var scrubbing = false
+    @Published var scrubTarget: Double = 0
+    @Published var scrubFrom: Double = 0
+    @Published var scrubThumb: UIImage?
+    @Published var bufferedEnd: Double = 0
+    private var scrubWasPaused = false
+    private var thumbTask: Task<Void, Never>?
+    private var thumbGenerator: AVAssetImageGenerator?
     weak var player: AVPlayer?
     var rate: Float = 1
     private var hideTask: Task<Void, Never>?
@@ -55,6 +65,7 @@ final class VideoChromeModel: ObservableObject {
         nowPlayingTitle = title
         seekTotal = 0; lastSeekAt = nil; seekTarget = nil
         elapsed = 0; duration = 0; paused = false
+        scrubbing = false; scrubThumb = nil; bufferedEnd = 0
         registerRemoteCommands()
         UIApplication.shared.isIdleTimerDisabled = true
         updateNowPlaying()
@@ -122,6 +133,12 @@ final class VideoChromeModel: ObservableObject {
             elapsed = max(0, t)
         }
         if let d = player?.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
+        if let ranges = player?.currentItem?.loadedTimeRanges,
+           let last = ranges.last?.timeRangeValue {
+            let end = last.start.seconds + last.duration.seconds
+            if end.isFinite { bufferedEnd = max(0, end) }
+        }
+        if scrubbing { return }  // en pausa a propósito mientras se desliza
         let status = player?.timeControlStatus
         let nowPaused = status == .paused
         buffering = status == .waitingToPlayAtSpecifiedRate
@@ -155,7 +172,116 @@ final class VideoChromeModel: ObservableObject {
         }
     }
 
+    // --- Scrubbing deslizando el dedo por el pad del mando ---
+    func beginScrub() {
+        guard !scrubbing, !panelOpen, player != nil else { return }
+        scrubbing = true
+        scrubFrom = elapsed
+        scrubTarget = elapsed
+        scrubThumb = nil
+        scrubWasPaused = paused
+        player?.pause()
+        barVisible = true
+        hideTask?.cancel()
+        subPickerVisible = false
+    }
+
+    func updateScrub(fraction: Double) {
+        if !scrubbing { beginScrub() }
+        guard scrubbing else { return }
+        scrubTarget = PureLogic.scrubTarget(from: scrubFrom,
+                                            fraction: fraction,
+                                            duration: duration)
+        requestScrubThumb()
+    }
+
+    // ◀ ▶ durante el scrubbing afinan el destino de 10 en 10 s.
+    func nudgeScrub(_ delta: Double) {
+        guard scrubbing else { return }
+        scrubTarget = PureLogic.scrubTarget(
+            from: scrubTarget,
+            fraction: delta / PureLogic.scrubSpan(duration: duration),
+            duration: duration)
+        requestScrubThumb()
+    }
+
+    func confirmScrub() {
+        guard scrubbing else { return }
+        scrubbing = false
+        thumbTask?.cancel()
+        thumbGenerator?.cancelAllCGImageGeneration()
+        scrubThumb = nil
+        let target = scrubTarget
+        let waiting = PureLogic.beyondBuffered(target: target,
+                                               bufferedEnd: bufferedEnd)
+        seek(to: target)
+        seekTarget = target
+        lastSeekAt = Date().timeIntervalSince1970
+        if waiting {
+            // HLS aún generándose: el salto vale, pero esa parte tarda.
+            flash("Esa parte aún se está preparando. Espera un momento…",
+                  seconds: 4)
+        }
+        resumeAfterScrub()
+        showBar()
+    }
+
+    func cancelScrub() {
+        guard scrubbing else { return }
+        scrubbing = false
+        thumbTask?.cancel()
+        thumbGenerator?.cancelAllCGImageGeneration()
+        scrubThumb = nil
+        elapsed = scrubFrom
+        resumeAfterScrub()
+        showBar(seconds: 2)
+    }
+
+    private func resumeAfterScrub() {
+        if scrubWasPaused {
+            paused = true
+            barVisible = true
+        } else {
+            paused = false
+            player?.playImmediately(atRate: rate)
+        }
+        updateNowPlaying()
+    }
+
+    // Miniatura del destino, si el vídeo la da sin coste grande: se pide
+    // con calma (300 ms sin mover) y se cancela la anterior. Si falla
+    // (HLS aún sin ese trozo), simplemente no se pinta.
+    private func requestScrubThumb() {
+        guard let asset = player?.currentItem?.asset else { return }
+        let target = scrubTarget
+        thumbTask?.cancel()
+        thumbGenerator?.cancelAllCGImageGeneration()
+        thumbTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard let self, !Task.isCancelled, self.scrubbing else { return }
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: 480, height: 270)
+            gen.requestedTimeToleranceBefore =
+                CMTime(seconds: 2, preferredTimescale: 600)
+            gen.requestedTimeToleranceAfter =
+                CMTime(seconds: 2, preferredTimescale: 600)
+            self.thumbGenerator = gen
+            let time = CMTime(seconds: target, preferredTimescale: 600)
+            gen.generateCGImagesAsynchronously(
+                forTimes: [NSValue(time: time)]) { _, cg, _, result, _ in
+                guard result == .succeeded, let cg else { return }
+                Task { @MainActor [weak self] in
+                    if self?.scrubbing == true {
+                        self?.scrubThumb = UIImage(cgImage: cg)
+                    }
+                }
+            }
+        }
+    }
+
     func togglePause() {
+        if scrubbing { confirmScrub(); return }
         // La misma pulsación puede llegar por SwiftUI y por el comando
         // remoto del sistema: sin este filtro se pausaría y reanudaría
         // al instante, como si el botón no hiciera nada.
@@ -234,6 +360,9 @@ final class VideoChromeModel: ObservableObject {
 
     func stopTimers() {
         hideTask?.cancel(); toastTask?.cancel(); pickerTask?.cancel()
+        thumbTask?.cancel()
+        thumbGenerator?.cancelAllCGImageGeneration()
+        scrubbing = false
         detach()
     }
 }
@@ -277,7 +406,9 @@ struct VideoChromeView: View {
             .padding(.bottom, model.barVisible ? (model.panelOpen ? 330 : 190) : 70)
             .animation(.easeInOut(duration: 0.25), value: model.barVisible)
 
-            if model.paused && !model.panelOpen {
+            if model.scrubbing {
+                scrubPreview
+            } else if model.paused && !model.panelOpen {
                 Image(systemName: "pause.fill")
                     .font(.system(size: 90, weight: .bold))
                     .foregroundStyle(.white)
@@ -332,6 +463,40 @@ struct VideoChromeView: View {
         }
     }
 
+    // Vista previa mientras se desliza el dedo por el pad: miniatura si
+    // la hay, tiempo destino grande y cuánto se mueve.
+    private var scrubPreview: some View {
+        VStack(spacing: 16) {
+            if let thumb = model.scrubThumb {
+                Image(uiImage: thumb)
+                    .resizable().scaledToFill()
+                    .frame(width: 480, height: 270)
+                    .clipped().cornerRadius(16)
+                    .overlay(RoundedRectangle(cornerRadius: 16)
+                        .stroke(Color.white.opacity(0.6), lineWidth: 3))
+            }
+            Text(PureLogic.clock(model.scrubTarget)
+                 + (model.duration > 0
+                    ? "  /  " + PureLogic.clock(model.duration) : ""))
+                .font(.system(size: 64, weight: .bold).monospacedDigit())
+                .foregroundStyle(.white)
+            Text(PureLogic.scrubDeltaLabel(from: model.scrubFrom,
+                                           target: model.scrubTarget))
+                .font(.title2.bold()).foregroundStyle(.white.opacity(0.9))
+            if PureLogic.beyondBuffered(target: model.scrubTarget,
+                                        bufferedEnd: model.bufferedEnd) {
+                Text("Esa parte aún se está preparando…")
+                    .font(.headline).foregroundStyle(.yellow)
+            }
+            Text("Suelta u OK para ir ahí · Menu cancela")
+                .font(.headline).foregroundStyle(.white.opacity(0.75))
+        }
+        .padding(36)
+        .background(RoundedRectangle(cornerRadius: 24)
+            .fill(Color.black.opacity(0.72)))
+        .transition(.opacity)
+    }
+
     private var topBar: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 6) {
@@ -357,17 +522,17 @@ struct VideoChromeView: View {
             if model.panelOpen { panel }
             progressBar
             HStack {
-                Text(PureLogic.clock(model.elapsed))
+                Text(PureLogic.clock(displayElapsed))
                 Spacer()
                 if model.duration > 0 {
-                    Text("−" + PureLogic.clock(max(0, model.duration - model.elapsed))
+                    Text("−" + PureLogic.clock(max(0, model.duration - displayElapsed))
                          + " · termina a las " + endTime)
                 }
             }
             .font(.headline.monospacedDigit())
             .foregroundStyle(.white.opacity(0.9))
             if !model.panelOpen {
-                Text("◀ ▶ 10 s   ·   ▲ ▼ subtítulos   ·   OK opciones   ·   ⏯ pausa")
+                Text("Desliza el dedo para avanzar   ·   ◀ ▶ 10 s   ·   ▲ ▼ subtítulos   ·   OK opciones   ·   ⏯ pausa")
                     .font(.callout)
                     .foregroundStyle(.white.opacity(0.6))
             }
@@ -377,9 +542,13 @@ struct VideoChromeView: View {
                                    startPoint: .top, endPoint: .bottom))
     }
 
+    private var displayElapsed: Double {
+        model.scrubbing ? model.scrubTarget : model.elapsed
+    }
+
     private var progressBar: some View {
         GeometryReader { geo in
-            let fraction = model.duration > 0 ? min(1, model.elapsed / model.duration) : 0
+            let fraction = model.duration > 0 ? min(1, displayElapsed / model.duration) : 0
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.25))
                 Capsule().fill(Color.red)
@@ -487,5 +656,37 @@ enum EmbeddedSubtitles {
             }
         }
         item.select(nil, in: group)
+    }
+}
+
+// Deslizar el dedo por el pad táctil del mando (scrubbing): el gesto
+// horizontal mueve el destino con vista previa y al soltar se confirma.
+// Los clics en los bordes siguen llegando como ◀ ▶ (onMoveCommand) y el
+// clic central como toque (OK): si se pulsa durante el scrubbing,
+// confirma en vez de abrir el panel.
+struct ScrubPadModifier: ViewModifier {
+    @ObservedObject var model: VideoChromeModel
+    let active: Bool
+    // Puntos de deslizamiento que cuentan como gesto completo del pad.
+    private let fullSwipe: Double = 700
+    func body(content: Content) -> some View {
+        content.gesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { value in
+                    guard active, !model.panelOpen else { return }
+                    let w = Double(value.translation.width)
+                    let h = Double(value.translation.height)
+                    guard model.scrubbing
+                        || PureLogic.isHorizontalScrub(width: w, height: h)
+                    else { return }
+                    model.updateScrub(fraction: w / fullSwipe)
+                }
+                .onEnded { value in
+                    guard model.scrubbing else { return }
+                    model.updateScrub(
+                        fraction: Double(value.translation.width) / fullSwipe)
+                    model.confirmScrub()
+                }
+        )
     }
 }

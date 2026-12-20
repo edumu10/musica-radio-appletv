@@ -3,6 +3,17 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.4 — 20-12-2026
+
+- Scrubbing en el reproductor de vídeo (Vídeos y YouTube): deslizar
+  el dedo por el pad táctil del mando mueve el punto de reproducción
+  con vista previa del tiempo destino y miniatura si el vídeo la da;
+  soltar u OK confirma el salto y Menu cancela. Las flechas siguen
+  saltando 10 s (durante el deslizamiento afinan el destino). Si el
+  destino está más allá de lo ya generado del HLS progresivo, avisa
+  de que esa parte aún se está preparando y espera, sin fallar.
+  Con tests de la lógica de scrubbing.
+
 ## 1.0.3 — 20-12-2026
 
 - Títulos de vídeo solo con la parte relevante, en Vídeos, Inicio,

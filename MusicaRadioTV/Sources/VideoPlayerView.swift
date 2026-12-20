@@ -60,14 +60,19 @@ struct VideoPlayerView: View {
                     .focused($playerFocused)
                     .modifier(ConditionalMoveCommand(active: !ui.panelOpen && upNext == nil) { direction in
                         switch direction {
-                        case .left: ui.step(-10)
-                        case .right: ui.step(10)
-                        case .down: cycleSubtitles(1)
-                        case .up: cycleSubtitles(-1)
+                        case .left: if ui.scrubbing { ui.nudgeScrub(-10) } else { ui.step(-10) }
+                        case .right: if ui.scrubbing { ui.nudgeScrub(10) } else { ui.step(10) }
+                        case .down: if !ui.scrubbing { cycleSubtitles(1) }
+                        case .up: if !ui.scrubbing { cycleSubtitles(-1) }
                         @unknown default: break
                         }
                     })
-                    .onTapGesture { ui.openPanel() }
+                    .modifier(ScrubPadModifier(model: ui,
+                                               active: !ui.panelOpen && upNext == nil))
+                    .onTapGesture {
+                        if ui.scrubbing { ui.confirmScrub() }
+                        else { ui.openPanel() }
+                    }
             }
             VideoChromeView(model: ui,
                             title: PureLogic.cleanVideoTitle(name: entry.name, channel: entry.channel),
@@ -139,7 +144,8 @@ struct VideoPlayerView: View {
             }
         }
         .onExitCommand {
-            if upNext != nil { cancelUpNext() }
+            if ui.scrubbing { ui.cancelScrub() }
+            else if upNext != nil { cancelUpNext() }
             else if ui.panelOpen { ui.closePanel(); playerFocused = true }
             else { close() }
         }
