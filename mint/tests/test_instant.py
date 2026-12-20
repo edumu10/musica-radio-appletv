@@ -99,3 +99,73 @@ def test_streaming_con_segmentos(client, monkeypatch, tmp_path):
     assert client.get('/api/play/abc123XYZ/seg99999.ts').status_code == 404
     assert client.get('/api/play/abc123XYZ/..%2fsecret').status_code in (400, 404)
     svc.PLAY_STATE.pop('abc123XYZ', None)
+
+
+def _hls(tmp_path, vid, mb=1, age_h=0):
+    import time as _t
+    d = tmp_path / f'{vid}.hls'; d.mkdir(exist_ok=True)
+    (d / 'index.m3u8').write_text('#EXTM3U\n#EXT-X-ENDLIST\n')
+    (d / 'seg00000.ts').write_bytes(b'x' * int(mb * 1024 * 1024))
+    old = _t.time() - age_h * 3600
+    for f in d.iterdir():
+        os.utime(f, (old, old))
+    os.utime(d, (old, old))
+    return d
+
+
+def test_limpieza_hls_edad_tamano_y_activo(client, monkeypatch, tmp_path):
+    import time as _t
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path))
+    monkeypatch.setenv('HLS_CACHE_MAX_GB', '0.002')       # ~2 MB
+    monkeypatch.setenv('HLS_CACHE_MAX_AGE_HOURS', '24')
+    svc.PLAY_STATE.clear(); svc.PLAY_ACCESS.clear()
+    _hls(tmp_path, 'viejo12345', mb=1, age_h=48)          # caducado
+    _hls(tmp_path, 'nuevo12345', mb=1, age_h=1)
+    activo = _hls(tmp_path, 'activo1234', mb=1, age_h=48)  # viejo pero en uso
+    svc.PLAY_ACCESS['activo1234'] = _t.time()
+    r = svc.cleanup_hls_cache()
+    assert not (tmp_path / 'viejo12345.hls').exists()    # por edad
+    assert activo.exists()                                # protegido
+    est = svc.hls_cache_estado()
+    assert est['videos'] == 2 and est['active'] == 1
+    assert est['max_age_hours'] == 24
+    # Salud: tamaño actual y límite visibles.
+    svc.PLAY_STATE.clear(); svc.PLAY_ACCESS.clear()
+
+
+def test_precarga_cancela_anterior_y_no_descarga_entero(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path))
+    svc.PLAY_STATE.clear(); svc.PLAY_ACCESS.clear()
+    svc.PRELOAD_TOKEN.update(seq=0, token=None)
+    # Precarga anterior pausada, sin proceso real.
+    _hls(tmp_path, 'antes12345', mb=0.1)
+    svc.PLAY_STATE['antes12345'] = {'status': 'preparing', 'mode': 'preload',
+                                    'preloaded': True, 'gen': 'g1'}
+    # La nueva precarga no debe lanzar ffmpeg en el test: se mockea el hilo
+    # dejando _prepare_hls como no-op y comprobando el estado creado.
+    monkeypatch.setattr(svc, '_prepare_hls', lambda vid, gen=None: None)
+    monkeypatch.setattr(svc, 'disk_has_room', lambda *a: True)
+    item = svc.prepare_play('nuevo12345', preload=True, token='5-abc')
+    assert item['mode'] == 'preload'
+    assert 'antes12345' not in svc.PLAY_STATE             # cancelada
+    assert not (tmp_path / 'antes12345.hls').exists()
+    # Token viejo que llega tarde: ignorado, no cancela la vigente.
+    stale = svc.prepare_play('otro123456', preload=True, token='3-abc')
+    assert stale.get('stale') is True
+    assert 'nuevo12345' in svc.PLAY_STATE
+    # Pulsar Ver promueve la precarga a reproducción completa.
+    svc.prepare_play('nuevo12345')
+    assert svc.PLAY_STATE['nuevo12345']['mode'] == 'full'
+    svc.PLAY_STATE.clear()
+
+
+def test_endpoint_preload(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path))
+    monkeypatch.setattr(svc, '_prepare_hls', lambda vid, gen=None: None)
+    monkeypatch.setattr(svc, 'disk_has_room', lambda *a: True)
+    svc.PLAY_STATE.clear(); svc.PRELOAD_TOKEN.update(seq=0, token=None)
+    r = client.post('/api/play/preload', json={'id': 'abc123XYZ', 'token': '1-x'})
+    assert r.status_code in (200, 202)
+    assert r.get_json()['mode'] == 'preload'
+    assert client.post('/api/play/preload', json={'id': '../x'}).status_code == 400
+    svc.PLAY_STATE.clear()

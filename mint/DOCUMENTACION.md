@@ -263,3 +263,19 @@ Manera antigua, desde Windows (la carpeta `Descargadores en Mint`):
 ---
 
 Descarga solo contenido que tengas derecho a guardar.
+
+
+## 0.8.7: caché HLS, precarga y reinicios
+
+- Caché HLS (`/tmp/ytcache/*.hls`): limpieza automática por edad
+  (`HLS_CACHE_MAX_AGE_HOURS`, 24 h) y tamaño (`HLS_CACHE_MAX_GB`, 2 GB),
+  protegiendo lo que se reproduce o se precargó hace poco. Estado en
+  `GET /api/health` → `components.hls_cache` y en Ajustes de la app.
+- `POST /api/play/preload` `{id, token}`: prepara solo los primeros
+  segmentos (`PRELOAD_SEGMENTS`, 6 ≈ 24 s) y pausa ffmpeg; un token
+  nuevo cancela la precarga anterior y `POST /api/play/prepare` sobre
+  ese vídeo la promueve y reanuda la generación.
+- Actualización al reiniciar: `GET /api/health` →
+  `components.restart_updates` muestra si el vigilante del Apple TV
+  está activo y su última acción. Al arrancar el panel se busca
+  actualización del propio panel una vez.

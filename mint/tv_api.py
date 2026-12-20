@@ -11,7 +11,7 @@ app.py del panel lo arranca en el puerto 8090 del Mint, en el mismo proceso, y:
 
 Las rutas /api/... y sus respuestas son las mismas que ya usaba la app.
 """
-import asyncio, hashlib, json, os, shutil, subprocess, tempfile, posixpath, re, threading, time, unicodedata, uuid, urllib.request, urllib.parse, base64
+import asyncio, hashlib, json, os, shutil, signal, subprocess, tempfile, posixpath, re, threading, time, unicodedata, uuid, urllib.request, urllib.parse, base64
 import urllib.error
 from datetime import datetime, timezone, timedelta
 from email.utils import formatdate
@@ -1229,9 +1229,26 @@ def api_health():
                            f" · {est['copias']} guardadas") if est['ok'] else est.get('error'),
                 'last_backup_at': est.get('fecha'), 'copies': est.get('copias')}
     run('panel_backup', _backup)
+    def _hls():
+        est = hls_cache_estado()
+        return {'ok': True, 'error': None, **est,
+                'detail': (f"Caché HLS {_gb(est['bytes'])} de {_gb(est['max_bytes'])}"
+                           f" · {est['videos']} vídeos · máx {est['max_age_hours']:.0f} h"
+                           + (f" · {est['active']} en uso" if est['active'] else ''))}
+    run('hls_cache', _hls)
+    def _reinicios():
+        import reinicios
+        est = reinicios.estado()
+        detalle = ('Apple TV vigilado: al reiniciar se instala la versión nueva'
+                   if est['watching'] else 'Vigilancia de reinicios desactivada')
+        if est.get('last_action'):
+            detalle += ' · ' + str(est['last_action'])[:110]
+        return {'ok': bool(est['watching']), 'error': None if est['watching'] else detalle,
+                'detail': detalle, **est}
+    run('restart_updates', _reinicios)
     for th in threads:
         th.join(timeout=12)
-    for name in ('router_disk', 'media_pc', 'atvloadly', 'panel_backup'):
+    for name in ('router_disk', 'media_pc', 'atvloadly', 'panel_backup', 'hls_cache', 'restart_updates'):
         checks.setdefault(name, {'ok': False, 'error': 'Comprobación agotó el tiempo.'})
     cache_files = cache_bytes = 0
     try:
@@ -1252,7 +1269,7 @@ def api_health():
                'spotdl_version': _installed_version('spotdl'),
                'detail': f"Panel del Mint responde · libre {_gb(disk_free)}"}
     # La copia del panel avisa en su semáforo, pero no degrada la salud general.
-    all_ok = all(checks[n].get('ok') for n in checks if n != 'panel_backup')
+    all_ok = all(checks[n].get('ok') for n in checks if n not in ('panel_backup', 'restart_updates'))
     return jsonify({
         'ok': all_ok,
         'status': 'ok' if all_ok else 'degraded',
@@ -1761,6 +1778,8 @@ CACHE = os.environ.get('PLAY_CACHE_DIR', '/tmp/ytcache')
 os.makedirs(CACHE, exist_ok=True)
 PLAY_STATE = {}
 PLAY_LOCK = threading.Lock()
+PLAY_ACCESS = {}          # vid -> última vez que la tele pidió playlist/segmento
+PRELOAD_TOKEN = {'seq': 0, 'token': None}
 PLAY_CACHE_MAX = int(os.environ.get('PLAY_CACHE_MAX_BYTES', str(3*1024**3)))
 VID_RE = re.compile(r'^[A-Za-z0-9_-]{6,20}$')
 
@@ -1790,6 +1809,90 @@ def _hls_done(vid):
 # Segmentos de 4 s: con 3 ya hay ~12 s de buffer para arrancar.
 HLS_MIN_SEGMENTS = 3
 HLS_SEGMENT_SECONDS = 4
+# Precarga: solo los primeros ~24 s; luego ffmpeg se pausa (SIGSTOP)
+# hasta que el usuario pulsa Ver (se reanuda) o busca otra cosa (se cancela).
+PRELOAD_SEGMENTS = int(os.environ.get('PRELOAD_SEGMENTS', '6'))
+HLS_ACTIVE_SECONDS = int(os.environ.get('HLS_ACTIVE_SECONDS', str(2 * 3600)))
+
+def _hls_max_bytes():
+    try: return max(64 * 1024**2, int(float(os.environ.get('HLS_CACHE_MAX_GB', '2')) * 1024**3))
+    except Exception: return 2 * 1024**3
+
+def _hls_max_age_seconds():
+    try: return max(3600, int(float(os.environ.get('HLS_CACHE_MAX_AGE_HOURS', '24')) * 3600))
+    except Exception: return 24 * 3600
+
+def _dir_size_mtime(path):
+    total = 0; newest = 0
+    try:
+        for name in os.listdir(path):
+            fp = os.path.join(path, name)
+            if os.path.isfile(fp):
+                st = os.stat(fp); total += st.st_size; newest = max(newest, st.st_mtime)
+    except OSError:
+        pass
+    if not newest:
+        try: newest = os.path.getmtime(path)
+        except OSError: newest = 0
+    return total, newest
+
+def _hls_entries():
+    out = []
+    try: names = os.listdir(CACHE)
+    except OSError: return out
+    for name in names:
+        if not name.endswith('.hls'):
+            continue
+        fp = os.path.join(CACHE, name)
+        if not os.path.isdir(fp):
+            continue
+        vid = name[:-4]
+        size, mtime = _dir_size_mtime(fp)
+        out.append({'vid': vid, 'path': fp, 'bytes': size, 'mtime': mtime})
+    return out
+
+def _hls_is_active(vid, now=None):
+    """En preparación/reproducción reciente: nunca se borra."""
+    now = now or time.time()
+    st = PLAY_STATE.get(vid, {})
+    if st.get('status') == 'preparing' and st.get('mode') != 'preload':
+        return True
+    if st.get('preloaded') and now - (st.get('preloaded_at') or 0) < 1800:
+        return True
+    return now - PLAY_ACCESS.get(vid, 0) < HLS_ACTIVE_SECONDS
+
+def hls_cache_estado(now=None):
+    now = now or time.time()
+    entries = _hls_entries()
+    return {'bytes': sum(e['bytes'] for e in entries),
+            'max_bytes': _hls_max_bytes(), 'videos': len(entries),
+            'max_age_hours': _hls_max_age_seconds() / 3600,
+            'active': sum(1 for e in entries if _hls_is_active(e['vid'], now))}
+
+def cleanup_hls_cache(now=None, keep=None):
+    """Edad máxima + límite de tamaño (LRU). Protege lo activo/precargado."""
+    now = now or time.time()
+    entries = sorted(_hls_entries(), key=lambda e: e['mtime'])
+    total = sum(e['bytes'] for e in entries)
+    max_bytes, max_age = _hls_max_bytes(), _hls_max_age_seconds()
+    removed = 0
+    for e in entries:
+        if keep and os.path.abspath(e['path']) == os.path.abspath(keep):
+            continue
+        if _hls_is_active(e['vid'], now):
+            continue
+        if now - e['mtime'] > max_age or total > max_bytes:
+            shutil.rmtree(e['path'], ignore_errors=True)
+            if not os.path.isdir(e['path']):
+                total -= e['bytes']; removed += 1
+                PLAY_ACCESS.pop(e['vid'], None)
+                if PLAY_STATE.get(e['vid'], {}).get('status') == 'ready':
+                    PLAY_STATE.pop(e['vid'], None)
+    return {'removed': removed, 'bytes': max(total, 0)}
+
+def _touch_play(vid):
+    PLAY_ACCESS[vid] = time.time()
+
 
 def _play_status(vid):
     segs = _hls_segments(vid)
@@ -1802,6 +1905,8 @@ def _play_status(vid):
         return {'id': vid, 'status': 'ready' if done else 'streaming',
                 'progress': prog, 'cached': done, 'segments': segs,
                 'stream_url': '/api/play/' + vid + '/index.m3u8',
+                'preloaded': bool(st.get('preloaded')),
+                'mode': st.get('mode', 'full'),
                 'prepare_seconds': st.get('prepare_seconds'),
                 'elapsed_seconds': round(time.time() - st['started_at'], 1)
                 if st.get('started_at') else st.get('prepare_seconds')}
@@ -1817,6 +1922,7 @@ def _play_status(vid):
         return {'id': vid, 'status': 'idle', 'progress': 0, 'cached': False}
     out = {'id': vid, 'status': st.get('status', 'preparing'),
            'progress': st.get('progress', 0), 'cached': False,
+           'preloaded': bool(st.get('preloaded')), 'mode': st.get('mode', 'full'),
            'elapsed_seconds': round(time.time() - st['started_at'], 1)
            if st.get('started_at') else None}
     if st.get('error'): out['error'] = st['error']
@@ -1833,6 +1939,8 @@ def _is_play_leftover(name):
             or not base.endswith('.mp4'))
 
 def _evict_play_cache(keep=None):
+    try: cleanup_hls_cache(keep=keep)
+    except Exception: pass
     try:
         files = []
         total = 0
@@ -1841,7 +1949,9 @@ def _evict_play_cache(keep=None):
             fp = os.path.join(CACHE, name)
             if os.path.isdir(fp):
                 vid = name.split('.', 1)[0]
-                if PLAY_STATE.get(vid, {}).get('status') == 'preparing':
+                if _hls_is_active(vid):
+                    # Cuenta para el total, pero no es candidato a borrado.
+                    sz, _mt = _dir_size_mtime(fp); total += sz
                     continue
                 sz = sum(os.path.getsize(os.path.join(fp, n))
                          for n in os.listdir(fp)
@@ -1867,6 +1977,7 @@ def _evict_play_cache(keep=None):
             if keep and os.path.abspath(fp) == os.path.abspath(keep): continue
             vid = os.path.basename(fp).split('.', 1)[0]
             if PLAY_STATE.get(vid, {}).get('status') == 'preparing': continue
+            if os.path.isdir(fp) and _hls_is_active(vid): continue
             try:
                 if os.path.isdir(fp): shutil.rmtree(fp, ignore_errors=True)
                 else: os.remove(fp)
@@ -1980,11 +2091,17 @@ def _extract_formats(vid):
             last = ex
     raise last or RuntimeError('sin formatos H.264')
 
-def _prepare_hls(vid):
+def _prepare_hls(vid, gen=None):
     """HLS al vuelo: ffmpeg copia vídeo+audio a segmentos de 4 s.
-    La app arranca con los primeros segmentos sin esperar el total."""
+    La app arranca con los primeros segmentos sin esperar el total.
+    En modo precarga, al llegar a PRELOAD_SEGMENTS ffmpeg se pausa
+    (SIGSTOP): no se descarga el vídeo entero si nadie pulsa Ver.
+    Al promover a reproducción se reanuda (SIGCONT) donde iba."""
     info, urls, headers = _extract_formats(vid)
-    PLAY_STATE[vid]['duration'] = info.get('duration') or 0
+    st = PLAY_STATE.get(vid, {})
+    if gen is not None and st.get('gen') != gen:
+        raise RuntimeError('precarga cancelada')
+    st['duration'] = info.get('duration') or 0
     d = _hls_dir(vid)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d, exist_ok=True)
@@ -2003,9 +2120,65 @@ def _prepare_hls(vid):
             '-hls_playlist_type', 'event', '-hls_flags', 'independent_segments',
             '-hls_segment_filename', os.path.join(d, 'seg%05d.ts'),
             _hls_playlist(vid)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-    if r.returncode != 0 or _hls_segments(vid) == 0:
-        raise RuntimeError('HLS falló: ' + (r.stderr or '')[-200:])
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, text=True)
+    st['process'] = proc
+    deadline = time.time() + 3600
+    while True:
+        rc = proc.poll()
+        if rc is not None:
+            err = ''
+            try: err = proc.stderr.read() if proc.stderr else ''
+            except Exception: pass
+            if st.get('cancelled'):
+                raise RuntimeError('precarga cancelada')
+            if rc != 0 or _hls_segments(vid) == 0:
+                raise RuntimeError('HLS falló: ' + (err or '')[-200:])
+            return
+        if st.get('cancelled'):
+            _kill_process(proc)
+            raise RuntimeError('precarga cancelada')
+        if (st.get('mode') == 'preload' and not st.get('preloaded')
+                and _hls_segments(vid) >= PRELOAD_SEGMENTS):
+            try: proc.send_signal(signal.SIGSTOP)
+            except (OSError, ValueError): pass
+            st['preloaded'] = True
+            st['preloaded_at'] = time.time()
+        if st.get('preloaded') and st.get('mode') == 'full':
+            try: proc.send_signal(signal.SIGCONT)
+            except (OSError, ValueError): pass
+            st['preloaded'] = False
+        if time.time() > deadline and st.get('mode') != 'preload':
+            _kill_process(proc)
+            raise RuntimeError('HLS tardó demasiado')
+        time.sleep(0.25)
+
+def _kill_process(proc):
+    try: proc.send_signal(signal.SIGCONT)
+    except Exception: pass
+    try: proc.kill()
+    except Exception: pass
+    try: proc.wait(timeout=5)
+    except Exception: pass
+
+def _cancel_preload(vid):
+    """Cancela una precarga que nadie ha promovido a reproducción."""
+    st = PLAY_STATE.get(vid)
+    if not st or st.get('mode') != 'preload':
+        return False
+    st['cancelled'] = True
+    proc = st.get('process')
+    if proc is not None:
+        _kill_process(proc)
+    PLAY_STATE.pop(vid, None)
+    PLAY_ACCESS.pop(vid, None)
+    shutil.rmtree(_hls_dir(vid), ignore_errors=True)
+    return True
+
+def _cancel_other_preloads(keep_vid):
+    for vid in list(PLAY_STATE):
+        if vid != keep_vid:
+            _cancel_preload(vid)
 
 def _prepare_mp4(vid, hook):
     base_opts = {'quiet': True, 'no_warnings': True,
@@ -2032,11 +2205,35 @@ def _prepare_mp4(vid, hook):
             and os.path.getsize(_play_file(vid)) > 100000):
         raise RuntimeError('la preparación no dejó archivo reproducible')
 
-def prepare_play(vid):
-    """Prepara (descarga a caché H.264/AAC) un vídeo para streaming.
-    Idempotente: si ya está listo o preparándose no duplica trabajo."""
+def prepare_play(vid, preload=False, token=None):
+    """Prepara un vídeo para streaming. Idempotente.
+    preload=True: solo los primeros segmentos (ffmpeg se pausa) y
+    cancela cualquier precarga anterior de otra búsqueda. Una llamada
+    normal sobre una precarga la promueve y reanuda donde iba."""
     if not VID_RE.match(vid or ''):
         return {'id': vid, 'status': 'error', 'error': 'id no válido'}
+    if preload:
+        seq = 0
+        try: seq = int(str(token or '').split('-', 1)[0])
+        except ValueError: seq = 0
+        with PLAY_LOCK:
+            if seq and seq < PRELOAD_TOKEN['seq']:
+                return {'id': vid, 'status': 'idle', 'progress': 0,
+                        'cached': False, 'preloaded': False, 'stale': True}
+            if seq:
+                PRELOAD_TOKEN.update(seq=seq, token=token)
+        _cancel_other_preloads(vid)
+    else:
+        # Pulsar Ver promueve la precarga de este vídeo y cancela las demás.
+        _cancel_other_preloads(vid)
+        st0 = PLAY_STATE.get(vid)
+        if st0 and st0.get('mode') == 'preload':
+            st0['mode'] = 'full'
+            proc = st0.get('process')
+            if proc is not None and st0.get('preloaded'):
+                try: proc.send_signal(signal.SIGCONT)
+                except Exception: pass
+                st0['preloaded'] = False
     st = _play_status(vid)
     if st['status'] in ('ready', 'preparing'):
         return st
@@ -2049,8 +2246,11 @@ def prepare_play(vid):
         st = _play_status(vid)
         if st['status'] in ('ready', 'preparing'):
             return st
+        gen = uuid.uuid4().hex
         PLAY_STATE[vid] = {'status': 'preparing', 'progress': 0,
-                           'started_at': time.time()}
+                           'started_at': time.time(), 'gen': gen,
+                           'mode': 'preload' if preload else 'full',
+                           'token': token, 'preloaded': False}
     def hook(d):
         if d.get('status') == 'downloading':
             total = d.get('total_bytes') or d.get('total_bytes_estimate') or 0
@@ -2059,25 +2259,40 @@ def prepare_play(vid):
                 PLAY_STATE[vid]['progress'] = min(99, int(done * 100 / total))
         elif d.get('status') == 'finished':
             PLAY_STATE[vid]['progress'] = 99
+    gen = PLAY_STATE[vid]['gen']
     def dl():
         started = PLAY_STATE[vid]['started_at']
+        def mine():
+            return PLAY_STATE.get(vid, {}).get('gen') == gen
         try:
-            _prepare_hls(vid)
-            PLAY_STATE[vid].update(status='ready', progress=100,
-                                   prepare_seconds=round(time.time() - started, 1))
+            _prepare_hls(vid, gen=gen)
+            if mine():
+                PLAY_STATE[vid].update(status='ready', progress=100, preloaded=False,
+                                       prepare_seconds=round(time.time() - started, 1))
         except Exception as ex:
-            # Reserva: descarga completa a MP4 como antes.
-            try:
-                _prepare_mp4(vid, hook)
-                PLAY_STATE[vid].update(
-                    status='ready', progress=100,
-                    prepare_seconds=round(time.time() - started, 1))
-            except Exception:
+            if not mine() or PLAY_STATE.get(vid, {}).get('cancelled'):
+                return
+            if PLAY_STATE[vid].get('mode') == 'preload':
+                # Precarga fallida: no descargar el vídeo entero de reserva.
                 PLAY_STATE[vid].update(
                     status='error', error=str(ex)[:200],
                     prepare_seconds=round(time.time() - started, 1))
+                return
+            # Reserva: descarga completa a MP4 como antes.
+            try:
+                _prepare_mp4(vid, hook)
+                if mine():
+                    PLAY_STATE[vid].update(
+                        status='ready', progress=100,
+                        prepare_seconds=round(time.time() - started, 1))
+            except Exception:
+                if mine():
+                    PLAY_STATE[vid].update(
+                        status='error', error=str(ex)[:200],
+                        prepare_seconds=round(time.time() - started, 1))
         finally:
-            _evict_play_cache(keep=_hls_dir(vid))
+            if mine():
+                _evict_play_cache(keep=_hls_dir(vid))
     threading.Thread(target=dl, daemon=True).start()
     return _play_status(vid)
 
@@ -2111,6 +2326,20 @@ def play_prepare():
     code = 200 if all(i['status'] == 'ready' for i in items) else 202
     return jsonify({'items': items}), code
 
+@app.route('/api/play/preload', methods=['POST'])
+def play_preload():
+    """Precarga solo el arranque del primer resultado de una búsqueda.
+
+    Cancela la precarga anterior (otra búsqueda) y pausa ffmpeg tras
+    unos segmentos: no se descarga el vídeo entero si nadie pulsa Ver.
+    """
+    body = request.get_json(silent=True) or {}
+    vid = str(body.get('id') or '')
+    if not VID_RE.match(vid):
+        return jsonify({'error': 'id no válido'}), 400
+    item = prepare_play(vid, preload=True, token=body.get('token'))
+    return jsonify(item), 200 if item['status'] in ('ready', 'streaming') else 202
+
 @app.route('/api/play/<vid>/status')
 def play_status(vid):
     if not VID_RE.match(vid or ''):
@@ -2123,6 +2352,7 @@ def play_playlist(vid):
         return jsonify({'error': 'id no válido'}), 400
     f = _hls_playlist(vid)
     if os.path.exists(f):
+        _touch_play(vid)
         r = send_file(f, mimetype='application/vnd.apple.mpegurl',
                       conditional=False, max_age=0)
         r.headers['Cache-Control'] = 'no-cache'
@@ -2136,6 +2366,7 @@ def play_segment(vid, seg):
         return jsonify({'error': 'no válido'}), 400
     f = os.path.join(_hls_dir(vid), seg)
     if os.path.exists(f):
+        _touch_play(vid)
         return send_file(f, mimetype='video/mp2t', conditional=True)
     return jsonify({'error': 'segmento aún no listo'}), 404
 

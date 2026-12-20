@@ -103,3 +103,33 @@ def test_programar_actualizacion_un_solo_intento():
     updates = [r for _, r, _ in ll if 'source/update' in r]
     assert len(updates) == 1
     assert any('instalando' in m for m in logs)
+
+
+def test_paso_vigilante_simula_reinicio_e_instala():
+    from reinicios import Vigilante, paso_vigilante, estado
+    api, ll = _api([_app('150', '151')])
+    logs, esperas = [], []
+    v = Vigilante()
+    assert not paso_vigilante(v, True, 0, logs.append, api, esperas.append)
+    assert not paso_vigilante(v, False, 10, logs.append, api, esperas.append)
+    # Vuelve a los 70 s: reinicio simulado, sin tocar la tele real.
+    assert paso_vigilante(v, True, 70, logs.append, api, esperas.append)
+    assert esperas == [reinicios.ESPERA]
+    assert any('source/update' in r for _, r, _ in ll)
+    est = estado()
+    assert est['last_reboot_at'] == 70
+    assert 'instalando' in est['last_action']
+    # Reposo largo no dispara otra instalación.
+    assert not paso_vigilante(v, False, 100, logs.append, api, esperas.append)
+    assert not paso_vigilante(v, True, 100 + 3 * 3600, logs.append, api, esperas.append)
+
+
+def test_arrancar_idempotente(monkeypatch):
+    import reinicios as r
+    monkeypatch.setattr(r, 'vigilar', lambda log: __import__('time').sleep(0.2))
+    r._HILO = None
+    assert r.arrancar(lambda m: None) is True
+    hilo = r._HILO
+    assert r.arrancar(lambda m: None) is True
+    assert r._HILO is hilo          # no duplica el vigilante
+    assert r.estado()['watching'] is True

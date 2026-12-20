@@ -131,6 +131,23 @@ def programar_actualizacion(log: Callable[[str], None], espera: float = 30,
     return True
 
 
+_ESTADO = {'watching': False, 'last_seen_at': None, 'down_since': None,
+           'last_reboot_at': None, 'last_action': None, 'last_action_at': None}
+_ESTADO_LOCK = threading.Lock()
+_HILO = None
+
+
+def estado() -> dict:
+    """Estado del vigilante para el semáforo de salud, sin secretos."""
+    with _ESTADO_LOCK:
+        return dict(_ESTADO)
+
+
+def _marcar(**kw):
+    with _ESTADO_LOCK:
+        _ESTADO.update(kw)
+
+
 class Vigilante:
     """Detecta un reinicio del Apple TV (caída corta y vuelta) sin hilos ni red: testeable."""
 
@@ -150,21 +167,49 @@ class Vigilante:
         return reinicio
 
 
+def paso_vigilante(v: Vigilante, ok: bool, ahora: float,
+                   log: Callable[[str], None], api: Callable = _api,
+                   dormir: Callable[[float], None] = time.sleep) -> bool:
+    """Un paso del vigilante, testeable sin red ni esperas reales.
+
+    True si detectó un reinicio y pidió a atvloadly la versión nueva.
+    """
+    reinicio = v.paso(ok, ahora)
+    _marcar(last_seen_at=v.visto, down_since=v.caido)
+    if not reinicio:
+        return False
+    _marcar(last_reboot_at=ahora)
+    log('Apple TV reiniciado: buscando versión nueva de la app…')
+    dormir(ESPERA)
+    resultado = actualizar_app(api)
+    _marcar(last_action=resultado, last_action_at=time.time())
+    log('Apple TV: ' + resultado)
+    return True
+
+
 def vigilar(log: Callable[[str], None]) -> None:
     v = Vigilante()
+    _marcar(watching=True)
     while True:
         try:
-            if v.paso(responde(), time.time()):
-                log('Apple TV reiniciado: buscando versión nueva de la app…')
-                time.sleep(ESPERA)
-                log('Apple TV: ' + actualizar_app())
+            paso_vigilante(v, responde(), time.time(), log)
         except Exception as exc:  # noqa: BLE001  nunca tumbar el panel por esto
+            _marcar(last_action=f'no pude hablar con atvloadly ({type(exc).__name__})',
+                    last_action_at=time.time())
             log(f'Apple TV: no pude hablar con atvloadly ({type(exc).__name__})')
         time.sleep(CADA)
 
 
 def arrancar(log: Callable[[str], None]) -> bool:
+    """Arranca el vigilante una sola vez, aunque al_arrancar se llame dos veces."""
+    global _HILO
     if not ATV_HOST or os.environ.get('ATV_VIGILAR', '1') == '0':
+        _marcar(watching=False)
         return False
-    threading.Thread(target=vigilar, args=(log,), daemon=True, name='vigila-apple-tv').start()
+    if _HILO is not None and _HILO.is_alive():
+        return True
+    _HILO = threading.Thread(target=vigilar, args=(log,), daemon=True,
+                             name='vigila-apple-tv')
+    _HILO.start()
+    _marcar(watching=True)
     return True

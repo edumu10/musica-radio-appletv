@@ -273,6 +273,10 @@ struct GlobalSearchView: View {
         radioResults = r.0; radioStatus = r.1
         podcastResults = pod.0; podcastStatus = pod.1
         ytResults = yt.0; ytStatus = yt.1
+        // Precarga solo el arranque del primer resultado de YouTube.
+        if let first = ytResults.first {
+            VideoPlayback.preloadFirst(id: first.id, base: CleanupAPI.base)
+        }
         searching = false
     }
 

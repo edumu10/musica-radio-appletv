@@ -3,6 +3,22 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.7 — 20-12-2026
+
+- Limpieza de caché HLS en el panel del Mint: borrado automático por
+  edad (máx. 24 h) y tamaño (máx. 2 GB, LRU), sin borrar lo que se
+  esté reproduciendo o precargado hace poco. En Ajustes, semáforo
+  «Caché HLS» con tamaño actual y límite.
+- Precarga del primer resultado en Buscar y YouTube: el panel prepara
+  solo los primeros ~24 s y pausa ffmpeg; al pulsar Ver se reanuda
+  donde iba y arranca casi al instante. Buscar otra cosa cancela la
+  precarga anterior: ya no se descarga el vídeo entero si nadie lo ve.
+- Actualización al reiniciar, visible y comprobable: semáforo
+  «Actualización al reiniciar» en Ajustes con el estado del vigilante
+  del Apple TV y la última acción; el panel sigue buscando versión
+  nueva al arrancar el Mint. Detección probada con simulación y tests;
+  falta verla disparar en un reinicio real de la tele.
+
 ## 0.8.6 — 20-12-2026
 
 - Salud visible en Ajustes: semáforo con detalle real (espacio libre,

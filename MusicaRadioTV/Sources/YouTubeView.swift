@@ -847,8 +847,11 @@ struct YouTubeView: View {
             let arr = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
             results = parseResults(arr)
             if results.isEmpty { status = "Sin resultados" }
-            // Precarga del primer resultado: al pulsar Ver ya estará listo.
-            if let first = results.first { prepare([first.id]) }
+            // Precarga solo el arranque del primer resultado: al pulsar
+            // Ver arranca casi al instante sin descargar el vídeo entero.
+            if let first = results.first {
+                VideoPlayback.preloadFirst(id: first.id, base: base)
+            }
         } catch {
             status = "El descargador no responde en \(base). ¿Está encendido el servidor de casa?"
             ClientLog.report(tab: "YouTube", category: "busqueda",
@@ -876,7 +879,7 @@ struct YouTubeView: View {
             }
             shorts = parseResults(arr)
             shortsStatus = shorts.isEmpty ? "Sin Shorts para eso" : ""
-            if let first = shorts.first { prepare([first.id]) }
+            if let first = shorts.first { VideoPlayback.preloadFirst(id: first.id, base: base) }
             if open && !shorts.isEmpty { shortsIndex = 0; showShorts = true }
         } catch {
             shortsStatus = "El descargador no responde en \(base)"

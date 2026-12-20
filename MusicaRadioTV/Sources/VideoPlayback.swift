@@ -14,7 +14,27 @@ enum VideoPlayback {
         case failed(String)
     }
 
-    // Precarga en segundo plano (primer resultado, siguiente, vecinos).
+    // Precarga del primer resultado de una búsqueda: el panel prepara
+    // solo los primeros segmentos y pausa ffmpeg; si se busca otra
+    // cosa, el token nuevo cancela la precarga anterior en el panel.
+    private static var preloadSeq = 0
+    private static let preloadLock = NSLock()
+
+    static func preloadFirst(id: String, base: String) {
+        preloadLock.lock(); preloadSeq += 1; let seq = preloadSeq; preloadLock.unlock()
+        let token = "\(seq)-\(UUID().uuidString)"
+        Task {
+            guard let url = URL(string: base + "/api/play/preload") else { return }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(
+                withJSONObject: ["id": id, "token": token])
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
+    // Precarga en segundo plano (siguiente, vecinos).
     static func prepare(ids: [String], base: String) {
         guard !ids.isEmpty else { return }
         Task { await prepareNow(ids: ids, base: base) }
