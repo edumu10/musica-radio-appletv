@@ -581,7 +581,7 @@ label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
 <p><input name="music_base" placeholder="Ruta WebDAV música MP3 (vacío = automática)" value="{c.get('music_base','')}"></p>
 <button class="sec">Guardar configuración</button></form></details>
 <h2>Estado yt-dlp / spotDL</h2><div class="card" id="ytdlp"><p class="muted">Comprobando…</p></div>
-<h2>Actualizar el descargador</h2><div class="card"><p class="muted" id="suinfo">Se actualiza solo cada 30 min desde GitHub (pasando los tests antes).</p>
+<h2>Actualizar el descargador</h2><div class="card"><p class="muted" id="suinfo">Se actualiza solo al abrir la app en la tele (pasando los tests antes).</p>
 <button class="sec" id="subtn">Buscar actualización ahora</button><pre id="sulog" class="muted" style="white-space:pre-wrap"></pre></div>
 <h2>Errores de la app</h2><div class="card" id="clientlog"><p class="muted">Cargando…</p></div>
 <script>
@@ -624,7 +624,7 @@ document.getElementById('f').onsubmit=async e=>{{e.preventDefault();
   location.reload();}};
 loadJobs(); setInterval(loadJobs,3000);
 async function loadSU(){{try{{const j=await (await fetch('/api/self-update')).json();
-  $('suinfo').textContent=(j.deployed?'Versión instalada: '+j.deployed+'. ':'')+(j.requested?'Comprobando… (tarda 1-2 min; si se actualiza, la página se reinicia)':'Se actualiza solo cada 30 min desde GitHub (pasando los tests antes).');
+  $('suinfo').textContent=(j.deployed?'Versión instalada: '+j.deployed+'. ':'')+(j.requested?'Comprobando… (tarda 1-2 min; si se actualiza, la página se reinicia)':'Se actualiza solo al abrir la app en la tele (pasando los tests antes).');
   $('sulog').textContent=(j.log||[]).join('\\n');}}catch(e){{}}}}
 $('subtn').onclick=async()=>{{await fetch('/api/self-update',{{method:'POST'}});loadSU();}};
 loadSU(); setInterval(loadSU,10000);

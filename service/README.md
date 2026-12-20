@@ -130,7 +130,7 @@ En el equipo dockge (una vez, fuera del servicio):
 
 ## Actualización automática (desde 0.7.0)
 
-`autoupdate.sh` corre cada 30 min en dockge (cron `/etc/cron.d/ytdl-autoupdate`).
+`autoupdate.sh` corre en dockge cada vez que se abre la app en la tele, o con el botón «Buscar actualización ahora» (cron `/etc/cron.d/ytdl-autoupdate`, que mira cada minuto la marca `data/update-now`).
 Si hay un commit nuevo en `main` que toque `service/`: espera a que no haya
 descargas, construye la imagen aparte, pasa `pytest` dentro de ella y solo si
 todo pasa copia los archivos (con `.bak`) y reinicia `ytdl`. Nunca toca `data/`.

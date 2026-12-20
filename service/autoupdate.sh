@@ -1,7 +1,7 @@
 #!/bin/sh
 # Actualización automática del descargador (ytdl) desde GitHub.
 #
-# Se ejecuta en el equipo dockge cada 30 min (cron, ver instalar-autoupdate.sh).
+# Se ejecuta en dockge al abrir la app en la tele o con el botón (cron, ver instalar-autoupdate.sh).
 # 1. Mira el último commit de la rama main que toca service/.
 # 2. Si ya está instalado, no hace nada.
 # 3. Si hay descargas en marcha, espera a la siguiente vuelta.
