@@ -2,8 +2,8 @@
 
 ## Resumen rápido (desde 0.7.0)
 
-- **Descargador (ytdl):** se actualiza solo. Cada 30 min el equipo dockge
-  mira la rama `main`; si hay cambios en `service/`, construye la imagen,
+- **Descargador (ytdl):** se actualiza solo cada vez que se abre la app en la
+  tele (o con el botón «Buscar actualización ahora»): dockge mira la rama `main`; si hay cambios en `service/`, construye la imagen,
   pasa los tests y solo entonces la instala (espera si hay descargas en
   marcha). Registro: `/var/log/ytdl-autoupdate.log` en dockge. No hace falta
   pegar comandos.

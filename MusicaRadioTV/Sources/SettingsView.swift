@@ -22,6 +22,31 @@ struct SettingsView: View {
     @State var davUser = UserDefaults.standard.string(forKey: "davUser") ?? ""
     @State var davPass = UserDefaults.standard.string(forKey: "davPass") ?? ""
     @State var iptvList = UserDefaults.standard.string(forKey: "iptvListURL") ?? ""
+    @State var updateRequested = false
+    @State var updateInfo = ""
+    // El descargador deja una marca y dockge se actualiza en 1-2 min
+    // (mismos pasos que la automática: tests antes de instalar).
+    func requestServiceUpdate() async {
+        guard let u = URL(string: CleanupAPI.base + "/api/self-update") else { return }
+        var req = URLRequest(url: u); req.httpMethod = "POST"; req.timeoutInterval = 10
+        guard (try? await URLSession.shared.data(for: req)) != nil else {
+            updateInfo = "El descargador no responde."; return
+        }
+        updateRequested = true
+        for _ in 0..<24 {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard let (d, _) = try? await URLSession.shared.data(from: u),
+                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
+            let log = (o["log"] as? [String] ?? []).last ?? ""
+            updateInfo = log
+            if (o["requested"] as? Bool) == false && !log.contains("Probando")
+                && !log.contains("Buscando") { break }
+        }
+        updateRequested = false
+        if updateInfo.isEmpty {
+            updateInfo = "Sin respuesta de dockge: ¿está activada la actualización automática?"
+        }
+    }
     var versionText: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
@@ -32,6 +57,14 @@ struct SettingsView: View {
             Form {
                 Section("Versión") {
                     Text(versionText)
+                }
+                Section("Descargador") {
+                    Button(updateRequested ? "Comprobando… (1-2 min)" : "Buscar actualización del descargador") {
+                        Task { await requestServiceUpdate() }
+                    }
+                    if !updateInfo.isEmpty {
+                        Text(updateInfo).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Section("Modo sin distracciones") {
                     Toggle("Ocultar buscadores", isOn: $focusMode)

@@ -34,6 +34,13 @@ struct ContentView: View {
                 PodcastLibrary.shared.reload()
             }
             backupSynced = true
+            // Al abrir la app: pedir al descargador que busque versión nueva
+            // (dockge la instala en 1-2 min si pasa los tests y no hay descargas).
+            Task.detached {
+                guard let u = URL(string: CleanupAPI.base + "/api/self-update") else { return }
+                var req = URLRequest(url: u); req.httpMethod = "POST"; req.timeoutInterval = 5
+                _ = try? await URLSession.shared.data(for: req)
+            }
             // Subir cambios de ajustes mientras la app está abierta.
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 60_000_000_000)

@@ -344,3 +344,14 @@ def test_pagina_js_sin_errores_y_formularios_sin_get(client):
         f.write(js)
     r = subprocess.run(['node', '--check', f.name], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[-400:]
+
+
+def test_actualizacion_manual_deja_marca_y_lee_estado(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(svc, 'DATA', str(tmp_path))
+    monkeypatch.setattr(svc, 'UPDATE_FLAG', str(tmp_path / 'update-now'))
+    (tmp_path / 'autoupdate.log').write_text('a\nInstalada versión abc1234\n')
+    (tmp_path / 'deployed-sha').write_text('abc1234deadbeef')
+    j = client.post('/api/self-update').get_json()
+    assert j['requested'] and j['deployed'] == 'abc1234'
+    assert j['log'][-1] == 'Instalada versión abc1234'
+    assert (tmp_path / 'update-now').exists()

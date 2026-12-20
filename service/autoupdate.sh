@@ -1,7 +1,7 @@
 #!/bin/sh
 # Actualización automática del descargador (ytdl) desde GitHub.
 #
-# Se ejecuta en el equipo dockge cada 30 min (cron, ver instalar-autoupdate.sh).
+# Se ejecuta en dockge al abrir la app en la tele o con el botón (cron, ver instalar-autoupdate.sh).
 # 1. Mira el último commit de la rama main que toca service/.
 # 2. Si ya está instalado, no hace nada.
 # 3. Si hay descargas en marcha, espera a la siguiente vuelta.
@@ -18,16 +18,28 @@ DIR="/opt/stacks/ytdl"
 LOG="/var/log/ytdl-autoupdate.log"
 STATE="$DIR/.deployed-sha"
 
-log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
+log() {
+    echo "$(date '+%F %T') $*" >> "$LOG"
+    # Copia corta para la web/app del descargador (carpeta compartida).
+    mkdir -p "$DIR/data" && tail -n 20 "$LOG" > "$DIR/data/autoupdate.log" 2>/dev/null || true
+}
 # El registro nunca pasa de ~1 MB.
 if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 1000000 ]; then
     tail -n 500 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
 fi
 
+# Nunca dos a la vez (la automática y el botón).
+exec 9>/var/lock/ytdl-autoupdate.lock
+flock -n 9 || exit 0
+[ "${MANUAL:-0}" = "1" ] && log "Buscando actualización (pedida a mano)…"
+
 sha=$(curl -fsS "https://api.github.com/repos/$REPO/commits?sha=$BRANCH&path=service&per_page=1" \
       | grep -m1 '"sha"' | cut -d'"' -f4) || { log "GitHub no responde"; exit 0; }
 [ -n "$sha" ] || exit 0
-[ "$(cat "$STATE" 2>/dev/null || true)" = "$sha" ] && exit 0
+if [ "$(cat "$STATE" 2>/dev/null || true)" = "$sha" ]; then
+    [ "${MANUAL:-0}" = "1" ] && log "Ya tienes la última versión ($(echo "$sha" | cut -c1-7))"
+    exit 0
+fi
 
 active=$(docker exec ytdl python3 -c "import json,urllib.request
 j=json.load(urllib.request.urlopen('http://127.0.0.1:8090/api/jobs',timeout=10))
@@ -64,7 +76,8 @@ chmod +x "$DIR/autoupdate.sh"
 cd "$DIR"
 if docker compose up -d --build >> "$LOG" 2>&1; then
     echo "$sha" > "$STATE"
-    log "Instalada versión $sha"
+    cp "$STATE" "$DIR/data/deployed-sha" 2>/dev/null || true
+    log "Instalada versión $(echo "$sha" | cut -c1-7)"
 else
     log "Error al arrancar $sha: vuelvo a la anterior"
     for f in app.py Dockerfile compose.yaml; do
