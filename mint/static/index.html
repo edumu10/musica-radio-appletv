@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel de descargas</title>
+<link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+<header>
+  <h1>Panel de descargas</h1>
+  <nav id="pestanas">
+    <button data-p="youtube" class="activa">YouTube<span class="punto"></span></button>
+    <button data-p="spotify">Spotify<span class="punto"></span></button>
+    <button data-p="realdebrid">Real-Debrid<span class="punto"></span></button>
+    <button data-p="espejo">Copia espejo<span class="punto"></span></button>
+    <button data-p="historial">Historial</button>
+    <button data-p="mantenimiento">Ajustes<span class="punto"></span></button>
+  </nav>
+</header>
+
+<div id="banner-clave" class="aviso-clave" hidden>
+  <span>Este panel no tiene contraseña: cualquiera en tu red puede usarlo.</span>
+  <a href="#mantenimiento">Poner usuario y clave</a>
+</div>
+
+<main>
+<!-- ============================================================ YouTube -->
+<section id="youtube" class="pagina activa">
+  <div class="tarjeta">
+    <label>Enlaces de vídeo, lista o canal <span class="sub">(uno o varios, uno por línea)</span>
+      <div class="fila">
+        <textarea id="yt-url" rows="2" placeholder="https://www.youtube.com/watch?v=…" spellcheck="false"></textarea>
+        <button id="yt-pegar" class="sec" type="button" hidden>Pegar</button>
+      </div>
+    </label>
+    <label>Carpeta en el Mint
+      <input id="yt-carpeta" type="text" spellcheck="false">
+    </label>
+    <div class="opciones">
+      <label class="corto">Calidad máxima <select id="yt-calidad"></select></label>
+      <label class="check"><input id="yt-lista" type="checkbox"> Si el enlace es de una lista, bajarla entera</label>
+      <label class="check"><input id="yt-subs" type="checkbox"> Subtítulos en español</label>
+    </div>
+    <div class="botones">
+      <button id="yt-descargar">Añadir a la cola</button>
+      <button id="yt-cancelar" class="sec" disabled>Cancelar el actual</button>
+      <span class="sub">Se descargan uno detrás de otro, aunque cierres el navegador.</span>
+    </div>
+  </div>
+  <div class="tarjeta" id="yt-cola-caja" hidden>
+    <h2>Cola <span id="yt-cola-cuenta" class="sub"></span></h2>
+    <ul id="yt-cola" class="cola"></ul>
+    <div class="botones pequenos"><button class="sec" id="yt-limpiar">Quitar los terminados</button>
+      <button class="sec" id="yt-recuperar">Copiar al destino lo que quedó en el Mint</button></div>
+  </div>
+  <div class="tarjeta progreso-caja" data-trabajo="youtube">
+    <div class="etiqueta"></div>
+    <div class="barra"><div></div></div>
+    <div class="estado">Pega enlaces de vídeos o de listas y pulsa «Añadir a la cola».</div>
+    <details open><summary>Registro</summary><pre class="registro"></pre></details>
+  </div>
+</section>
+
+<!-- ============================================================ Spotify -->
+<section id="spotify" class="pagina">
+  <div class="tarjeta">
+    <label>Artista
+      <div class="fila">
+        <input id="sp-artista" type="text" placeholder="Nombre del artista" autocomplete="off">
+        <button id="sp-buscar">Buscar</button>
+      </div>
+    </label>
+    <label>Carpeta de la música
+      <input id="sp-carpeta" type="text" spellcheck="false">
+    </label>
+    <div class="opciones">
+      <label class="corto">Mínimo de pistas <input id="sp-min" type="number" min="1" max="50" value="3"></label>
+      <label class="corto">Máximo de álbumes (0 = todos) <input id="sp-limite" type="number" min="0" max="500" value="0"></label>
+    </div>
+  </div>
+
+  <div class="tarjeta" id="sp-lista-caja" hidden>
+    <h2 id="sp-titulo"></h2>
+    <div class="sub" id="sp-carpeta-artista"></div>
+    <div class="botones pequenos">
+      <button class="sec" data-sel="todos">Todos</button>
+      <button class="sec" data-sel="ninguno">Ninguno</button>
+      <button class="sec" data-sel="faltan">Solo los que faltan</button>
+      <span id="sp-cuenta" class="sub"></span>
+    </div>
+    <div class="tabla-caja">
+      <table id="sp-tabla">
+        <thead><tr><th></th><th>Álbum</th><th>Tipo</th><th>Año</th><th>Pistas</th><th>En la biblioteca</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="botones">
+      <button id="sp-descargar" disabled>Descargar</button>
+      <button id="sp-cancelar" class="sec" disabled>Cancelar</button>
+    </div>
+  </div>
+
+  <div class="tarjeta progreso-caja" data-trabajo="spotify">
+    <div class="etiqueta"></div>
+    <div class="barra"><div></div></div>
+    <div class="estado">Busca un artista para ver sus álbumes.</div>
+    <details open><summary>Registro</summary><pre class="registro"></pre></details>
+  </div>
+</section>
+
+<!-- ============================================================ Real-Debrid -->
+<section id="realdebrid" class="pagina">
+  <div class="tarjeta">
+    <h2>Cuenta</h2>
+    <div class="fila">
+      <input id="rd-token" type="password" autocomplete="off" placeholder="API token de Real-Debrid">
+      <button id="rd-token-guardar">Guardar y conectar</button>
+    </div>
+    <p class="sub"><span id="rd-cuenta"></span> · El token está en <a href="https://real-debrid.com/apitoken" target="_blank" rel="noopener">real-debrid.com/apitoken</a>.
+      Se guarda solo en el Mint y no vuelve a mostrarse.</p>
+  </div>
+
+  <div class="tarjeta">
+    <h2>Dónde guardar</h2>
+    <div class="rd-destinos">
+      <label class="check"><input type="radio" name="rd-destino" value="pelis"> Películas</label>
+      <input type="text" id="rd-pelis" spellcheck="false" list="es-sugerencias" data-sugerir>
+      <label class="check"><input type="radio" name="rd-destino" value="series"> Series</label>
+      <input type="text" id="rd-series" spellcheck="false" list="es-sugerencias" data-sugerir>
+      <label class="check"><input type="radio" name="rd-destino" value="otra"> Otra</label>
+      <input type="text" id="rd-otra" spellcheck="false" list="es-sugerencias" data-sugerir>
+    </div>
+    <div class="opciones">
+      <label class="check"><input type="checkbox" id="rd-plex"> Renombrar para Plex (Películas y Series)</label>
+      <label class="check"><input type="checkbox" id="rd-identificar"> Identificar la película y añadir carátula y metadatos</label>
+      <label class="check"><input type="checkbox" id="rd-subcarpeta"> Subcarpeta con el nombre del torrent</label>
+      <label class="corto">Descargas a la vez <input type="number" id="rd-simultaneas" min="1" max="6"></label>
+    </div>
+    <details>
+      <summary>Clave de TMDB (opcional: títulos en español, sinopsis, carátulas)</summary>
+      <div class="fila" style="margin-top:8px">
+        <input id="rd-tmdb" type="password" autocomplete="off" placeholder="Clave o token de lectura de TMDB">
+        <span class="sub" id="rd-tmdb-estado"></span>
+      </div>
+      <p class="sub">Sin clave se identifica con IMDb. Clave gratis en
+        <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a>.</p>
+    </details>
+    <div class="botones"><button class="sec" id="rd-guardar">Guardar</button><span class="sub" id="rd-guardado"></span></div>
+  </div>
+
+  <div id="rd-pendientes"></div>
+
+  <div class="tarjeta">
+    <h2>Mis torrents</h2>
+    <div class="fila">
+      <button class="sec" id="rd-actualizar">⟳ Actualizar</button>
+      <input type="search" id="rd-filtro" placeholder="Buscar…">
+    </div>
+    <div class="tabla-caja" style="margin-top:10px">
+      <table id="rd-tabla">
+        <thead><tr><th></th><th>Nombre</th><th>Tamaño</th><th>Estado</th><th>Añadido</th><th></th></tr></thead>
+        <tbody><tr><td colspan="6" class="sub">Pulsa «Actualizar» para ver tus torrents.</td></tr></tbody>
+      </table>
+    </div>
+    <div class="botones" style="margin-top:10px">
+      <button id="rd-descargar" disabled>Descargar marcados</button>
+      <span class="sub" id="rd-marcados"></span>
+    </div>
+    <label style="margin-top:14px">Enlaces sueltos de Real-Debrid (uno o varios)
+      <div class="fila">
+        <textarea id="rd-enlaces" rows="2" spellcheck="false" placeholder="https://real-debrid.com/d/…"></textarea>
+        <button class="sec" id="rd-enlaces-anadir">Añadir</button>
+      </div>
+    </label>
+  </div>
+
+  <div class="tarjeta">
+    <h2>Descargas <span class="sub" id="rd-resumen"></span></h2>
+    <div class="botones pequenos">
+      <button class="sec" data-rd="pausar">⏸ Pausar</button>
+      <button class="sec" data-rd="reanudar">▶ Reanudar / reintentar</button>
+      <button class="sec" data-rd="quitar">Quitar de la lista</button>
+      <button class="sec" data-rd="limpiar">Limpiar completadas</button>
+      <span class="sub">Marca las filas para pausar, reanudar o quitar.</span>
+    </div>
+    <ul id="rd-cola" class="cola"></ul>
+  </div>
+</section>
+
+<!-- ============================================================ Historial -->
+<section id="historial" class="pagina">
+  <div class="tarjeta">
+    <div class="fila">
+      <select id="hi-tipo" style="max-width:220px"><option value="">Todo</option></select>
+      <input type="search" id="hi-buscar" placeholder="Buscar…">
+      <button class="sec" id="hi-recargar">⟳</button>
+      <button class="sec" id="hi-borrar">Borrar historial</button>
+    </div>
+    <div class="tabla-caja" style="margin-top:10px; max-height:none">
+      <table id="hi-tabla">
+        <thead><tr><th>Fecha</th><th>Tipo</th><th>Qué</th><th>Resultado</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ Copia espejo -->
+<section id="espejo" class="pagina">
+  <p class="aviso">Copia espejo: cada destino queda igual que su origen. <b>Lo que borres del origen también se borrará del destino.</b>
+    Usa «Simular» para ver qué cambiaría sin tocar nada.</p>
+  <div id="es-copias"></div>
+  <datalist id="es-sugerencias"></datalist>
+  <div class="botones" style="margin-bottom:14px">
+    <button id="es-anadir" class="sec">+ Añadir otra copia</button>
+    <button id="es-guardar">Guardar cambios</button>
+    <button id="es-cancelar" class="sec" disabled>Cancelar la copia en marcha</button>
+    <span id="es-guardado" class="sub"></span>
+  </div>
+  <div class="tarjeta">
+    <h2>Copia automática</h2>
+    <div class="opciones">
+      <label class="corto">Cada día a las <input id="es-hora" type="time"></label>
+      <label class="corto">Parar si va a borrar más de <input id="es-max" type="number" min="0" step="100"> archivos</label>
+    </div>
+    <label>No copiar (separados por comas)
+      <input id="es-excluir" type="text" spellcheck="false">
+    </label>
+    <p class="sub">A esa hora se hacen, una detrás de otra, las copias marcadas con «Incluir en la copia automática».
+      Deja la hora vacía para hacerlas solo a mano. El Mint tiene que estar encendido a esa hora.</p>
+  </div>
+  <div class="tarjeta progreso-caja" data-trabajo="espejo">
+    <div class="etiqueta"></div>
+    <div class="barra"><div></div></div>
+    <div class="estado">Listo.</div>
+    <details open><summary>Registro</summary><pre class="registro"></pre></details>
+  </div>
+</section>
+
+<!-- ============================================================ Ajustes -->
+<section id="mantenimiento" class="pagina">
+  <div class="tarjeta">
+    <h2>Unidades del NAS</h2>
+    <ul id="info-carpetas" class="lista-estado"></ul>
+    <h2>Programas</h2>
+    <ul id="info-herramientas" class="lista-estado"></ul>
+    <div class="botones">
+      <button id="mt-recargar" class="sec">Volver a comprobar</button>
+    </div>
+  </div>
+  <div class="tarjeta">
+    <h2>Actualizar yt-dlp y spotDL</h2>
+    <p class="sub">YouTube y Spotify cambian a menudo. Si las descargas empiezan a fallar, actualiza.</p>
+    <label class="check" style="margin-bottom:10px"><input type="checkbox" id="mt-auto">
+      Actualizar solo una vez por semana (de madrugada, entre las 4 y las 6, si no hay nada en marcha)</label>
+    <p class="sub" id="mt-ultima"></p>
+    <div class="botones">
+      <button id="mt-actualizar">Actualizar ahora</button>
+    </div>
+  </div>
+  <div class="tarjeta progreso-caja" data-trabajo="mantenimiento">
+    <div class="etiqueta"></div>
+    <div class="barra"><div></div></div>
+    <div class="estado"></div>
+    <details open><summary>Registro</summary><pre class="registro"></pre></details>
+  </div>
+</section>
+</main>
+
+<!-- ============================================================ Ventana para elegir -->
+<div id="modal" hidden>
+  <div class="ventana">
+    <h2 id="m-titulo"></h2>
+    <div id="m-videos-cabecera" class="fila">
+      <input id="m-buscar" type="search" placeholder="Buscar…">
+      <button class="sec" id="m-marcar">Marcar visibles</button>
+      <button class="sec" id="m-desmarcar">Desmarcar visibles</button>
+    </div>
+    <div id="m-extra"></div>
+    <div id="m-lista" class="m-lista"></div>
+    <div class="botones derecha">
+      <span id="m-cuenta" class="sub"></span>
+      <button class="sec" id="m-cancelar">Cancelar</button>
+      <button id="m-aceptar">Aceptar</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+<script src="/static/panel.js"></script>
+</body>
+</html>
