@@ -219,6 +219,7 @@ Manera antigua, desde Windows (la carpeta `Descargadores en Mint`):
 | Una carpeta sale con ✖ «no está montada» | Comprueba que el disco o el router están encendidos y ejecuta `sudo mount -a` |
 | El router rechaza la conexión (error -13) | Usuario o contraseña del router incorrectos: edita `/etc/panel-descargas/router.cred` y ejecuta `sudo mount -a` |
 | YouTube falla de repente | **Ajustes → Actualizar ahora** |
+| YouTube: «Sign in to confirm you're not a bot» | El panel ya sale a YouTube por IPv4 (con IPv6 YouTube lo pide mucho más). Para ver qué pasa: `http://192.168.8.113:8090/api/youtube/diagnostico`. Si aun así falla, exporta las cookies de YouTube del navegador (extensión «Get cookies.txt LOCALLY», con la sesión iniciada) a `/opt/panel-descargas/cookies-youtube.txt` y reinicia el panel |
 | `cp: … Permiso denegado` al actualizar | El archivo está marcado como solo lectura: `chmod u+w /opt/panel-descargas/*.py` y vuelve a copiar |
 | Real-Debrid: «Token incorrecto o caducado» | Pega un token nuevo en **Real-Debrid → Cuenta** |
 | YouTube: «Software caused connection abort» o `Error -32` | El disco del router cortó la conexión al copiar. El panel reintenta y comprueba la copia; si queda algo pendiente, pulsa **Copiar al destino lo que quedó en el Mint** (pestaña YouTube) |
