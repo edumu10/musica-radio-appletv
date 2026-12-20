@@ -1167,7 +1167,8 @@ def _health_atvloadly():
     t0 = time.time()
     url = os.environ.get('ATVLOADLY_URL', 'http://192.168.8.165:5533') + '/api/apps'
     out = {'ok': False, 'latency_ms': None, 'signing_expires_at': None,
-           'days_remaining': None, 'error': None}
+           'days_remaining': None, 'signing_auto_renew': None,
+           'signing_warning': None, 'error': None}
     try:
         with urllib.request.urlopen(url, timeout=4) as r:
             data = json.loads(r.read().decode())
@@ -1193,14 +1194,30 @@ def _health_atvloadly():
         return out
     exp = app_item.get('expiration_date') or app_item.get('expires_at')
     out['signing_expires_at'] = exp or None
+    # Renovación automática: solo consta si atvloadly tiene la app
+    # activada y el último refresco salió bien. Nunca se expone el
+    # resto de campos de atvloadly (cuenta, contraseña...).
+    enabled = app_item.get('enabled')
+    refreshed_ok = app_item.get('refreshed_result')
+    if isinstance(enabled, bool) or isinstance(refreshed_ok, bool):
+        out['signing_auto_renew'] = bool(enabled) and refreshed_ok is not False
     if exp:
         try:
             dt = datetime.fromisoformat(str(exp).replace('Z', '+00:00'))
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=timezone.utc)
-            out['days_remaining'] = round(
-                (dt - datetime.now(timezone.utc)).total_seconds() / 86400, 1)
+            seconds = (dt - datetime.now(timezone.utc)).total_seconds()
+            out['days_remaining'] = round(seconds / 86400, 1)
             out['detail'] = f"Firma: quedan {out['days_remaining']:.0f} días"
+            if seconds < 48 * 3600 and out['signing_auto_renew'] is not True:
+                when = dt.astimezone().strftime('%d/%m/%Y %H:%M')
+                out['signing_warning'] = (
+                    f'La firma caduca el {when} y no consta renovación '
+                    'automática. Deja el Apple TV y dockge encendidos de '
+                    'madrugada para que atvloadly la renueve.')
+                out['ok'] = False
+                out['error'] = out['signing_warning']
+                out['detail'] = out['signing_warning']
         except Exception:
             pass
     return out
@@ -1276,6 +1293,8 @@ def api_health():
         'checked_at': datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z'),
         'duration_ms': int((time.time() - t0) * 1000),
         'signing_expires_at': checks['atvloadly'].get('signing_expires_at'),
+        'signing_auto_renew': checks['atvloadly'].get('signing_auto_renew'),
+        'signing_warning': checks['atvloadly'].get('signing_warning'),
         'components': {'service': service, **checks},
     })
 
@@ -3436,6 +3455,86 @@ def api_client_log():
         return jsonify({'error': err}), 400
     total = _append_client_log([entry])
     return jsonify({'ok': True, 'stored': 1, 'count': total, 'entry': entry}), 201
+
+
+# -- Estadísticas de uso (solo en casa) -------------------------------------
+# POST /api/usage {tab, channel?}: suma 1 a la pestaña y, si viene, al
+# canal/emisora/podcast. GET /api/usage: rankings para Ajustes e Inicio.
+# Se guarda en datos-tv/usage.json (0600); nada sale de casa y no se
+# guarda ningún identificador de usuario ni historial de títulos.
+USAGE_LOCK = threading.Lock()
+_USAGE_TABS = {'Inicio', 'Buscar', 'Música', 'Radio', 'Vídeos', 'YouTube',
+               'TV', 'Podcasts', 'Descargas', 'Ajustes'}
+
+def _usage_path():
+    return os.path.join(DATA, 'usage.json')
+
+def _read_usage():
+    try:
+        with open(_usage_path()) as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    for key in ('tabs', 'channels'):
+        if not isinstance(data.get(key), dict):
+            data[key] = {}
+    data.setdefault('total', 0)
+    data.setdefault('updated_at', None)
+    return data
+
+def _usage_public(data):
+    def ranking(counts):
+        rows = [{'name': str(k), 'count': int(v)}
+                for k, v in counts.items()
+                if str(k).strip() and isinstance(v, (int, float)) and v > 0]
+        return sorted(rows, key=lambda r: (-r['count'], r['name'].lower()))[:30]
+    return {'tabs': ranking(data.get('tabs') or {}),
+            'channels': ranking(data.get('channels') or {}),
+            'total': int(data.get('total') or 0),
+            'updated_at': data.get('updated_at')}
+
+@app.route('/api/usage', methods=['GET', 'POST'])
+def api_usage():
+    if request.method == 'GET':
+        with USAGE_LOCK:
+            return jsonify(_usage_public(_read_usage()))
+    if (request.content_length or 0) > 4096:
+        return jsonify({'error': 'Cuerpo demasiado grande (máx. 4 KB).'}), 413
+    body = request.get_json(force=True, silent=True)
+    if not isinstance(body, dict):
+        return jsonify({'error': 'JSON no válido.'}), 400
+    tab = _scrub_sensitive(body.get('tab')).strip()[:60]
+    channel = _scrub_sensitive(body.get('channel')).strip()[:120]
+    if tab not in _USAGE_TABS:
+        return jsonify({'error': 'Pestaña no conocida.'}), 400
+    with USAGE_LOCK:
+        data = _read_usage()
+        data['tabs'][tab] = int(data['tabs'].get(tab) or 0) + 1
+        if channel:
+            data['channels'][channel] = int(data['channels'].get(channel) or 0) + 1
+            # Tope de canales guardados: fuera los menos usados.
+            if len(data['channels']) > 200:
+                keep = sorted(data['channels'].items(),
+                              key=lambda kv: -kv[1])[:200]
+                data['channels'] = dict(keep)
+        data['total'] = int(data.get('total') or 0) + 1
+        data['updated_at'] = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+        os.makedirs(DATA, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=DATA, prefix='.usage-')
+        try:
+            with os.fdopen(fd, 'w') as f:
+                json.dump(data, f, ensure_ascii=False)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, _usage_path())
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except Exception:
+                pass
+            raise
+        return jsonify({'ok': True, **_usage_public(data)}), 201
 
 # -- Actualización automática de yt-dlp (spotDL: solo comprobación) ----------
 # Hilo interno (arranca en __main__): primera comprobación a los

@@ -149,6 +149,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
             flashError("La dirección de la emisora no es válida")
             return
         }
+        UsageReporter.record(tab: "Radio", channel: s.name)
         UserDefaults.standard.set(s.url, forKey: "lastStationURL")
         queue = [QueueItem(title: s.name, subtitle: "Radio", url: u, isRadio: true)]
         index = 0; originalOrder = queue.map { $0.id }; syncQueue()

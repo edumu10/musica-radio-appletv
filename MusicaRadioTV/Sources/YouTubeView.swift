@@ -133,7 +133,10 @@ struct YTPlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
             player?.pause(); dismiss()
         }
-        .onAppear { musicPlayer.pauseForVideo(); start(); ytPlayerFocused = true }
+        .onAppear {
+            UsageReporter.record(tab: "YouTube", channel: channel)
+            musicPlayer.pauseForVideo(); start(); ytPlayerFocused = true
+        }
         .onDisappear {
             ui.stopTimers(); subTask?.cancel()
             if let observer, let player { player.removeTimeObserver(observer) }

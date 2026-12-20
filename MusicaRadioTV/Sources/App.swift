@@ -14,6 +14,9 @@ struct ContentView: View {
     @State var showNowPlaying = false
     @State var backupSynced = false
     @State var newVersion = ""   // Release nueva esperando a que se cierre la app
+    @State var selectedTab = "Inicio"
+    @State var signingWarning = ""
+    @State var panelDegraded = ""
     @Environment(\.scenePhase) var scenePhase
     var body: some View {
         Group {
@@ -43,6 +46,8 @@ struct ContentView: View {
                 _ = try? await URLSession.shared.data(for: req)
             }
             await checkNewVersion()
+            await checkPanelHealth()
+            UsageReporter.record(tab: selectedTab)
             // Subir cambios de ajustes mientras la app está abierta y
             // mirar de vez en cuando si ha salido una versión nueva.
             var minutes = 0
@@ -50,6 +55,7 @@ struct ContentView: View {
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
                 await SettingsBackup.uploadIfChanged()
                 minutes += 1
+                if minutes % 5 == 0 { await checkPanelHealth() }
                 if minutes % 30 == 0 { await checkNewVersion() }
             }
         }
@@ -76,34 +82,59 @@ struct ContentView: View {
                                     Color.clear, Color.accentColor.opacity(0.06)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
-            TabView {
-                HomeView().playerBarSpace()
+            TabView(selection: $selectedTab) {
+                HomeView().playerBarSpace().tag("Inicio")
                     .tabItem { Label("Inicio", systemImage: "house") }
                 // Buscador global: desaparece con el modo sin distracciones.
                 if !focusMode {
-                    GlobalSearchView().playerBarSpace()
+                    GlobalSearchView().playerBarSpace().tag("Buscar")
                         .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
                 }
-                PlexView().playerBarSpace()
+                PlexView().playerBarSpace().tag("Música")
                     .tabItem { Label("Música", systemImage: "music.note.list") }
-                RadioView().playerBarSpace()
+                RadioView().playerBarSpace().tag("Radio")
                     .tabItem { Label("Radio", systemImage: "radio") }
-                VideosView().playerBarSpace()
+                VideosView().playerBarSpace().tag("Vídeos")
                     .tabItem { Label("Vídeos", systemImage: "play.rectangle") }
-                YouTubeView().playerBarSpace()
+                YouTubeView().playerBarSpace().tag("YouTube")
                     .tabItem { Label("YouTube", systemImage: "play.tv") }
-                TVView().playerBarSpace()
+                TVView().playerBarSpace().tag("TV")
                     .tabItem { Label("TV", systemImage: "tv") }
-                PodcastsView().playerBarSpace()
+                PodcastsView().playerBarSpace().tag("Podcasts")
                     .tabItem { Label("Podcasts", systemImage: "mic") }
-                DownloadsView().playerBarSpace()
+                DownloadsView().playerBarSpace().tag("Descargas")
                     .tabItem { Label("Descargas", systemImage: "arrow.down.circle") }
-                SettingsView().playerBarSpace()
+                SettingsView().playerBarSpace().tag("Ajustes")
                     .tabItem { Label("Ajustes", systemImage: "gearshape") }
             }
             // Barra compacta de altura fija encima de todo; cada pestaña
             // deja libre ese hueco abajo (playerBarSpace) para que la barra
             // no tape listas ni fichas.
+            if !signingWarning.isEmpty || !panelDegraded.isEmpty {
+                VStack(spacing: 10) {
+                    if !signingWarning.isEmpty {
+                        Text(signingWarning)
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 28).padding(.vertical, 14)
+                            .background(Color.orange.opacity(0.85), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    if !panelDegraded.isEmpty {
+                        Text(panelDegraded)
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 28).padding(.vertical, 14)
+                            .background(Color.red.opacity(0.85), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                }
+                .frame(maxWidth: 1500)
+                .shadow(radius: 12, y: 4)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.top, newVersion.isEmpty ? 90 : 170)
+                .allowsHitTesting(false)
+            }
             if !newVersion.isEmpty {
                 // Aviso no enfocable: no roba el mando a la pestaña.
                 Text("⬆️ Hay versión nueva (\(newVersion)): cierra la app para instalarla")
@@ -121,6 +152,9 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: player.title.isEmpty)
+        .onChange(of: selectedTab) { _, tab in
+            UsageReporter.record(tab: tab)
+        }
         .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
         .dynamicTypeSize(fontScale == "xlarge" ? .xxLarge : (fontScale == "large" ? .xLarge : .large))
         .onPlayPauseCommand { if !player.pausedByVideo { player.toggle() } }
@@ -131,6 +165,19 @@ struct ContentView: View {
         .fullScreenCover(isPresented: $showLyrics) {
             LyricsView { showLyrics = false }
         }
+    }
+
+    // Firma y modo degradado al abrir y cada 5 min: aviso claro si la
+    // firma caduca en <48 h sin renovación automática que conste, y si
+    // el panel del Mint no responde (radio/TV siguen directas).
+    func checkPanelHealth() async {
+        let report = await HealthAPI.fetch(plex: nil)
+        signingWarning = HealthAPI.signingWarning(
+            expiresAt: report.signingExpiresAt,
+            autoRenew: report.signingAutoRenew) ?? ""
+        panelDegraded = report.panelError.map {
+            PureLogic.panelDegradedMessage(error: $0)
+        } ?? ""
     }
 
     // Pregunta al panel si atvloadly ve una Release más nueva que la

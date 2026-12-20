@@ -144,6 +144,8 @@ struct RadioView: View {
                         Text("Mantén pulsado OK sobre una emisora para favorita o borrar")
                             .font(.callout).foregroundStyle(.secondary)
                     }
+                    Text("Las emisoras guardadas suenan directas, sin pasar por el panel del Mint.")
+                        .foregroundStyle(.secondary)
                     if !favorites.isEmpty {
                         sectionTitle("Favoritas")
                         VStack(spacing: 10) { ForEach(favorites) { stationRow($0) } }

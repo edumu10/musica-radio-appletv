@@ -694,6 +694,20 @@ async function refrescar() {
   }
 }
 
+async function cargarFirma() {
+  try {
+    const f = await api("/api/firma");
+    const banner = $("#banner-firma");
+    if (f.signing_warning) {
+      $("#banner-firma-texto").textContent = "⚠️ " + f.signing_warning;
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+  } catch (_) { /* sin aviso si no se puede comprobar */ }
+}
+cargarFirma();
+setInterval(cargarFirma, 300000);
 cargarAjustes().catch(e => aviso(e.message));
 if (location.hash && $(location.hash + ".pagina")) abrirPestana(location.hash.slice(1));
 refrescar();

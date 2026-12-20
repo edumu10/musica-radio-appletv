@@ -111,6 +111,30 @@ def estado():
     return jsonify(datos)
 
 
+@app.get("/api/firma")
+@_con_clave
+def firma():
+    """Aviso de caducidad de firma para el banner del panel.
+
+    Reutiliza la salud de tv_api (atvloadly) sin exponer ningún campo
+    sensible: solo fecha, días, renovación automática y aviso.
+    """
+    try:
+        import tv_api
+        estado = tv_api._health_atvloadly()
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({"ok": False, "signing_warning": None,
+                        "error": f"No pude comprobar la firma: {type(exc).__name__}"})
+    return jsonify({
+        "ok": bool(estado.get("ok")),
+        "signing_expires_at": estado.get("signing_expires_at"),
+        "days_remaining": estado.get("days_remaining"),
+        "signing_auto_renew": estado.get("signing_auto_renew"),
+        "signing_warning": estado.get("signing_warning"),
+        "error": estado.get("error"),
+    })
+
+
 @app.get("/api/ajustes")
 @_con_clave
 def ver_ajustes():

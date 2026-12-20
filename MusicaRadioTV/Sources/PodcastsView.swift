@@ -351,6 +351,7 @@ struct PodcastsView: View {
     }
 
     func play(_ ep: PodcastEpisode, sub: PodcastSub) {
+        UsageReporter.record(tab: "Podcasts", channel: sub.name)
         guard let u = URL(string: ep.audio) else { return }
         let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
         let pos = heard ? 0 : UserDefaults.standard.double(forKey: "podpos:" + ep.id)

@@ -101,6 +101,57 @@ def test_health_atvloadly_solo_lee_caducidad(monkeypatch):
     assert 'secreto@example.com' not in json.dumps(out)
 
 
+def test_health_atvloadly_avisa_firma_sin_renovacion(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    exp = (datetime.now(timezone.utc) + timedelta(hours=12)).isoformat()
+    payload = {'data': [{
+        'ipa_name': 'Música y Radio',
+        'bundle_identifier': 'es.edumu.musicaradiotv',
+        'expiration_date': exp,
+        'enabled': False, 'refreshed_result': True,
+        'password': 'NO-DEBE-SALIR', 'account': 'secreto@example.com'}]}
+    monkeypatch.setattr(svc.urllib.request, 'urlopen',
+                        lambda url, timeout=None: FakeUpstream(json.dumps(payload).encode()))
+    out = svc._health_atvloadly()
+    assert out['ok'] is False
+    assert out['signing_auto_renew'] is False
+    assert 'no consta renovación automática' in out['signing_warning']
+    assert 'dockge' in out['signing_warning']
+    assert 'NO-DEBE-SALIR' not in json.dumps(out)
+    assert 'secreto@example.com' not in json.dumps(out)
+
+
+def test_health_atvloadly_sin_aviso_con_renovacion(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    exp = (datetime.now(timezone.utc) + timedelta(hours=12)).isoformat()
+    payload = {'data': [{
+        'ipa_name': 'Música y Radio',
+        'bundle_identifier': 'es.edumu.musicaradiotv',
+        'expiration_date': exp,
+        'enabled': True, 'refreshed_result': True}]}
+    monkeypatch.setattr(svc.urllib.request, 'urlopen',
+                        lambda url, timeout=None: FakeUpstream(json.dumps(payload).encode()))
+    out = svc._health_atvloadly()
+    assert out['ok'] is True
+    assert out['signing_auto_renew'] is True
+    assert out['signing_warning'] is None
+
+
+# --- /api/usage -------------------------------------------------------------
+
+def test_usage_registra_y_ranking(client, tmp_path, monkeypatch):
+    monkeypatch.setattr(svc, 'DATA', str(tmp_path))
+    assert client.post('/api/usage', json={'tab': 'Radio', 'channel': 'Café del Mar'}).status_code == 201
+    assert client.post('/api/usage', json={'tab': 'Radio', 'channel': 'Café del Mar'}).status_code == 201
+    assert client.post('/api/usage', json={'tab': 'Vídeos', 'channel': 'Etymology'}).status_code == 201
+    assert client.post('/api/usage', json={'tab': 'Nope'}).status_code == 400
+    d = client.get('/api/usage').get_json()
+    assert d['total'] == 3
+    assert d['tabs'][0] == {'name': 'Radio', 'count': 2}
+    assert d['channels'][0] == {'name': 'Café del Mar', 'count': 2}
+    assert (tmp_path / 'usage.json').exists()
+
+
 # --- /api/radio/search -----------------------------------------------------
 
 def test_radio_search_sin_query(client):

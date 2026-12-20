@@ -53,6 +53,77 @@ enum ClientLog {
     }
 }
 
+
+// MARK: - Estadísticas de uso (solo en casa, en el panel del Mint)
+
+struct UsageCount: Identifiable {
+    var id: String { name }
+    let name: String
+    let count: Int
+}
+
+struct UsageStats {
+    var tabs: [UsageCount] = []
+    var channels: [UsageCount] = []
+    var total: Int = 0
+    var tabCounts: [String: Int] {
+        Dictionary(uniqueKeysWithValues: tabs.map { ($0.name, $0.count) })
+    }
+    var channelCounts: [String: Int] {
+        Dictionary(uniqueKeysWithValues: channels.map { ($0.name, $0.count) })
+    }
+}
+
+enum UsageReporter {
+    private static let lock = NSLock()
+    private static var lastByKey: [String: Double] = [:]
+
+    // Fire-and-forget: si el panel no responde, el uso no se registra y
+    // la app sigue igual. Mismo tab/canal como mucho una vez por minuto
+    // para no inflar cuentas al navegar o al reaparecer una vista.
+    static func record(tab: String, channel: String = "") {
+        let cleanTab = tab.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanChannel = String(channel
+            .trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        guard !cleanTab.isEmpty else { return }
+        let now = Date().timeIntervalSince1970
+        let key = cleanTab + "|" + cleanChannel
+        lock.lock()
+        let allowed = now - (lastByKey[key] ?? 0) >= 60
+        if allowed { lastByKey[key] = now }
+        lock.unlock()
+        guard allowed, let url = URL(string: CleanupAPI.base + "/api/usage")
+        else { return }
+        var payload: [String: Any] = ["tab": cleanTab]
+        if !cleanChannel.isEmpty { payload["channel"] = cleanChannel }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        Task { _ = try? await URLSession.shared.data(for: req) }
+    }
+
+    static func fetch() async -> UsageStats? {
+        guard let u = URL(string: CleanupAPI.base + "/api/usage") else { return nil }
+        var req = URLRequest(url: u); req.timeoutInterval = 6
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        func counts(_ key: String) -> [UsageCount] {
+            ((o[key] as? [[String: Any]]) ?? []).compactMap { row in
+                guard let name = row["name"] as? String, !name.isEmpty,
+                      let count = (row["count"] as? NSNumber)?.intValue
+                else { return nil }
+                return UsageCount(name: name, count: count)
+            }
+        }
+        return UsageStats(tabs: counts("tabs"), channels: counts("channels"),
+                          total: (o["total"] as? NSNumber)?.intValue ?? 0)
+    }
+}
+
 // MARK: - Copia automática de configuración
 
 enum SettingsBackup {
@@ -64,7 +135,7 @@ enum SettingsBackup {
     static let scalarKeys = ["blackDelay", "repeatMode", "shuffleOn",
                              "ytQuality", "videoRate", "ytdlBase", "davBase",
                              "lastStationURL", "focusMode", "themeMode", "fontScale",
-                             "iptvListURL", "lastTVChannel", "podcastRate"]
+                             "iptvListURL", "lastTVChannel", "podcastRate", "homeOrderByUsage"]
     static let stringArrayKeys = ["knownVideoIDs", "iptvFavorites", "podcastKnown"]
 
     static let localUpdatedKey = "settingsBackupLocalUpdatedAt"

@@ -26,6 +26,9 @@ struct HomeView: View {
     @State var ytPlayingURL: URL?
     @State var ytStatus = ""
     @State var signingExpiresAt: Date?
+    @State var signingAutoRenew: Bool?
+    @State var usage = UsageStats()
+    @AppStorage("homeOrderByUsage") var homeOrderByUsage = true
     @State var loaded = false
     @State var cacheNote = ""
 
@@ -34,7 +37,14 @@ struct HomeView: View {
         return grouped
             .map { (channel: $0.key,
                     videos: Array($0.value.sorted { $0.modified > $1.modified }.prefix(12))) }
-            .sorted { ($0.videos.first?.modified ?? "") > ($1.videos.first?.modified ?? "") }
+            .sorted {
+                if homeOrderByUsage {
+                    let a = usage.channelCounts[$0.channel] ?? 0
+                    let b = usage.channelCounts[$1.channel] ?? 0
+                    if a != b { return a > b }
+                }
+                return ($0.videos.first?.modified ?? "") > ($1.videos.first?.modified ?? "")
+            }
             .prefix(12)
             .map { $0 }
     }
@@ -44,11 +54,40 @@ struct HomeView: View {
             && ytNew.isEmpty && podNew.isEmpty
     }
 
+    var homeSectionScores: [String: Int] {
+        let tabs = usage.tabCounts
+        return [
+            "continue": tabs["Vídeos"] ?? 0,
+            "newVideos": tabs["Vídeos"] ?? 0,
+            "ytNew": tabs["YouTube"] ?? 0,
+            "podNew": tabs["Podcasts"] ?? 0,
+            "latest": tabs["Vídeos"] ?? 0,
+            "channels": usage.channels.first?.count ?? 0,
+            "favorites": tabs["Radio"] ?? 0,
+            "albums": tabs["Música"] ?? 0,
+            "history": max(tabs["Música"] ?? 0, tabs["Radio"] ?? 0),
+        ]
+    }
+    var orderedHomeSections: [String] {
+        var fixed: [String] = []
+        if !continueItems.isEmpty { fixed.append("continue") }
+        if !newVideos.isEmpty { fixed.append("newVideos") }
+        if !ytNew.isEmpty { fixed.append("ytNew") }
+        if !podNew.isEmpty { fixed.append("podNew") }
+        if !latestVideos.isEmpty { fixed.append("latest") }
+        if !channelRows.isEmpty { fixed.append("channels") }
+        if !favorites.isEmpty { fixed.append("favorites") }
+        if !albums.isEmpty { fixed.append("albums") }
+        if !history.isEmpty { fixed.append("history") }
+        return PureLogic.orderedHomeSections(
+            fixed, scores: homeSectionScores, byUsage: homeOrderByUsage)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 40) {
-                    if let warning = HealthAPI.signingWarning(expiresAt: signingExpiresAt) {
+                    if let warning = HealthAPI.signingWarning(expiresAt: signingExpiresAt, autoRenew: signingAutoRenew) {
                         Text(warning)
                             .font(.headline)
                             .padding(20)
@@ -62,120 +101,8 @@ struct HomeView: View {
                     if !cacheNote.isEmpty {
                         Text(cacheNote).foregroundStyle(.secondary)
                     }
-                    if !continueItems.isEmpty {
-                        row("Continuar viendo") {
-                            ForEach(continueItems) { item in
-                                let entry = entry(for: item)
-                                videoCard(entry,
-                                          progress: item.duration > 0
-                                              ? min(item.position / item.duration, 1) : nil,
-                                          subtitle: "▶ seguir en \(Int(item.position) / 60) min")
-                            }
-                        }
-                    }
-                    if !newVideos.isEmpty {
-                        row("🆕 Novedades (\(newVideos.count) vídeos nuevos)") {
-                            ForEach(newVideos.prefix(15)) { e in
-                                videoCard(e, progress: e.progressFraction,
-                                          subtitle: e.channel, badge: "Nuevo")
-                            }
-                        }
-                    }
-                    if !ytNew.isEmpty {
-                        row("🆕 Nuevos de tus canales de YouTube (\(ytNew.count))") {
-                            ForEach(ytNew.prefix(15)) { r in
-                                Button { Task { await playYT(r) } } label: {
-                                    cardLabel(imageURL: URL(string: r.thumbnail),
-                                              title: r.title, subtitle: r.channel,
-                                              badge: "Nuevo", icon: "play.tv")
-                                }
-                                .buttonStyle(.card)
-                            }
-                        }
-                    }
-                    if !podNew.isEmpty {
-                        row("🆕 Episodios nuevos de podcasts (\(podNew.count))") {
-                            ForEach(Array(podNew.enumerated()), id: \.offset) { _, pair in
-                                Button { playPodcast(pair.1, sub: pair.0) } label: {
-                                    cardLabel(imageURL: URL(string: pair.0.artwork),
-                                              title: pair.1.title, subtitle: pair.0.name,
-                                              badge: "Nuevo", icon: "mic", square: true)
-                                }
-                                .buttonStyle(.card)
-                            }
-                        }
-                    }
-                    if !latestVideos.isEmpty {
-                        row("Añadidos recientemente") {
-                            ForEach(latestVideos) { e in
-                                videoCard(e, progress: e.progressFraction,
-                                          subtitle: e.channel)
-                            }
-                        }
-                    }
-                    ForEach(channelRows, id: \.channel) { channelRow in
-                        row(channelRow.channel) {
-                            ForEach(channelRow.videos) { e in
-                                videoCard(e, progress: e.progressFraction, subtitle: nil)
-                            }
-                        }
-                    }
-                    if !favorites.isEmpty {
-                        row("Radios favoritas") {
-                            ForEach(favorites) { s in
-                                Button { player.playRadio(s) } label: {
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        Text("📻").font(.system(size: 54))
-                                        Text("★ \(s.name)").font(.headline)
-                                            .lineLimit(2)
-                                    }
-                                    .frame(width: 280, height: 170, alignment: .topLeading)
-                                }
-                                .buttonStyle(.card)
-                            }
-                        }
-                    }
-                    if !albums.isEmpty {
-                        row("Últimos álbumes") {
-                            ForEach(albums) { album in
-                                NavigationLink { AlbumTracksView(album: album) } label: {
-                                    cardLabel(imageURL: plex.thumbURL(album),
-                                              title: album.title,
-                                              subtitle: album.subtitle.isEmpty
-                                                  ? nil : album.subtitle,
-                                              badge: nil, icon: "music.note",
-                                              square: true)
-                                }
-                                .buttonStyle(.card)
-                            }
-                        }
-                    }
-                    if !history.isEmpty {
-                        row("Reciente") {
-                            ForEach(history.prefix(12)) { h in
-                                Button {
-                                    if h.kind == "radio" {
-                                        player.playRadio(Station(name: h.title, url: h.url))
-                                    } else if let u = URL(string: h.url) {
-                                        player.playQueue([QueueItem(
-                                            title: h.title, subtitle: h.subtitle,
-                                            url: u, ratingKey: h.id)])
-                                    }
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        Text(h.kind == "radio" ? "📻" : "🎵")
-                                            .font(.system(size: 54))
-                                        Text(h.title).font(.headline).lineLimit(2)
-                                        if !h.subtitle.isEmpty {
-                                            Text(h.subtitle)
-                                                .foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                    }
-                                    .frame(width: 280, height: 190, alignment: .topLeading)
-                                }
-                                .buttonStyle(.card)
-                            }
-                        }
+                    ForEach(orderedHomeSections, id: \.self) { section in
+                        homeSection(section)
                     }
                     if loaded && isEmpty {
                         Text("Aquí verás continuar viendo, tus favoritas y lo último de Plex y vídeos.")
@@ -205,6 +132,137 @@ struct HomeView: View {
         }
     }
 
+    @ViewBuilder func homeSection(_ section: String) -> some View {
+        switch section {
+        case "continue":
+                    if !continueItems.isEmpty {
+                        row("Continuar viendo") {
+                            ForEach(continueItems) { item in
+                                let entry = entry(for: item)
+                                videoCard(entry,
+                                          progress: item.duration > 0
+                                              ? min(item.position / item.duration, 1) : nil,
+                                          subtitle: "▶ seguir en \(Int(item.position) / 60) min")
+                            }
+                        }
+                    }
+        case "newVideos":
+                    if !newVideos.isEmpty {
+                        row("🆕 Novedades (\(newVideos.count) vídeos nuevos)") {
+                            ForEach(newVideos.prefix(15)) { e in
+                                videoCard(e, progress: e.progressFraction,
+                                          subtitle: e.channel, badge: "Nuevo")
+                            }
+                        }
+                    }
+        case "ytNew":
+                    if !ytNew.isEmpty {
+                        row("🆕 Nuevos de tus canales de YouTube (\(ytNew.count))") {
+                            ForEach(ytNew.prefix(15)) { r in
+                                Button { Task { await playYT(r) } } label: {
+                                    cardLabel(imageURL: URL(string: r.thumbnail),
+                                              title: r.title, subtitle: r.channel,
+                                              badge: "Nuevo", icon: "play.tv")
+                                }
+                                .buttonStyle(.card)
+                            }
+                        }
+                    }
+        case "podNew":
+                    if !podNew.isEmpty {
+                        row("🆕 Episodios nuevos de podcasts (\(podNew.count))") {
+                            ForEach(Array(podNew.enumerated()), id: \.offset) { _, pair in
+                                Button { playPodcast(pair.1, sub: pair.0) } label: {
+                                    cardLabel(imageURL: URL(string: pair.0.artwork),
+                                              title: pair.1.title, subtitle: pair.0.name,
+                                              badge: "Nuevo", icon: "mic", square: true)
+                                }
+                                .buttonStyle(.card)
+                            }
+                        }
+                    }
+        case "latest":
+                    if !latestVideos.isEmpty {
+                        row("Añadidos recientemente") {
+                            ForEach(latestVideos) { e in
+                                videoCard(e, progress: e.progressFraction,
+                                          subtitle: e.channel)
+                            }
+                        }
+                    }
+        case "channels":
+                    ForEach(channelRows, id: \.channel) { channelRow in
+                        row(channelRow.channel) {
+                            ForEach(channelRow.videos) { e in
+                                videoCard(e, progress: e.progressFraction, subtitle: nil)
+                            }
+                        }
+                    }
+        case "favorites":
+                    if !favorites.isEmpty {
+                        row("Radios favoritas") {
+                            ForEach(favorites) { s in
+                                Button { player.playRadio(s) } label: {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text("📻").font(.system(size: 54))
+                                        Text("★ \(s.name)").font(.headline)
+                                            .lineLimit(2)
+                                    }
+                                    .frame(width: 280, height: 170, alignment: .topLeading)
+                                }
+                                .buttonStyle(.card)
+                            }
+                        }
+                    }
+        case "albums":
+                    if !albums.isEmpty {
+                        row("Últimos álbumes") {
+                            ForEach(albums) { album in
+                                NavigationLink { AlbumTracksView(album: album) } label: {
+                                    cardLabel(imageURL: plex.thumbURL(album),
+                                              title: album.title,
+                                              subtitle: album.subtitle.isEmpty
+                                                  ? nil : album.subtitle,
+                                              badge: nil, icon: "music.note",
+                                              square: true)
+                                }
+                                .buttonStyle(.card)
+                            }
+                        }
+                    }
+        case "history":
+                    if !history.isEmpty {
+                        row("Reciente") {
+                            ForEach(history.prefix(12)) { h in
+                                Button {
+                                    if h.kind == "radio" {
+                                        player.playRadio(Station(name: h.title, url: h.url))
+                                    } else if let u = URL(string: h.url) {
+                                        player.playQueue([QueueItem(
+                                            title: h.title, subtitle: h.subtitle,
+                                            url: u, ratingKey: h.id)])
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        Text(h.kind == "radio" ? "📻" : "🎵")
+                                            .font(.system(size: 54))
+                                        Text(h.title).font(.headline).lineLimit(2)
+                                        if !h.subtitle.isEmpty {
+                                            Text(h.subtitle)
+                                                .foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    .frame(width: 280, height: 190, alignment: .topLeading)
+                                }
+                                .buttonStyle(.card)
+                            }
+                        }
+                    }
+        default:
+            EmptyView()
+        }
+    }
+
     // Fila horizontal con título; focusSection para que arriba/abajo
     // entre y salga de la fila sin perder el foco.
     @ViewBuilder func row<Content: View>(_ title: String,
@@ -223,6 +281,7 @@ struct HomeView: View {
     @ViewBuilder func videoCard(_ e: DavEntry, progress: Double?,
                                 subtitle: String?, badge: String? = nil) -> some View {
         Button {
+            UsageReporter.record(tab: "Vídeos", channel: e.channel)
             let sameChannel = allVideos.filter { $0.channel == e.channel }
             siblings = sameChannel.contains(e) ? sameChannel : [e]
             playing = e
@@ -310,6 +369,7 @@ struct HomeView: View {
     }
 
     func playPodcast(_ ep: PodcastEpisode, sub: PodcastSub) {
+        UsageReporter.record(tab: "Podcasts", channel: sub.name)
         guard let u = URL(string: ep.audio) else { return }
         let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
         let pos = heard ? 0 : UserDefaults.standard.double(forKey: "podpos:" + ep.id)
@@ -320,6 +380,7 @@ struct HomeView: View {
 
     // Vía única de reproducción (VideoPlayback), como en YouTube.
     func playYT(_ r: YTResult) async {
+        UsageReporter.record(tab: "YouTube", channel: r.channel)
         let outcome = await VideoPlayback.waitReady(
             id: r.id, base: CleanupAPI.base, tab: "Inicio") { ytStatus = $0 }
         switch outcome {
@@ -331,6 +392,7 @@ struct HomeView: View {
     }
 
     func load() async {
+        if let freshUsage = await UsageReporter.fetch() { usage = freshUsage }
         continueItems = SharedStore.continueItems()
         history = History.load()
         favorites = RadioView.load().filter { $0.favorite }
@@ -356,6 +418,7 @@ struct HomeView: View {
         Task {
             let report = await HealthAPI.fetch(plex: plex)
             signingExpiresAt = report.signingExpiresAt
+            signingAutoRenew = report.signingAutoRenew
         }
         if plex.connected, let sec = await plex.sections().first {
             let fresh = Array(await plex.get(

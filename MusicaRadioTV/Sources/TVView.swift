@@ -121,6 +121,7 @@ struct TVPlayerView: View {
     func start() {
         guard let ch = channel, let s = ch.streams[safe: streamIndex],
               let u = URL(string: s) else { return }
+        UsageReporter.record(tab: "TV", channel: ch.name)
         UserDefaults.standard.set(ch.id, forKey: "lastTVChannel")
         notice = ""
         let p = AVPlayer(url: u)
@@ -262,11 +263,26 @@ struct TVView: View {
                 : "\(channels.count) canales · flechas ◀ ▶ cambian de canal al ver"
         }
         // EPG (ahora/después) vía el servicio de casa, que descomprime el XML.
-        if let u = URL(string: base + "/api/epg"),
-           let (data, resp) = try? await URLSession.shared.data(from: u),
-           (resp as? HTTPURLResponse)?.statusCode == 200,
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String: String]] {
-            epg = obj
+        // La lista TDT es directa y además hay caché: si el panel cae, los
+        // canales siguen y solo se pierde la guía, dicho en pantalla.
+        var epgError = ""
+        if let u = URL(string: base + "/api/epg") {
+            var req = URLRequest(url: u); req.timeoutInterval = 8
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 200,
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: [String: String]] {
+                    epg = obj
+                } else {
+                    epgError = "HTTP \(code)"
+                }
+            } catch {
+                epgError = error.localizedDescription
+            }
+        }
+        if !epgError.isEmpty, !channels.isEmpty {
+            status += " · Panel del Mint no responde (\(epgError)): sin guía, canales TDT directos/caché"
         }
     }
 }

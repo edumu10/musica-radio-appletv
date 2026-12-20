@@ -14,6 +14,10 @@ struct SettingsView: View {
     @State var health: [HealthComponent] = []
     @State var healthLoading = false
     @State var signingExpiresAt: Date?
+    @State var signingAutoRenew: Bool?
+    @State var usage = UsageStats()
+    @State var usageText = ""
+    @AppStorage("homeOrderByUsage") var homeOrderByUsage = true
     @State var healthCheckedAt: Date?
     @State var panelBackupText = ""
     @State var clientErrors: [String] = []
@@ -112,13 +116,55 @@ struct SettingsView: View {
                         Text("Firma de la app: caduca el "
                              + signingExpiresAt.formatted(
                                 date: .abbreviated, time: .shortened)
-                             + " (quedan \(max(days, 0)) días, renovación automática)")
-                            .foregroundStyle(days <= 1 ? Color.red : Color.secondary)
+                             + " (quedan \(max(days, 0)) días, "
+                             + (signingAutoRenew == true
+                                ? "renovación automática)"
+                                : "renovación automática no consta)"))
+                            .foregroundStyle(days <= 1 && signingAutoRenew != true
+                                             ? Color.red : Color.secondary)
+                        if let warning = HealthAPI.signingWarning(
+                            expiresAt: signingExpiresAt,
+                            autoRenew: signingAutoRenew) {
+                            Text(warning).foregroundStyle(.orange)
+                        }
                     }
                     if let healthCheckedAt {
                         Text("Comprobado a las " + healthCheckedAt.formatted(
                             date: .omitted, time: .shortened))
                             .foregroundStyle(.secondary)
+                    }
+                }
+                Section("Estadísticas de uso") {
+                    Toggle("Ordenar Inicio según mi uso", isOn: $homeOrderByUsage)
+                    Text("Si lo apagas, Inicio vuelve al orden fijo de siempre. El registro se guarda solo en el panel del Mint, en casa; no se envía fuera.")
+                        .foregroundStyle(.secondary)
+                    Button("Actualizar estadísticas") {
+                        Task { await loadUsage() }
+                    }
+                    if usage.total == 0 {
+                        Text(usageText.isEmpty
+                             ? "Todavía no hay uso registrado."
+                             : usageText)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Pestañas más usadas").font(.headline)
+                        ForEach(usage.tabs.prefix(10)) { row in
+                            HStack {
+                                Text(row.name)
+                                Spacer()
+                                Text("\(row.count)").foregroundStyle(.secondary)
+                            }
+                        }
+                        if !usage.channels.isEmpty {
+                            Text("Canales más usados").font(.headline)
+                            ForEach(usage.channels.prefix(10)) { row in
+                                HStack {
+                                    Text(row.name).lineLimit(1)
+                                    Spacer()
+                                    Text("\(row.count)").foregroundStyle(.secondary)
+                                }
+                            }
+                        }
                     }
                 }
                 Section("Copia del panel del Mint") {
@@ -215,11 +261,20 @@ struct SettingsView: View {
             .tabHeader("Ajustes")
             .task {
                 await checkHealth()
+                await loadUsage()
                 await loadPanelBackup()
                 await loadClientErrors()
                 let remote = await SettingsBackup.fetchRemote()
                 backupRemoteAt = remote?["saved_at"] as? Double
             }
+        }
+    }
+    func loadUsage() async {
+        if let fresh = await UsageReporter.fetch() {
+            usage = fresh
+            usageText = ""
+        } else {
+            usageText = "El panel del Mint no responde: sin estadísticas ahora."
         }
     }
     func loadPanelBackup() async {
@@ -265,6 +320,7 @@ struct SettingsView: View {
         let report = await HealthAPI.fetch(plex: plex)
         health = report.components
         signingExpiresAt = report.signingExpiresAt
+        signingAutoRenew = report.signingAutoRenew
         healthCheckedAt = report.checkedAt
         healthLoading = false
     }

@@ -108,6 +108,7 @@ struct VideoPlayerView: View {
             if let next = upNext { upNextCard(next) }
         }
         .onAppear {
+            UsageReporter.record(tab: "Vídeos", channel: entry.channel)
             musicPlayer.pauseForVideo(); ui.rate = rate; start(); playerFocused = true
         }
         .onDisappear {

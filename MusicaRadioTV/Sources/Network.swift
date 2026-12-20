@@ -208,6 +208,8 @@ struct HealthComponent: Identifiable {
 struct HealthReport {
     var components: [HealthComponent]
     var signingExpiresAt: Date?
+    var signingAutoRenew: Bool?
+    var panelError: String?
     var checkedAt: Date = Date()
 }
 
@@ -225,16 +227,28 @@ enum HealthAPI {
     static func fetch(plex: Plex?) async -> HealthReport {
         var found: [String: (HealthState, String)] = [:]
         var signing: Date?
+        var signingAutoRenew: Bool?
+        var panelError: String?
         var serviceAnswered = false
         if let u = URL(string: CleanupAPI.base + "/api/health") {
             var req = URLRequest(url: u); req.timeoutInterval = 8
-            if let (data, resp) = try? await URLSession.shared.data(for: req),
-               (resp as? HTTPURLResponse)?.statusCode == 200,
-               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                serviceAnswered = true
-                collect(from: root, into: &found)
-                signing = signingDate(in: root)
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 200,
+                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    serviceAnswered = true
+                    collect(from: root, into: &found)
+                    signing = signingDate(in: root)
+                    signingAutoRenew = signingAutoRenewValue(in: root)
+                } else {
+                    panelError = "HTTP \(code) en \(CleanupAPI.base)/api/health"
+                }
+            } catch {
+                panelError = "\(error.localizedDescription) en \(CleanupAPI.base)/api/health"
             }
+        } else {
+            panelError = "dirección del panel no válida: \(CleanupAPI.base)"
         }
         // Plex se comprueba también desde la app: es lo que la app usa.
         var plexLocal: (ok: Bool, detail: String)?
@@ -261,7 +275,9 @@ enum HealthAPI {
             return HealthComponent(id: slot.id, label: slot.label,
                                    state: .unknown, detail: "Sin datos")
         }
-        return HealthReport(components: components, signingExpiresAt: signing)
+        return HealthReport(components: components, signingExpiresAt: signing,
+                            signingAutoRenew: signingAutoRenew,
+                            panelError: serviceAnswered ? nil : panelError)
     }
 
     // Normaliza claves: "router-disk", "Router Disk", "disk_router" -> parecido.
@@ -359,6 +375,26 @@ enum HealthAPI {
         return nil
     }
 
+    private static func signingAutoRenewValue(in root: [String: Any]) -> Bool? {
+        var scopes: [[String: Any]] = [root]
+        if let comps = root["components"] as? [String: Any] {
+            for key in ["atvloadly", "signing", "signature"] {
+                if let d = comps[key] as? [String: Any] { scopes.append(d) }
+            }
+        }
+        for key in ["atvloadly", "signing", "signature"] {
+            if let d = root[key] as? [String: Any] { scopes.append(d) }
+        }
+        for scope in scopes {
+            for key in ["signing_auto_renew", "auto_renew", "autoRenew",
+                        "automatic_renewal"] {
+                if let v = scope[key] as? Bool { return v }
+                if let n = scope[key] as? NSNumber { return n.boolValue }
+            }
+        }
+        return nil
+    }
+
     private static func parseDate(_ value: Any) -> Date? {
         if let n = value as? NSNumber {
             let v = n.doubleValue
@@ -383,24 +419,18 @@ enum HealthAPI {
         return nil
     }
 
-    // Texto del aviso de Inicio; nil si no hay dato o quedan >3 días.
-    static func signingWarning(expiresAt: Date?) -> String? {
+    // Texto del aviso: menos de 48 h y sin renovación automática que
+    // conste. Con renovación automática no se asusta a nadie.
+    static func signingWarning(expiresAt: Date?,
+                               autoRenew: Bool? = nil) -> String? {
         guard let expiresAt else { return nil }
-        let seconds = expiresAt.timeIntervalSinceNow
-        let calendar = Calendar.current
-        let days = calendar.dateComponents(
-            [.day], from: calendar.startOfDay(for: Date()),
-            to: calendar.startOfDay(for: expiresAt)).day ?? 99
         let f = DateFormatter()
         f.locale = Locale(identifier: "es_ES")
+        f.timeZone = TimeZone(identifier: "Europe/Madrid")
         f.dateStyle = .medium; f.timeStyle = .short
-        let when = f.string(from: expiresAt)
-        if seconds < 0 {
-            return "⚠️ La firma caducó el \(when). Renueva la app con atvloadly."
-        }
-        if days > 3 { return nil }
-        if days <= 0 { return "⚠️ La firma caduca hoy (\(when))." }
-        if days == 1 { return "⚠️ La firma caduca en 1 día (\(when))." }
-        return "⚠️ La firma caduca en \(days) días (\(when))."
+        return PureLogic.signingWarning(
+            secondsRemaining: expiresAt.timeIntervalSinceNow,
+            autoRenew: autoRenew,
+            when: f.string(from: expiresAt))
     }
 }

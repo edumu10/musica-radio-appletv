@@ -216,4 +216,39 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(PureLogic.isNewerVersion(latest: "0.8.2", current: "0.8.3"))
         XCTAssertFalse(PureLogic.isNewerVersion(latest: "", current: "0.8.3"))
     }
+
+    func testSigningWarningSoloSinRenovacionY48h() {
+        XCTAssertNil(PureLogic.signingWarning(
+            secondsRemaining: 72 * 3600, autoRenew: nil,
+            when: "23 dic 2026, 12:00"))
+        XCTAssertNil(PureLogic.signingWarning(
+            secondsRemaining: 12 * 3600, autoRenew: true,
+            when: "21 dic 2026, 0:00"))
+        let warning = PureLogic.signingWarning(
+            secondsRemaining: 12 * 3600, autoRenew: nil,
+            when: "21 dic 2026, 0:00")
+        XCTAssertTrue(warning?.contains("21 dic 2026, 0:00") == true)
+        XCTAssertTrue(warning?.contains("dockge") == true)
+        XCTAssertNotNil(PureLogic.signingWarning(
+            secondsRemaining: -60, autoRenew: true,
+            when: "20 dic 2026, 11:00"))
+    }
+
+    func testPanelDegradedMessageConErrorExacto() {
+        let msg = PureLogic.panelDegradedMessage(error: "HTTP 500 en /api/health")
+        XCTAssertTrue(msg.contains("HTTP 500"))
+        XCTAssertTrue(msg.contains("radio directa y TV TDT"))
+    }
+
+    func testOrderedHomeSectionsPorUsoYFijo() {
+        let fixed = ["continue", "favorites", "albums"]
+        let scores = ["continue": 1, "favorites": 9, "albums": 9]
+        XCTAssertEqual(PureLogic.orderedHomeSections(
+            fixed, scores: scores, byUsage: true),
+            ["favorites", "albums", "continue"])
+        XCTAssertEqual(PureLogic.orderedHomeSections(
+            fixed, scores: scores, byUsage: false), fixed)
+        XCTAssertEqual(PureLogic.orderedByUsage(
+            ["A", "B"], counts: ["B": 3], byUsage: true), ["B", "A"])
+    }
 }

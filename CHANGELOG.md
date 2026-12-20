@@ -3,6 +3,19 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.8 — 20-12-2026
+
+- Aviso de firma: si caduca en menos de 48 h y no consta renovación
+  automática en atvloadly, aviso claro al abrir la app, en Inicio y
+  Ajustes, y banner en el panel del Mint, con fecha exacta y qué
+  hacer (dejar el Apple TV y dockge encendidos de madrugada).
+- Modo degradado: si el panel del Mint no responde, la app lo dice
+  con el error exacto y sigue con radio directa y TV TDT (lista
+  directa o caché; sin guía si el panel cae), sin pantallas en blanco.
+- Estadísticas de uso locales: pestañas y canales más usados se
+  guardan solo en el panel del Mint, se ven en Ajustes e Inicio ordena
+  sus filas y canales según ese uso, con opción de orden fijo.
+
 ## 0.8.7 — 20-12-2026
 
 - Limpieza de caché HLS en el panel del Mint: borrado automático por

@@ -306,6 +306,46 @@ enum PureLogic {
         tabButtons.filter { $0.tab == tab }
     }
 
+    // Aviso de firma: solo si caduca en menos de 48 h y no consta que
+    // atvloadly la renueve sola. `when` ya viene formateado con fecha y
+    // hora exactas para que el texto sea comprobable en tests.
+    static func signingWarning(secondsRemaining: Double,
+                               autoRenew: Bool?,
+                               when: String) -> String? {
+        if secondsRemaining < 0 {
+            return "⚠️ La firma caducó el \(when). Deja el Apple TV y dockge encendidos de madrugada para que atvloadly la renueve; si no, renuévala en atvloadly."
+        }
+        guard secondsRemaining < 48 * 3600, autoRenew != true else { return nil }
+        let hours = max(1, Int((secondsRemaining / 3600).rounded(.up)))
+        return "⚠️ La firma caduca el \(when) (en unas \(hours) h) y no consta renovación automática. Deja el Apple TV y dockge encendidos de madrugada para que atvloadly la renueve."
+    }
+
+    // Modo degradado: error exacto del panel y qué sigue funcionando.
+    static func panelDegradedMessage(error: String) -> String {
+        let clean = error.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = clean.isEmpty ? "sin respuesta" : clean
+        return "⚠️ Panel del Mint no responde (\(detail)). Modo degradado: radio directa y TV TDT siguen; descargas, YouTube y vídeos del servicio pueden fallar."
+    }
+
+    // Orden de filas de Inicio según uso: mayor puntuación primero y,
+    // en empate, el orden fijo de siempre. Sin uso, orden fijo.
+    static func orderedHomeSections(_ sections: [String],
+                                    scores: [String: Int],
+                                    byUsage: Bool) -> [String] {
+        guard byUsage else { return sections }
+        return sections.enumerated().sorted {
+            let a = scores[$0.element] ?? 0
+            let b = scores[$1.element] ?? 0
+            return a == b ? $0.offset < $1.offset : a > b
+        }.map { $0.element }
+    }
+
+    static func orderedByUsage(_ names: [String],
+                               counts: [String: Int],
+                               byUsage: Bool) -> [String] {
+        orderedHomeSections(names, scores: counts, byUsage: byUsage)
+    }
+
     // ¿La versión `latest` es más nueva que `current`? Comparación
     // numérica por tramos ("0.8.10" > "0.8.9"); admite prefijo "v".
     static func isNewerVersion(latest: String, current: String) -> Bool {
