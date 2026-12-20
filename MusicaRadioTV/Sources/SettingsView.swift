@@ -3,6 +3,7 @@ import AVFoundation
 import AVKit
 import UIKit
 
+// Ajustes: salud, copia del panel y últimos errores (0.8.6).
 struct SettingsView: View {
     @AppStorage("focusMode") var focusMode = false
     @AppStorage("themeMode") var themeMode = "dark"

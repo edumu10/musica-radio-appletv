@@ -99,7 +99,7 @@ jobs:
           fi
           VER=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
           TAG="v${VER}-${{ github.run_number }}"
-          gh release create "$TAG" MusicaRadioTV-unsigned.ipa \
+          gh release create "$TAG" MusicaRadioTV-unsigned.ipa --target "${{ github.sha }}" \
             --repo "${{ github.repository }}" \
             --title "Música y Radio ${VER} (${{ github.run_number }})" \
             --notes "Versión ${VER}, build ${{ github.run_number }}. Cambios: CHANGELOG.md" \
