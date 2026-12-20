@@ -127,3 +127,12 @@ En el equipo dockge (una vez, fuera del servicio):
     printf '[Journal]\nSystemMaxUse=100M\n' > /etc/systemd/journald.conf.d/limite.conf
     systemctl restart systemd-journald
     printf '0 4 * * 0 root docker image prune -f && docker builder prune -f && apt-get clean\n' > /etc/cron.d/limpieza-docker
+
+## Actualización automática (desde 0.7.0)
+
+`autoupdate.sh` corre cada 30 min en dockge (cron `/etc/cron.d/ytdl-autoupdate`).
+Si hay un commit nuevo en `main` que toque `service/`: espera a que no haya
+descargas, construye la imagen aparte, pasa `pytest` dentro de ella y solo si
+todo pasa copia los archivos (con `.bak`) y reinicia `ytdl`. Nunca toca `data/`.
+Activar (una vez): `curl -fsSL https://raw.githubusercontent.com/edumu10/musica-radio-appletv/main/service/instalar-autoupdate.sh | sh`
+Registro: `/var/log/ytdl-autoupdate.log`. Desactivar: `rm /etc/cron.d/ytdl-autoupdate`.

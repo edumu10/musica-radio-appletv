@@ -7,6 +7,8 @@ RUN pip install --no-cache-dir pytest
 ADD https://pypi.org/pypi/yt-dlp/json /tmp/yt-dlp-version.json
 RUN pip install --no-cache-dir -U yt-dlp
 COPY app.py /app.py
+# Tests dentro de la imagen: autoupdate.sh los pasa antes de instalar.
+COPY tests /tests
 # yt-dlp ya NO se actualiza a ciegas al arrancar: lo hace el propio servicio
 # (hilo diario con copia de la versión anterior, prueba --simulate y vuelta
 # atrás si falla; ver /api/ytdlp/status y service/README.md).

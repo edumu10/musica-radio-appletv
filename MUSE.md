@@ -1,5 +1,17 @@
 # Instrucciones para Muse: compilar y subir al Apple TV
 
+## Resumen rápido (desde 0.7.0)
+
+- **Descargador (ytdl):** se actualiza solo. Cada 30 min el equipo dockge
+  mira la rama `main`; si hay cambios en `service/`, construye la imagen,
+  pasa los tests y solo entonces la instala (espera si hay descargas en
+  marcha). Registro: `/var/log/ytdl-autoupdate.log` en dockge. No hace falta
+  pegar comandos.
+- **App:** cada versión nueva se compila en GitHub Actions y se instala con
+  atvloadly (pasos 2 y 3). Cierra la app en la tele antes de instalar.
+- **Firma:** la renovación semanal la hace Muse, como hasta ahora.
+- Cambios de cada versión: `CHANGELOG.md`.
+
 No hace falta tocar código. Solo compilar en GitHub Actions e instalar con
 atvloadly. **No pegues ni pidas contraseñas ni tokens**: no hacen falta.
 
