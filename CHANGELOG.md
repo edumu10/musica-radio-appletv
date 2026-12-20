@@ -3,6 +3,21 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.6 — 20-12-2026
+
+- Salud visible en Ajustes: semáforo con detalle real (espacio libre,
+  latencia, días de firma que quedan y hora de la comprobación) y
+  botón «Comprobar ahora».
+- Copia de seguridad del panel del Mint: copia diaria de ajustes y
+  configuración en el disco del router (fuera del Mint, últimas 14),
+  sin contraseñas ni token de Real-Debrid; al restaurar se conservan
+  los secretos del panel. Botón «Hacer copia ahora» en Ajustes y
+  estado en el semáforo. Restaurar a mano con el panel parado:
+  `python3 copia_panel.py restaurar <archivo>`.
+- Registro de fallos: los últimos errores de la app se ven también en
+  Ajustes («Últimos errores de la app»), además de en la página del
+  servicio.
+
 ## 0.8.5 — 20-12-2026
 
 - Reproducción progresiva de YouTube: el panel genera HLS al vuelo
