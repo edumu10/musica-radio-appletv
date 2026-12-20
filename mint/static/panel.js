@@ -550,6 +550,12 @@ async function cargarInfo() {
       fila(h.rsync, "rsync (copia espejo)"),
       fila(h.mkvpropedit, "mkvpropedit (metadatos de películas MKV de Real-Debrid)"),
     ].join("");
+    const ye = (i.ytdlp_estado || {}).yt_dlp || {};
+    $("#mt-ytdlp").textContent = "yt-dlp " + (ye.installed || i.yt_dlp || "?")
+      + (ye.message ? " · " + ye.message : "");
+    const ap = i.autoprueba || {};
+    $("#mt-autoprueba").textContent = ap.detail
+      ? ((ap.ok ? "✔ " : "✖ ") + ap.detail) : "";
     const u = i.mantenimiento.ultima_actualizacion;
     $("#mt-ultima").textContent = u ? "Última actualización: " + u.replace("T", " ") : "Aún no se ha actualizado desde el panel.";
   } catch (e) { aviso(e.message); }

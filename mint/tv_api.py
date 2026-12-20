@@ -20,6 +20,12 @@ import yt_dlp
 import ytopts
 
 app = Flask(__name__)
+# Solo red de casa: fuera de la LAN/Tailscale, 403 (ver red_local.py).
+try:
+    import red_local as _red_local
+    _red_local.registrar_guardia(app)
+except Exception:
+    pass
 DATA = os.environ.get('YTDL_DATA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'datos-tv')
 CONF = os.path.join(DATA, 'config.json')
 JOBS = {}
@@ -769,6 +775,8 @@ button{{width:100%;padding:14px;font-size:17px;border-radius:10px;border:0;margi
 Real-Debrid, las carpetas y el historial están en el <a href="{PANEL_URL}">panel de descargas del Mint</a>.</p>
 <p class="muted">{estado}</p>
 <h2>Trabajos</h2><div class="card" id="jobs"><p class="muted">Cargando…</p></div>
+<h2>Autoprueba diaria y yt-dlp</h2><div class="card"><div id="autoprueba" class="muted">…</div>
+<button id="apgo">Ejecutar autoprueba ahora</button></div>
 <h2>Actualización desde GitHub</h2><div class="card"><div id="upd" class="muted">…</div>
 <button id="updgo">Buscar actualización ahora</button></div>
 <h2>Errores de la app</h2><div class="card" id="clientlog"><p class="muted">Cargando…</p></div>
@@ -780,6 +788,11 @@ async function load(){{
     $('jobs').innerHTML=j.length?j.slice().reverse().map(x=>'<div class="job"><b>'+esc(x.title||x.url||'')+'</b><br><span class="muted">'
       +esc(x.kind_label)+' · '+esc(x.status)+' '+(x.progress||0)+'%'+(x.error?' · '+esc(x.error):'')+'</span></div>').join('')
       :'<p class="muted">Nada en marcha.</p>';}}catch(e){{$('jobs').innerHTML='<p class="muted">No responde.</p>';}}
+  try{{const a=await (await fetch('/api/autoprueba')).json();
+    const y=await (await fetch('/api/ytdlp/status')).json();
+    $('autoprueba').innerHTML=(a.ok?'✔ ':'✖ ')+esc(a.detail||'')
+      +'<br>yt-dlp '+esc((y.yt_dlp||{{}}).installed||'?')
+      +' · '+esc((y.yt_dlp||{{}}).message||'sin comprobar');}}catch(e){{}}
   try{{const u=await (await fetch('/api/self-update')).json();
     $('upd').innerHTML='Versión instalada: '+esc(u.deployed||'?')+'<br>'+(u.log||[]).map(esc).join('<br>');}}catch(e){{}}
   try{{const d=await (await fetch('/api/client-log?limit=20')).json();const rows=d.entries||[];
@@ -787,6 +800,9 @@ async function load(){{
       +esc(e.received_at||e.ts||'')+' · '+esc(e.tab||'sin pestaña')+(e.app_version?(' · app '+esc(e.app_version)):'')
       +'</span><br>'+esc(e.message||'')+'</div>').join(''):'<p class="muted">Sin errores registrados de la app.</p>';}}catch(e){{}}
 }}
+$('apgo').addEventListener('click',async()=>{{
+  $('autoprueba').textContent='Autoprueba en marcha…';
+  try{{await fetch('/api/autoprueba',{{method:'POST'}});}}catch(e){{}} setTimeout(load,5000);}});
 $('updgo').addEventListener('click',async()=>{{$('upd').textContent='Buscando…';
   try{{await fetch('/api/self-update',{{method:'POST'}});}}catch(e){{}} setTimeout(load,3000);}});
 load(); setInterval(load,5000);
@@ -1299,9 +1315,21 @@ def api_health():
         return {'ok': bool(est['watching']), 'error': None if est['watching'] else detalle,
                 'detail': detalle, **est}
     run('restart_updates', _reinicios)
+    run('autoprueba', autoprueba_estado)
+    def _ytdlp():
+        est = ytdlp_status()['yt_dlp']
+        ok = est.get('status') not in ('rolled_back', 'update_failed',
+                                       'check_failed')
+        detail = est.get('message') or (
+            f"yt-dlp {est.get('installed') or '?'}"
+            + (f" · hay {est['latest']}" if est.get('update_available')
+               else ' · al día'))
+        return {'ok': ok, 'error': None if ok else detail,
+                'detail': detail, **est}
+    run('ytdlp', _ytdlp)
     for th in threads:
         th.join(timeout=12)
-    for name in ('router_disk', 'media_pc', 'atvloadly', 'panel_backup', 'hls_cache', 'restart_updates'):
+    for name in ('router_disk', 'media_pc', 'atvloadly', 'panel_backup', 'hls_cache', 'restart_updates', 'autoprueba', 'ytdlp'):
         checks.setdefault(name, {'ok': False, 'error': 'Comprobación agotó el tiempo.'})
     cache_files = cache_bytes = 0
     try:
@@ -3572,8 +3600,241 @@ def api_usage():
             raise
         return jsonify({'ok': True, **_usage_public(data)}), 201
 
+# -- Autoprueba diaria con datos reales -------------------------------------
+# Una vez al día (y a mano con POST /api/autoprueba) el panel se prueba a
+# sí mismo con un vídeo corto y conocido («Me at the zoo», 19 s):
+#   1. búsqueda en YouTube (ytsearch) y que salga el vídeo;
+#   2. preparación/reproducción: prepare_play hasta streaming/ready y un
+#      segmento HLS (o el MP4) con bytes de verdad;
+#   3. descarga pequeña a un temporal (peor calidad, tope 20 MB).
+# Lo de prueba se borra al terminar (si el vídeo ya estaba en caché no se
+# toca). El resultado queda en datos-tv/autoprueba.json, se ve en
+# Ajustes de la app y en el panel, y si algo falla se apunta además en
+# el registro de errores (visible en Ajustes → Últimos errores).
+AUTOPRUEBA_VIDEO_ID = os.environ.get('AUTOPRUEBA_VIDEO_ID', 'jNQXAC9IVRw')
+AUTOPRUEBA_QUERY = os.environ.get('AUTOPRUEBA_QUERY', 'Me at the zoo')
+_AUTOPRUEBA_LOCK = threading.Lock()
+_AUTOPRUEBA_RUNNING = {'running': False, 'started_at': None}
+
+def _autoprueba_path():
+    return os.path.join(DATA, 'autoprueba.json')
+
+def _load_autoprueba():
+    try:
+        with open(_autoprueba_path()) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+def _save_autoprueba(state):
+    os.makedirs(DATA, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=DATA, prefix='.autoprueba-')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            json.dump(state, f, ensure_ascii=False)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, _autoprueba_path())
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+        raise
+
+def autoprueba_estado():
+    """Estado para /api/health, Ajustes y el panel. Sin secretos."""
+    st = _load_autoprueba()
+    checked = st.get('checked_at')
+    age_h = None
+    if checked:
+        try:
+            dt = datetime.fromisoformat(str(checked).replace('Z', '+00:00'))
+            age_h = (datetime.now(timezone.utc) - dt).total_seconds() / 3600
+        except Exception:
+            age_h = None
+    running = bool(_AUTOPRUEBA_RUNNING.get('running'))
+    if running:
+        detail = 'Autoprueba en marcha…'
+        ok = True
+    elif not checked:
+        detail = 'Autoprueba diaria pendiente de la primera pasada'
+        ok = False
+    elif st.get('ok') and (age_h is None or age_h <= 48):
+        detail = (f"Autoprueba OK el {str(checked)[:16].replace('T', ' ')}"
+                  f" · búsqueda, reproducción y descarga")
+        ok = True
+    elif st.get('ok'):
+        detail = f'Autoprueba OK pero vieja ({age_h:.0f} h): toca repetirla'
+        ok = False
+    else:
+        fallos = [p.get('nombre') for p in st.get('pasos') or []
+                  if not p.get('ok')]
+        detail = ('Autoprueba FALLÓ el '
+                  f"{str(checked)[:16].replace('T', ' ')}"
+                  + (': ' + ', '.join(f for f in fallos if f) if fallos else ''))
+        ok = False
+    return {'ok': ok, 'error': None if ok else detail, 'detail': detail,
+            'running': running, 'checked_at': checked,
+            'age_hours': round(age_h, 1) if age_h is not None else None,
+            'pasos': st.get('pasos') or [],
+            'video_id': st.get('video_id') or AUTOPRUEBA_VIDEO_ID}
+
+def _paso(nombre, fn):
+    t0 = time.time()
+    try:
+        detail = fn()
+        return {'nombre': nombre, 'ok': True,
+                'detail': str(detail)[:300],
+                'seconds': round(time.time() - t0, 1)}
+    except Exception as ex:
+        return {'nombre': nombre, 'ok': False,
+                'detail': f'{type(ex).__name__}: {ex}'[:300],
+                'seconds': round(time.time() - t0, 1)}
+
+def _autoprueba_busqueda():
+    with _ydl(ydl_opts({'extract_flat': True})) as y:
+        info = y.extract_info(f'ytsearch5:{AUTOPRUEBA_QUERY}', download=False)
+    ids = [e.get('id') for e in (info.get('entries') or []) if e]
+    if AUTOPRUEBA_VIDEO_ID not in ids:
+        raise RuntimeError(f'la búsqueda no devolvió el vídeo de prueba '
+                           f'({len(ids)} resultados)')
+    return f'{len(ids)} resultados, vídeo de prueba entre ellos'
+
+def _autoprueba_reproduccion():
+    vid = AUTOPRUEBA_VIDEO_ID
+    ya_estaba = _hls_segments(vid) > 0 or os.path.exists(_play_file(vid))
+    try:
+        st = prepare_play(vid)
+        deadline = time.time() + 180
+        while st.get('status') not in ('streaming', 'ready', 'error'):
+            if time.time() > deadline:
+                raise RuntimeError(f"preparación no terminó ({st.get('status')})")
+            time.sleep(2)
+            st = _play_status(vid)
+        if st.get('status') == 'error':
+            raise RuntimeError(st.get('error') or 'error preparando')
+        seg_bytes = 0
+        try:
+            for n in os.listdir(_hls_dir(vid)):
+                if n.startswith('seg') and n.endswith('.ts'):
+                    seg_bytes += os.path.getsize(os.path.join(_hls_dir(vid), n))
+        except OSError:
+            pass
+        mp4 = os.path.getsize(_play_file(vid)) if os.path.exists(_play_file(vid)) else 0
+        if seg_bytes <= 0 and mp4 <= 100000:
+            raise RuntimeError('sin segmentos ni MP4 con bytes')
+        return (f"{st.get('status')} · {st.get('segments') or 0} segmentos"
+                f" · {max(seg_bytes, mp4) // 1024} KB listos")
+    finally:
+        if not ya_estaba:
+            # Limpiar lo de prueba: no llenar la caché con el vídeo diario.
+            shutil.rmtree(_hls_dir(vid), ignore_errors=True)
+            try:
+                os.unlink(_play_file(vid))
+            except OSError:
+                pass
+            PLAY_STATE.pop(vid, None)
+            PLAY_ACCESS.pop(vid, None)
+
+def _autoprueba_descarga():
+    vid = AUTOPRUEBA_VIDEO_ID
+    tmp = tempfile.mkdtemp(prefix='autoprueba-')
+    try:
+        opts = ytopts.con_comunes({
+            'quiet': True, 'no_warnings': True, 'skip_download': False,
+            'format': 'worst[ext=mp4]/worst',
+            'outtmpl': os.path.join(tmp, 'prueba.%(ext)s'),
+            'max_filesize': 20 * 1024 * 1024,
+            'noplaylist': True,
+        })
+        with yt_dlp.YoutubeDL(opts) as y:
+            y.download([f'https://www.youtube.com/watch?v={vid}'])
+        files = [os.path.join(tmp, n) for n in os.listdir(tmp)
+                 if not n.endswith(('.part', '.ytdl'))]
+        size = max((os.path.getsize(f) for f in files), default=0)
+        if size <= 10000:
+            raise RuntimeError(f'descarga vacía o casi ({size} bytes)')
+        return f'descargados {size // 1024} KB a temporal y borrados'
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+def run_autoprueba():
+    """Ejecuta la autoprueba completa y guarda el resultado."""
+    if not _AUTOPRUEBA_LOCK.acquire(blocking=False):
+        return autoprueba_estado()
+    _AUTOPRUEBA_RUNNING.update(running=True,
+                               started_at=datetime.now(timezone.utc)
+                               .isoformat().replace('+00:00', 'Z'))
+    try:
+        pasos = [
+            _paso('búsqueda', _autoprueba_busqueda),
+            _paso('reproducción', _autoprueba_reproduccion),
+            _paso('descarga', _autoprueba_descarga),
+        ]
+        state = {
+            'ok': all(p['ok'] for p in pasos),
+            'checked_at': datetime.now(timezone.utc)
+            .isoformat().replace('+00:00', 'Z'),
+            'video_id': AUTOPRUEBA_VIDEO_ID,
+            'pasos': pasos,
+        }
+        _save_autoprueba(state)
+        if not state['ok']:
+            fallos = '; '.join(f"{p['nombre']}: {p['detail']}"
+                                for p in pasos if not p['ok'])
+            try:
+                _append_client_log([{
+                    'ts': None,
+                    'received_at': state['checked_at'],
+                    'tab': 'Autoprueba', 'level': 'error',
+                    'message': _scrub_sensitive(
+                        'Autoprueba diaria FALLÓ — ' + fallos)[:1000],
+                }])
+            except Exception:
+                pass
+        _AUTOPRUEBA_RUNNING.update(running=False, started_at=None)
+        return autoprueba_estado()
+    finally:
+        _AUTOPRUEBA_RUNNING.update(running=False, started_at=None)
+        _AUTOPRUEBA_LOCK.release()
+
+def _autoprueba_toca():
+    st = _load_autoprueba()
+    checked = st.get('checked_at')
+    if not checked:
+        return True
+    try:
+        dt = datetime.fromisoformat(str(checked).replace('Z', '+00:00'))
+    except Exception:
+        return True
+    return (datetime.now(timezone.utc) - dt).total_seconds() >= 24 * 3600
+
+def _autoprueba_loop():
+    # Primera pasada al minuto de arrancar si toca; luego, cada hora se
+    # mira si ya pasaron 24 h. Sin descargas en marcha, para no competir.
+    time.sleep(60)
+    while True:
+        try:
+            if _autoprueba_toca() and _active_jobs_count() == 0 \
+                    and not ocupado():
+                run_autoprueba()
+        except Exception:
+            pass
+        time.sleep(3600)
+
+@app.route('/api/autoprueba', methods=['GET', 'POST'])
+def api_autoprueba():
+    if request.method == 'POST':
+        if _AUTOPRUEBA_RUNNING.get('running'):
+            return jsonify(autoprueba_estado()), 202
+        threading.Thread(target=run_autoprueba, daemon=True,
+                         name='autoprueba-manual').start()
+        return jsonify({**autoprueba_estado(), 'running': True}), 202
+    return jsonify(autoprueba_estado())
+
 # -- Actualización automática de yt-dlp (spotDL: solo comprobación) ----------
-# Hilo interno (arranca en __main__): primera comprobación a los
+# Hilo interno (arranca en al_arrancar, también en el Mint): primera comprobación a los
 # YTDL_UPDATE_INITIAL_DELAY_S (def. 120 s) y luego cada
 # YTDL_UPDATE_INTERVAL_HOURS (def. 24 h). Si hay versión nueva en PyPI:
 #   1. guarda la rueda (wheel) de la versión actual en /data/ytdlp-backup/
@@ -3744,7 +4005,13 @@ def _rollback_ytdlp(previous, wheel):
     r = _pip_install(f'yt-dlp=={previous}')
     return r.returncode == 0
 
-def check_ytdlp_update(dry_run=False, allow_restart=True):
+def _panel_ocupado():
+    try:
+        return bool(PANEL is not None and PANEL.ocupado())
+    except Exception:
+        return False
+
+def check_ytdlp_update(dry_run=False, allow_restart=True, force=False):
     """Comprobación (y actualización si procede). Devuelve el estado."""
     if not _YTDLP_UPDATE_LOCK.acquire(blocking=False):
         return ytdlp_status()
@@ -3778,7 +4045,7 @@ def check_ytdlp_update(dry_run=False, allow_restart=True):
                          message=f'yt-dlp {current} está al día.')
             _save_ytdlp_state(state)
             return ytdlp_status()
-        if dry_run or not _autoupdate_enabled():
+        if dry_run or (not _autoupdate_enabled() and not force):
             state.update(status='update_available',
                          message=(f'Hay yt-dlp {latest} (instalado {current}); '
                                   + ('comprobación en seco, sin instalar.'
@@ -3821,7 +4088,7 @@ def check_ytdlp_update(dry_run=False, allow_restart=True):
                      message=(f'yt-dlp actualizado {current} → {latest}. '
                               f'{detail}'))
         _save_ytdlp_state(state)
-        if allow_restart and _active_jobs_count() == 0:
+        if allow_restart and _active_jobs_count() == 0 and not _panel_ocupado():
             state['message'] += ' Reiniciando el servicio para cargarlo.'
             _save_ytdlp_state(state)
             _schedule_restart()
@@ -3880,13 +4147,10 @@ def api_ytdlp_status():
 @app.route('/api/ytdlp/check', methods=['POST'])
 def api_ytdlp_check():
     body = request.get_json(force=True, silent=True) or {}
-    if PANEL is not None and not body.get('dry_run'):
-        # En el Mint yt-dlp y spotDL los actualiza el panel (Ajustes → Actualizar ahora,
-        # y solo una vez por semana); al terminar se reinicia cuando no hay descargas.
-        started = PANEL.actualizar()
-        return jsonify({'status': 'actualizando' if started else 'ya se está actualizando',
-                        'message': f'Lo hace el panel del Mint ({PANEL_URL} → Ajustes).'})
-    return jsonify(check_ytdlp_update(dry_run=bool(body.get('dry_run'))))
+    # Vía segura siempre (también en el Mint): copia de la versión
+    # anterior, prueba real y vuelta atrás automática si falla.
+    return jsonify(check_ytdlp_update(dry_run=bool(body.get('dry_run')),
+                                      force=not body.get('dry_run')))
 
 def _ytdlp_update_loop():
     try:
@@ -3908,7 +4172,7 @@ def _ytdlp_update_loop():
             waited += 300.0
             try:
                 st = ytdlp_status()['yt_dlp']
-                if st['pending_restart'] and _active_jobs_count() == 0:
+                if st['pending_restart'] and _active_jobs_count() == 0 and not _panel_ocupado():
                     _schedule_restart()
                     return
             except Exception:
@@ -4009,6 +4273,11 @@ def al_arrancar():
                          name='copia-panel-diaria').start()
     except Exception:
         pass
+    # Autoprueba diaria con datos reales y actualización segura de
+    # yt-dlp (copia anterior + prueba real + vuelta atrás si falla).
+    threading.Thread(target=_autoprueba_loop, daemon=True,
+                     name='autoprueba-diaria').start()
+    _start_ytdlp_update_loop()
     reinicios.arrancar(_log_update)
 
 def ocupado():

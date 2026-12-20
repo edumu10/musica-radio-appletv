@@ -59,6 +59,11 @@ def test_health_ok_y_sin_secretos(client, monkeypatch):
     monkeypatch.setattr(svc, '_health_atvloadly', lambda: {
         'ok': True, 'latency_ms': 4, 'error': None,
         'signing_expires_at': '2026-12-26T17:01:48Z', 'days_remaining': 6.9})
+    monkeypatch.setattr(svc, 'autoprueba_estado', lambda: {
+        'ok': True, 'error': None, 'detail': 'Autoprueba OK'})
+    monkeypatch.setattr(svc, 'ytdlp_status', lambda: {
+        'yt_dlp': {'installed': '2026.12.12', 'status': 'up_to_date',
+                   'message': 'yt-dlp al día'}, 'spotdl': {}})
     r = client.get('/api/health')
     assert r.status_code == 200
     d = r.get_json()

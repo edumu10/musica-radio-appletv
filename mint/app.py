@@ -32,6 +32,12 @@ from trabajos import Trabajo
 
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=None)
+# Solo red de casa: fuera de la LAN/Tailscale, 403 (ver red_local.py).
+try:
+    import red_local as _red_local
+    _red_local.registrar_guardia(app)
+except Exception:
+    pass
 
 yt = Trabajo("youtube", "YouTube")
 sp = Spotify()
@@ -175,7 +181,15 @@ def info():
         version_ytdlp = yt_dlp.version.__version__
     except Exception:  # noqa: BLE001
         version_ytdlp = "?"
+    try:
+        import tv_api
+        autoprueba = tv_api.autoprueba_estado()
+        ytdlp_estado = tv_api.ytdlp_status()
+    except Exception:  # noqa: BLE001
+        autoprueba, ytdlp_estado = {}, {}
     return jsonify({
+        "autoprueba": autoprueba,
+        "ytdlp_estado": ytdlp_estado,
         "carpetas": estado_carpetas,
         "herramientas": herramientas,
         "avisos_youtube": youtube.avisos_herramientas(),
@@ -395,24 +409,39 @@ def _reiniciar_cuando_libre() -> None:
 
 
 def _lanzar_actualizacion(automatica: bool = False) -> bool:
+    """yt-dlp con red de seguridad (tv_api.check_ytdlp_update): copia de
+    la versión anterior, prueba real tras actualizar y vuelta atrás
+    automática si la prueba falla. spotDL no se actualiza solo
+    (dependencias pesadas): solo se avisa si hay versión nueva."""
     def job(t: Trabajo) -> str:
-        cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "yt-dlp[default]", "spotdl"]
-        t.poner(progreso=None, estado="Actualizando yt-dlp y spotDL…")
-        t.log(("Actualización semanal automática\n" if automatica else "") + "$ " + " ".join(cmd))
-        proceso = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        t.al_cancelar = proceso.terminate
-        for linea in proceso.stdout:  # type: ignore[union-attr]
-            t.log(linea)
-        if proceso.wait() != 0:
-            return "La actualización falló (mira el registro)."
-        ajustes.guardar_seccion("mantenimiento", {"ultima_actualizacion": dt.datetime.now().isoformat(timespec="minutes")})
+        import tv_api
+        t.poner(progreso=None, estado="Comprobando yt-dlp con red de seguridad…")
+        t.log("Actualización semanal automática\n" if automatica else
+              "Actualización manual de yt-dlp (copia anterior + prueba real"
+              " + vuelta atrás si falla)\n")
+        estado = tv_api.check_ytdlp_update(allow_restart=False, force=True)
+        yt = estado.get("yt_dlp") or {}
+        mensaje = yt.get("message") or "Sin mensaje de yt-dlp."
+        t.log(mensaje + "\n")
+        spot = estado.get("spotdl") or {}
+        if spot.get("update_available"):
+            t.log(f"spotDL: hay {spot.get('latest')} (instalado "
+                  f"{spot.get('installed')}); no se actualiza solo.\n")
+        ajustes.guardar_seccion(
+            "mantenimiento",
+            {"ultima_actualizacion": dt.datetime.now().isoformat(timespec="minutes")})
         t.poner(progreso=100)
-        if os.environ.get("INVOCATION_ID"):  # lo pone systemd: estamos como servicio
-            _reiniciar_cuando_libre()
-            return "Actualizado. El panel se reinicia solo en cuanto no haya descargas en marcha."
-        return "Actualizado. Reinicia el panel para usar las versiones nuevas."
+        if yt.get("status") in ("rolled_back", "update_failed", "check_failed"):
+            return mensaje
+        if yt.get("pending_restart"):
+            if os.environ.get("INVOCATION_ID"):  # systemd: somos servicio
+                _reiniciar_cuando_libre()
+                return mensaje + " El panel se reinicia solo en cuanto no haya descargas."
+            return mensaje + " Reinicia el panel para usar la versión nueva."
+        return mensaje
 
-    return mt.iniciar(job, resumen="yt-dlp y spotDL" + (" (automática)" if automatica else ""))
+    return mt.iniciar(job, resumen="yt-dlp (con red de seguridad)"
+                      + (" (automática)" if automatica else ""))
 
 
 @app.post("/api/mantenimiento/actualizar")

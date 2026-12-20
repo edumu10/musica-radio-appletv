@@ -103,12 +103,24 @@ def crear(dest: Path | None = None, raiz: Path | None = None,
             tmp.write_text(json.dumps(bundle, ensure_ascii=False, indent=1),
                            encoding="utf-8")
             tmp.replace(dest / nombre)
+            # La guía de rescate viaja con la copia: si el Mint muere,
+            # en el disco del router queda cómo reinstalar todo.
+            rescate_ok = False
+            try:
+                guia = ROOT / "RESCATE.md"
+                if guia.exists():
+                    (dest / "RESCATE.md").write_text(
+                        guia.read_text(encoding="utf-8"), encoding="utf-8")
+                    rescate_ok = True
+            except OSError:
+                pass
             viejas = sorted(dest.glob("panel-*.json"))
             for v in viejas[:-CONSERVAR]:
                 v.unlink(missing_ok=True)
         except OSError as exc:
             return {"ok": False, "error": f"No se pudo escribir la copia: {exc}"}
         return {"ok": True, "archivo": nombre, "carpeta": str(dest),
+                "rescate": rescate_ok,
                 "fecha": bundle["creada"], "excluidos": excluidos,
                 "archivos": sorted(contenido)}
 

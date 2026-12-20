@@ -81,3 +81,5 @@ Reglas: sin credenciales en el código ni en el repo; todo en la LAN.
   `components.restart_updates` muestra si el vigilante del Apple TV
   está activo y su última acción. Al arrancar el panel se busca
   actualización del propio panel una vez.
+
+Si el Mint muere o hay que reinstalar desde cero: [RESCATE.md](RESCATE.md).

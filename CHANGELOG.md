@@ -3,6 +3,28 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.0 — 20-12-2026
+
+- **Versión 1.0 y congelación de funciones durante una semana**
+  (hasta el 27-12-2026): solo arreglos si algo se rompe, sin
+  funciones nuevas. Pulido de foco y textos en Ajustes.
+- Autoprueba diaria con datos reales en el Mint: búsqueda,
+  preparación/reproducción y descarga pequeña de un vídeo corto,
+  con lo de prueba borrado al terminar. Resultado en Ajustes
+  (semáforo y botón «Ejecutar autoprueba ahora»), en el panel y,
+  si falla, en Últimos errores.
+- yt-dlp con red de seguridad también desde el panel: copia de la
+  versión anterior, prueba real tras actualizar y vuelta atrás
+  automática si falla; estado visible en Ajustes y en el panel.
+  spotDL ya no se actualiza solo: solo se avisa si hay versión nueva.
+- Solo red de casa: el panel (8080) y la API de la tele (8090)
+  rechazan peticiones de fuera de la LAN/Tailscale (403), aunque
+  alguien abriera el puerto en el router. atvloadly sigue solo LAN.
+- Documentación de rescate (`RESCATE.md` en el repo): cómo
+  reinstalar panel, app y atvloadly desde cero si el Mint muere.
+  La copia diaria del panel deja también `RESCATE.md` en el disco
+  del router, junto a la copia.
+
 ## 0.8.9 — 20-12-2026
 
 - Descargas con reanudación: si una descarga se corta (red o reinicio

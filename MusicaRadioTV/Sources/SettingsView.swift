@@ -3,7 +3,7 @@ import AVFoundation
 import AVKit
 import UIKit
 
-// Ajustes: salud, copia del panel y últimos errores (0.8.6).
+// Ajustes: salud, autoprueba diaria, copia del panel y errores (1.0).
 struct SettingsView: View {
     @AppStorage("focusMode") var focusMode = false
     @AppStorage("themeMode") var themeMode = "dark"
@@ -21,6 +21,8 @@ struct SettingsView: View {
     @State var healthCheckedAt: Date?
     @State var panelBackupText = ""
     @State var clientErrors: [String] = []
+    @State var autopruebaText = ""
+    @State var autopruebaRunning = false
     @EnvironmentObject var plex: Plex
     @EnvironmentObject var player: Player
     @State var server = ""
@@ -97,7 +99,7 @@ struct SettingsView: View {
                     }
                     .disabled(healthLoading)
                     if health.isEmpty && !healthLoading {
-                        Text("Semáforo del descargador, Plex, el disco del router y el equipo 192.168.8.113.")
+                        Text("Semáforo del panel del Mint, Plex, discos, copia, caché, autoprueba diaria y yt-dlp.")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(health) { component in
@@ -106,9 +108,12 @@ struct SettingsView: View {
                                 .fill(component.state == .ok ? Color.green
                                       : (component.state == .error ? Color.red : Color.gray))
                                 .frame(width: 22, height: 22)
-                            Text(component.label)
+                            Text(component.label).layoutPriority(1)
                             Spacer()
-                            Text(component.detail).foregroundStyle(.secondary)
+                            Text(component.detail)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                                .lineLimit(3)
                         }
                     }
                     if let signingExpiresAt {
@@ -173,6 +178,18 @@ struct SettingsView: View {
                         Text(panelBackupText).foregroundStyle(.secondary)
                     }
                     Text("Copia diaria de ajustes y configuración en el disco del router, fuera del Mint. Sin contraseñas ni token de Real-Debrid: al restaurar se conservan los del panel.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Autoprueba diaria") {
+                    Button(autopruebaRunning ? "Autoprueba en marcha…"
+                           : "Ejecutar autoprueba ahora") {
+                        Task { await runAutoprueba() }
+                    }
+                    .disabled(autopruebaRunning)
+                    if !autopruebaText.isEmpty {
+                        Text(autopruebaText).foregroundStyle(.secondary)
+                    }
+                    Text("Cada día el panel se prueba solo con un vídeo corto: búsqueda, reproducción y descarga pequeña. Lo de prueba se borra; si algo falla, sale en el semáforo y en Últimos errores.")
                         .foregroundStyle(.secondary)
                 }
                 Section("Últimos errores de la app") {
@@ -263,6 +280,7 @@ struct SettingsView: View {
                 await checkHealth()
                 await loadUsage()
                 await loadPanelBackup()
+                await loadAutoprueba()
                 await loadClientErrors()
                 let remote = await SettingsBackup.fetchRemote()
                 backupRemoteAt = remote?["saved_at"] as? Double
@@ -303,6 +321,32 @@ struct SettingsView: View {
                              message: "No se pudo hacer la copia del panel")
         }
         await checkHealth()
+    }
+    func loadAutoprueba() async {
+        guard let u = URL(string: CleanupAPI.base + "/api/autoprueba"),
+              let (d, _) = try? await URLSession.shared.data(from: u),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        else { autopruebaText = "El panel no responde."; return }
+        autopruebaRunning = (o["running"] as? Bool) ?? false
+        autopruebaText = (o["detail"] as? String) ?? ""
+    }
+    func runAutoprueba() async {
+        autopruebaRunning = true
+        autopruebaText = "Autoprueba en marcha: búsqueda, reproducción y descarga…"
+        guard let u = URL(string: CleanupAPI.base + "/api/autoprueba") else {
+            autopruebaRunning = false; return
+        }
+        var req = URLRequest(url: u); req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        _ = try? await URLSession.shared.data(for: req)
+        for _ in 0..<60 {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            await loadAutoprueba()
+            if !autopruebaRunning { break }
+        }
+        autopruebaRunning = false
+        await checkHealth()
+        await loadClientErrors()
     }
     func loadClientErrors() async {
         guard let u = URL(string: CleanupAPI.base + "/api/client-log?limit=8"),
