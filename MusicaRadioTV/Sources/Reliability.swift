@@ -135,7 +135,8 @@ enum SettingsBackup {
     static let scalarKeys = ["blackDelay", "repeatMode", "shuffleOn",
                              "ytQuality", "videoRate", "ytdlBase", "davBase",
                              "lastStationURL", "focusMode", "themeMode", "fontScale",
-                             "iptvListURL", "lastTVChannel", "podcastRate", "homeOrderByUsage"]
+                             "iptvListURL", "lastTVChannel", "podcastRate", "homeOrderByUsage",
+                             "scrubSensitivity", "groupTabs"]
     static let stringArrayKeys = ["knownVideoIDs", "iptvFavorites", "podcastKnown"]
 
     static let localUpdatedKey = "settingsBackupLocalUpdatedAt"

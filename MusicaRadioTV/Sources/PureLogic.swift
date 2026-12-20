@@ -429,6 +429,33 @@ enum PureLogic {
         guard duration.isFinite, duration > 0 else { return 60 }
         return min(max(duration * 0.5, 60), 900)
     }
+    // Sensibilidad del deslizamiento (Ajustes): lenta recorre la mitad,
+    // rápida casi el doble; normal es el recorrido de siempre.
+    static func scrubSensitivityFactor(_ setting: String) -> Double {
+        switch setting {
+        case "slow": return 0.5
+        case "fast": return 1.75
+        default: return 1
+        }
+    }
+    static func scrubSpan(duration: Double, sensitivity: String) -> Double {
+        scrubSpan(duration: duration) * scrubSensitivityFactor(sensitivity)
+    }
+    static func scrubTarget(from: Double, fraction: Double,
+                            duration: Double, sensitivity: String) -> Double {
+        let f = fraction.isFinite ? fraction : 0
+        var t = max(0, from + f * scrubSpan(duration: duration,
+                                            sensitivity: sensitivity))
+        if duration.isFinite, duration > 0 {
+            t = min(t, max(0, duration - 1))
+        }
+        return t
+    }
+    // Clave de caché de miniatura del avance: un fotograma cada 5 s basta
+    // para reconocer el destino sin pedir cientos de imágenes.
+    static func scrubThumbKey(target: Double) -> Int {
+        max(0, Int((target / 5).rounded()))
+    }
     // Destino al deslizar `fraction` del pad (1 = deslizamiento completo
     // a la derecha) desde `from`, sin salirse del vídeo.
     static func scrubTarget(from: Double, fraction: Double,
@@ -504,6 +531,8 @@ enum PureLogic {
         .init(tab: "Inicio", id: "acciones-rapidas", label: "Marcar visto"),
         .init(tab: "Vídeos", id: "acciones-rapidas", label: "Marcar visto"),
         .init(tab: "Ayuda", id: "como-se-hace", label: "¿Cómo se hace?"),
+        .init(tab: "Reproductor", id: "capitulos", label: "Capítulos"),
+        .init(tab: "Más", id: "abrir-pestana", label: "Más"),
     ]
     static func buttons(tab: String) -> [TabButtonSpec] {
         tabButtons.filter { $0.tab == tab }
@@ -611,6 +640,80 @@ enum PureLogic {
                                counts: [String: Int],
                                byUsage: Bool) -> [String] {
         orderedHomeSections(names, scores: counts, byUsage: byUsage)
+    }
+
+    // Capítulos de un vídeo (del archivo o de YouTube): inicio + título.
+    struct VideoChapter: Equatable, Identifiable {
+        var id: Double { start }
+        let start: Double
+        let title: String
+    }
+    // Ordena, quita duplicados pegados y pone título a los que no traen.
+    static func normalizeChapters(_ raw: [VideoChapter],
+                                  duration: Double = 0) -> [VideoChapter] {
+        var out: [VideoChapter] = []
+        for ch in raw.sorted(by: { $0.start < $1.start }) {
+            guard ch.start.isFinite, ch.start >= 0 else { continue }
+            if duration > 0, ch.start >= duration { continue }
+            if let last = out.last, ch.start - last.start < 5 { continue }
+            let title = ch.title.trimmingCharacters(in: .whitespaces)
+            out.append(VideoChapter(
+                start: ch.start,
+                title: title.isEmpty ? "Capítulo \(out.count + 1)" : title))
+        }
+        return out.count >= 2 ? out : []
+    }
+    // Capítulos escritos en la descripción: "0:00 Intro", "12:34 Tema".
+    static func parseDescriptionChapters(_ text: String) -> [VideoChapter] {
+        var out: [VideoChapter] = []
+        let pattern = #"^\s*(?:[-•*]\s*)?(?:\[(\d{1,2}:\d{2}(?::\d{2})?)\]|(\d{1,2}:\d{2}(?::\d{2})?))\s*[-–—|:·]?\s+(.+)$"#
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+        for line in text.components(separatedBy: .newlines) {
+            let ns = NSRange(line.startIndex..., in: line)
+            guard let m = re.firstMatch(in: line, range: ns),
+                  m.numberOfRanges >= 4 else { continue }
+            func group(_ i: Int) -> String? {
+                guard i < m.numberOfRanges, m.range(at: i).location != NSNotFound,
+                      let r = Range(m.range(at: i), in: line) else { return nil }
+                return String(line[r])
+            }
+            guard let stamp = group(1) ?? group(2),
+                  let title = group(3)?.trimmingCharacters(in: .whitespaces),
+                  !title.isEmpty else { continue }
+            out.append(VideoChapter(start: parseTime(stamp), title: title))
+        }
+        // Solo vale si empieza cerca del principio, como en YouTube.
+        guard let first = out.first, first.start <= 30 else { return [] }
+        return normalizeChapters(out)
+    }
+    static func currentChapterIndex(chapters: [VideoChapter],
+                                    elapsed: Double) -> Int {
+        var current = -1
+        for (i, ch) in chapters.enumerated() where elapsed >= ch.start {
+            current = i
+        }
+        return current
+    }
+
+    // Menos pestañas a la vista: Inicio, Buscar y Ajustes nunca se
+    // esconden; de las demás se quedan las `keep` más usadas y el resto
+    // va bajo «Más». Sin uso suficiente no se agrupa nada.
+    static func groupedTabs(all: [String], counts: [String: Int],
+                            enabled: Bool, keep: Int = 4)
+        -> (visible: [String], grouped: [String]) {
+        let always = ["Inicio", "Buscar", "Ajustes"]
+        let rest = all.filter { !always.contains($0) }
+        let total = rest.reduce(0) { $0 + (counts[$1] ?? 0) }
+        guard enabled, total >= 20, rest.count > keep else {
+            return (all, [])
+        }
+        let ranked = rest.enumerated().sorted {
+            let a = counts[$0.element] ?? 0, b = counts[$1.element] ?? 0
+            return a == b ? $0.offset < $1.offset : a > b
+        }.map { $0.element }
+        let grouped = Array(ranked.dropFirst(keep))
+        let visible = all.filter { !grouped.contains($0) }
+        return (visible, all.filter { grouped.contains($0) })
     }
 
     // ¿La versión `latest` es más nueva que `current`? Comparación

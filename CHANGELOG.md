@@ -3,6 +3,24 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.7 — 20-12-2026
+
+- Tercera pasada de auditoría de experiencia de uso.
+- Sensibilidad del deslizamiento del pad ajustable en Ajustes
+  (lenta/normal/rápida, normal por defecto).
+- Miniaturas en el avance: fotograma del destino mientras se desliza,
+  con caché por gesto y sin pedir trozos del HLS aún sin generar.
+- Capítulos visibles: en el panel del reproductor, lista de capítulos
+  con título y tiempo para saltar entre ellos (del archivo, de la
+  descripción que acompaña al vídeo o de YouTube vía el panel del
+  Mint, nuevo `GET /api/youtube/chapters/<id>`). El capítulo actual
+  se marca y sale junto al tiempo.
+- «Seguir viendo» sin fricción: al abrir la app, el último vídeo a
+  medias queda enfocado en Inicio para continuar con OK.
+- Menos pestañas a la vista: según las estadísticas locales, las
+  poco usadas se agrupan bajo «Más» (Inicio, Buscar y Ajustes nunca
+  se esconden); reversible en Ajustes.
+
 ## 1.0.6 — 20-12-2026
 
 - Títulos de vídeo solo con lo relevante en todas las superficies

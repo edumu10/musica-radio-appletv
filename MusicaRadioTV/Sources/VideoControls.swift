@@ -45,7 +45,9 @@ final class VideoChromeModel: ObservableObject {
     @Published var scrubFrom: Double = 0
     @Published var scrubThumb: UIImage?
     @Published var bufferedEnd: Double = 0
+    @Published var chapters: [PureLogic.VideoChapter] = []
     private var scrubWasPaused = false
+    private var thumbCache: [Int: UIImage] = [:]
     private var thumbTask: Task<Void, Never>?
     private var thumbGenerator: AVAssetImageGenerator?
     weak var player: AVPlayer?
@@ -66,6 +68,7 @@ final class VideoChromeModel: ObservableObject {
         seekTotal = 0; lastSeekAt = nil; seekTarget = nil
         elapsed = 0; duration = 0; paused = false
         scrubbing = false; scrubThumb = nil; bufferedEnd = 0
+        chapters = []; thumbCache = [:]
         registerRemoteCommands()
         UIApplication.shared.isIdleTimerDisabled = true
         updateNowPlaying()
@@ -189,9 +192,10 @@ final class VideoChromeModel: ObservableObject {
     func updateScrub(fraction: Double) {
         if !scrubbing { beginScrub() }
         guard scrubbing else { return }
-        scrubTarget = PureLogic.scrubTarget(from: scrubFrom,
-                                            fraction: fraction,
-                                            duration: duration)
+        scrubTarget = PureLogic.scrubTarget(
+            from: scrubFrom, fraction: fraction, duration: duration,
+            sensitivity: UserDefaults.standard.string(
+                forKey: "scrubSensitivity") ?? "normal")
         requestScrubThumb()
     }
 
@@ -254,10 +258,21 @@ final class VideoChromeModel: ObservableObject {
     private func requestScrubThumb() {
         guard let asset = player?.currentItem?.asset else { return }
         let target = scrubTarget
+        // Fotograma ya pedido en este gesto: al instante, sin frenar.
+        let key = PureLogic.scrubThumbKey(target: target)
+        if let cached = thumbCache[key] {
+            scrubThumb = cached
+            return
+        }
+        // HLS progresivo: si ese trozo aún no está generado, no se pide
+        // (quedaría esperando y frenaría el gesto); se queda el último.
+        if PureLogic.beyondBuffered(target: target, bufferedEnd: bufferedEnd) {
+            return
+        }
         thumbTask?.cancel()
         thumbGenerator?.cancelAllCGImageGeneration()
         thumbTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 300_000_000)
+            try? await Task.sleep(nanoseconds: 120_000_000)
             guard let self, !Task.isCancelled, self.scrubbing else { return }
             let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
@@ -273,7 +288,9 @@ final class VideoChromeModel: ObservableObject {
                 guard result == .succeeded, let cg else { return }
                 Task { @MainActor [weak self] in
                     if self?.scrubbing == true {
-                        self?.scrubThumb = UIImage(cgImage: cg)
+                        let img = UIImage(cgImage: cg)
+                        self?.thumbCache[key] = img
+                        self?.scrubThumb = img
                     }
                 }
             }
@@ -474,6 +491,17 @@ struct VideoChromeView: View {
                     .clipped().cornerRadius(16)
                     .overlay(RoundedRectangle(cornerRadius: 16)
                         .stroke(Color.white.opacity(0.6), lineWidth: 3))
+            } else {
+                // Hueco fijo: la vista previa no salta cuando llega
+                // el fotograma.
+                ZStack {
+                    Color.white.opacity(0.12)
+                    Image(systemName: "film")
+                        .font(.system(size: 64))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+                .frame(width: 480, height: 270)
+                .cornerRadius(16)
             }
             Text(PureLogic.clock(model.scrubTarget)
                  + (model.duration > 0
@@ -523,6 +551,9 @@ struct VideoChromeView: View {
             progressBar
             HStack {
                 Text(PureLogic.clock(displayElapsed))
+                if !currentChapterTitle.isEmpty {
+                    Text("· " + currentChapterTitle).lineLimit(1)
+                }
                 Spacer()
                 if model.duration > 0 {
                     Text("−" + PureLogic.clock(max(0, model.duration - displayElapsed))
@@ -595,8 +626,47 @@ struct VideoChromeView: View {
         .background(RoundedRectangle(cornerRadius: 22).fill(Color.black.opacity(0.75)))
     }
 
+    private var currentChapterTitle: String {
+        let i = PureLogic.currentChapterIndex(chapters: model.chapters,
+                                              elapsed: displayElapsed)
+        return i >= 0 ? model.chapters[i].title : ""
+    }
+
     private var panel: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if !model.chapters.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("Capítulos", systemImage: "list.bullet")
+                        .font(.headline).foregroundStyle(.white.opacity(0.8))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 18) {
+                            ForEach(Array(model.chapters.enumerated()),
+                                    id: \.offset) { idx, ch in
+                                let current = idx == PureLogic
+                                    .currentChapterIndex(
+                                        chapters: model.chapters,
+                                        elapsed: displayElapsed)
+                                Button {
+                                    model.seek(to: ch.start)
+                                    model.closePanel()
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text((current ? "▶ " : "")
+                                             + PureLogic.clock(ch.start))
+                                            .font(.headline.monospacedDigit())
+                                        Text(ch.title)
+                                            .font(.headline).lineLimit(2)
+                                    }
+                                    .frame(width: 300, alignment: .leading)
+                                }
+                                .focused($focusedAction,
+                                         equals: "chapter:\(Int(ch.start))")
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                }
+            }
             HStack(spacing: 22) {
                 ForEach(actions) { a in
                     Button(action: a.run) {

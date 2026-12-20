@@ -7,6 +7,9 @@ struct ContentView: View {
     @AppStorage("themeMode") var themeMode = "dark"
     @AppStorage("fontScale") var fontScale = "normal"
     @AppStorage("focusMode") var focusMode = false
+    @AppStorage("groupTabs") var groupTabs = true
+    @State var usageCounts: [String: Int] = [:]
+    @State var moreTab = ""
     @EnvironmentObject var player: Player
     @EnvironmentObject var plex: Plex
     @State var showLyrics = false
@@ -45,6 +48,13 @@ struct ContentView: View {
             }
             await checkNewVersion()
             await checkPanelHealth()
+            if let usage = await UsageReporter.fetch() {
+                usageCounts = usage.tabCounts
+                if groupedTabs.contains(selectedTab) {
+                    moreTab = selectedTab
+                    selectedTab = "Más"
+                }
+            }
             UsageReporter.record(tab: selectedTab)
             // Subir cambios de ajustes mientras la app está abierta y
             // mirar de vez en cuando si ha salido una versión nueva.
@@ -81,31 +91,14 @@ struct ContentView: View {
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
             TabView(selection: $selectedTab) {
-                HomeView().playerBarSpace().tag("Inicio")
-                    .tabItem { Label("Inicio", systemImage: "house") }
-                // Buscador global: desaparece con el modo sin distracciones.
-                if !focusMode {
-                    GlobalSearchView().playerBarSpace().tag("Buscar")
-                        .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
+                ForEach(visibleTabs, id: \.self) { tab in
+                    tabContent(tab).playerBarSpace().tag(tab)
+                        .tabItem { Label(tab, systemImage: tabIcon(tab)) }
                 }
-                PlexView().playerBarSpace().tag("Música")
-                    .tabItem { Label("Música", systemImage: "music.note.list") }
-                RadioView().playerBarSpace().tag("Radio")
-                    .tabItem { Label("Radio", systemImage: "radio") }
-                VideosView().playerBarSpace().tag("Vídeos")
-                    .tabItem { Label("Vídeos", systemImage: "play.rectangle") }
-                YouTubeView().playerBarSpace().tag("YouTube")
-                    .tabItem { Label("YouTube", systemImage: "play.tv") }
-                TVView().playerBarSpace().tag("TV")
-                    .tabItem { Label("TV", systemImage: "tv") }
-                PodcastsView().playerBarSpace().tag("Podcasts")
-                    .tabItem { Label("Podcasts", systemImage: "mic") }
-                DownloadsView().playerBarSpace().tag("Descargas")
-                    .tabItem { Label("Descargas", systemImage: "arrow.down.circle") }
-                SettingsView().playerBarSpace().tag("Ajustes")
-                    .tabItem { Label("Ajustes", systemImage: "gearshape") }
-                HelpView().playerBarSpace().tag("Ayuda")
-                    .tabItem { Label("Ayuda", systemImage: "questionmark.circle") }
+                if !groupedTabs.isEmpty {
+                    moreView.playerBarSpace().tag("Más")
+                        .tabItem { Label("Más", systemImage: "ellipsis.circle") }
+                }
             }
             // Barra compacta de altura fija encima de todo; cada pestaña
             // deja libre ese hueco abajo (playerBarSpace) para que la barra
@@ -174,7 +167,7 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.25), value: player.title.isEmpty)
         .onChange(of: selectedTab) { _, tab in
-            UsageReporter.record(tab: tab)
+            if tab != "Más" { UsageReporter.record(tab: tab) }
         }
         .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
         .dynamicTypeSize(fontScale == "xlarge" ? .accessibility1 : (fontScale == "large" ? .xxLarge : .xLarge))
@@ -185,6 +178,74 @@ struct ContentView: View {
         }
         .fullScreenCover(isPresented: $showLyrics) {
             LyricsView { showLyrics = false }
+        }
+    }
+
+
+    // Pestañas: las poco usadas se agrupan bajo «Más» según las
+    // estadísticas locales (reversible en Ajustes).
+    var allTabs: [String] {
+        var tabs = ["Inicio"]
+        if !focusMode { tabs.append("Buscar") }
+        tabs += ["Música", "Radio", "Vídeos", "YouTube", "TV",
+                 "Podcasts", "Descargas", "Ajustes", "Ayuda"]
+        return tabs
+    }
+    var tabGrouping: (visible: [String], grouped: [String]) {
+        PureLogic.groupedTabs(all: allTabs, counts: usageCounts,
+                              enabled: groupTabs)
+    }
+    var visibleTabs: [String] { tabGrouping.visible }
+    var groupedTabs: [String] { tabGrouping.grouped }
+    func tabIcon(_ tab: String) -> String {
+        switch tab {
+        case "Inicio": return "house"
+        case "Buscar": return "magnifyingglass"
+        case "Música": return "music.note.list"
+        case "Radio": return "radio"
+        case "Vídeos": return "play.rectangle"
+        case "YouTube": return "play.tv"
+        case "TV": return "tv"
+        case "Podcasts": return "mic"
+        case "Descargas": return "arrow.down.circle"
+        case "Ajustes": return "gearshape"
+        case "Ayuda": return "questionmark.circle"
+        default: return "ellipsis.circle"
+        }
+    }
+    @ViewBuilder func tabContent(_ tab: String) -> some View {
+        switch tab {
+        case "Buscar": GlobalSearchView()
+        case "Música": PlexView()
+        case "Radio": RadioView()
+        case "Vídeos": VideosView()
+        case "YouTube": YouTubeView()
+        case "TV": TVView()
+        case "Podcasts": PodcastsView()
+        case "Descargas": DownloadsView()
+        case "Ajustes": SettingsView()
+        case "Ayuda": HelpView()
+        default: HomeView()
+        }
+    }
+    // «Más»: botones de las pestañas agrupadas y su contenido debajo.
+    var moreView: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 24) {
+                ForEach(groupedTabs, id: \.self) { tab in
+                    Button {
+                        moreTab = tab
+                        UsageReporter.record(tab: tab)
+                    } label: {
+                        Label(tab, systemImage: tabIcon(tab)).font(.headline)
+                    }
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 60).padding(.top, 36).padding(.bottom, 8)
+            .focusSection()
+            tabContent(groupedTabs.contains(moreTab)
+                       ? moreTab : (groupedTabs.first ?? "Inicio"))
         }
     }
 

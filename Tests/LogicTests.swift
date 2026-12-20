@@ -419,4 +419,71 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(PureLogic.undoMessage("Radio X"), "Quitado: Radio X")
         XCTAssertEqual(PureLogic.undoMessage("  "), "Quitado.")
     }
+
+    func testScrubSensitivity() {
+        XCTAssertEqual(PureLogic.scrubSensitivityFactor("slow"), 0.5)
+        XCTAssertEqual(PureLogic.scrubSensitivityFactor("normal"), 1)
+        XCTAssertEqual(PureLogic.scrubSensitivityFactor("fast"), 1.75)
+        XCTAssertEqual(PureLogic.scrubSensitivityFactor("otra"), 1)
+        XCTAssertEqual(PureLogic.scrubTarget(from: 60, fraction: 1,
+                                             duration: 1200,
+                                             sensitivity: "slow"), 360)
+        XCTAssertEqual(PureLogic.scrubTarget(from: 60, fraction: 1,
+                                             duration: 1200,
+                                             sensitivity: "normal"), 660)
+        XCTAssertEqual(PureLogic.scrubThumbKey(target: 62), 12)
+        XCTAssertEqual(PureLogic.scrubThumbKey(target: -5), 0)
+    }
+
+    func testChaptersDescriptionAndNormalize() {
+        let desc = """
+        Mira el vídeo
+        0:00 Intro
+        1:23 - El tema
+        [12:34] Cierre
+        59:59 Extra
+        """
+        let chapters = PureLogic.parseDescriptionChapters(desc)
+        XCTAssertEqual(chapters.map { $0.title },
+                       ["Intro", "El tema", "Cierre", "Extra"])
+        XCTAssertEqual(chapters[2].start, 754)
+        XCTAssertEqual(PureLogic.currentChapterIndex(
+            chapters: chapters, elapsed: 100), 1)
+        XCTAssertEqual(PureLogic.currentChapterIndex(
+            chapters: chapters, elapsed: 0), 0)
+        // Sin empezar al principio no son capítulos.
+        XCTAssertTrue(PureLogic.parseDescriptionChapters(
+            "5:00 Tarde\n9:00 Más").isEmpty)
+        // Duplicados pegados y sin título.
+        let norm = PureLogic.normalizeChapters([
+            .init(start: 10, title: ""),
+            .init(start: 12, title: "Pegado"),
+            .init(start: 60, title: "Dos"),
+        ])
+        XCTAssertEqual(norm.count, 2)
+        XCTAssertEqual(norm[0].title, "Capítulo 1")
+        XCTAssertTrue(PureLogic.normalizeChapters(
+            [.init(start: 0, title: "Solo")]).isEmpty)
+    }
+
+    func testGroupedTabs() {
+        let all = ["Inicio", "Buscar", "Música", "Radio", "Vídeos",
+                   "YouTube", "TV", "Podcasts", "Descargas", "Ajustes",
+                   "Ayuda"]
+        let counts = ["Vídeos": 30, "YouTube": 25, "Radio": 20,
+                      "Música": 15, "TV": 2, "Podcasts": 1,
+                      "Descargas": 3, "Ayuda": 0]
+        let grouped = PureLogic.groupedTabs(all: all, counts: counts,
+                                            enabled: true)
+        XCTAssertEqual(grouped.grouped, ["TV", "Podcasts", "Descargas", "Ayuda"])
+        XCTAssertTrue(grouped.visible.contains("Inicio"))
+        XCTAssertTrue(grouped.visible.contains("Buscar"))
+        XCTAssertTrue(grouped.visible.contains("Ajustes"))
+        XCTAssertFalse(grouped.visible.contains("TV"))
+        // Reversible y sin uso suficiente no agrupa.
+        XCTAssertTrue(PureLogic.groupedTabs(
+            all: all, counts: counts, enabled: false).grouped.isEmpty)
+        XCTAssertTrue(PureLogic.groupedTabs(
+            all: all, counts: ["Vídeos": 3], enabled: true).grouped.isEmpty)
+    }
 }

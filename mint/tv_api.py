@@ -2616,6 +2616,71 @@ def api_youtube_comments(vid):
     except Exception as ex:
         return jsonify({'error': 'Sin comentarios: ' + str(ex)[:200]}), 502
 
+YT_CHAPTERS_CACHE = {}
+
+def _chapters_from_description(text):
+    """Capítulos escritos en la descripción: '0:00 Intro', '12:34 Tema'."""
+    out = []
+    for line in (text or '').splitlines():
+        m = re.match(r"^\s*(?:[-•*]\s*)?(?:\[(\d{1,2}:\d{2}(?::\d{2})?)\]"
+                     r"|(\d{1,2}:\d{2}(?::\d{2})?))\s*[-–—|:·]?\s+(.+)$",
+                     line.strip())
+        if not m:
+            continue
+        stamp = m.group(1) or m.group(2)
+        title = m.group(3).strip()
+        parts = [int(p) for p in stamp.split(':')]
+        start = parts[0] * 60 + parts[1] if len(parts) == 2 else \
+            parts[0] * 3600 + parts[1] * 60 + parts[2]
+        if title:
+            out.append({'start': float(start), 'title': title})
+    if not out or out[0]['start'] > 30:
+        return []
+    dedup = []
+    for ch in sorted(out, key=lambda c: c['start']):
+        if dedup and ch['start'] - dedup[-1]['start'] < 5:
+            continue
+        dedup.append(ch)
+    return dedup if len(dedup) >= 2 else []
+
+def _normalize_chapters(raw, duration=0):
+    out = []
+    for ch in sorted(raw or [], key=lambda c: c.get('start') or 0):
+        start = ch.get('start')
+        if start is None or start < 0:
+            continue
+        if duration and start >= duration:
+            continue
+        if out and start - out[-1]['start'] < 5:
+            continue
+        title = (ch.get('title') or '').strip()
+        out.append({'start': float(start),
+                    'title': title or f"Capítulo {len(out) + 1}"})
+    return out if len(out) >= 2 else []
+
+@app.route('/api/youtube/chapters/<vid>')
+def api_youtube_chapters(vid):
+    """Capítulos de YouTube: los de yt-dlp o los de la descripción."""
+    now = time.time()
+    hit = YT_CHAPTERS_CACHE.get(vid)
+    if hit and now - hit[0] < 3600:
+        return jsonify(hit[1])
+    try:
+        with _ydl(ydl_opts()) as y:
+            i = y.extract_info(f'https://www.youtube.com/watch?v={vid}',
+                               download=False)
+        chapters = _normalize_chapters(
+            [{'start': c.get('start_time'), 'title': c.get('title')}
+             for c in (i.get('chapters') or [])],
+            duration=i.get('duration') or 0)
+        if not chapters:
+            chapters = _chapters_from_description(i.get('description'))
+        out = {'id': vid, 'chapters': chapters}
+        YT_CHAPTERS_CACHE[vid] = (now, out)
+        return jsonify(out)
+    except Exception as ex:
+        return jsonify({'error': 'Sin capítulos: ' + str(ex)[:200]}), 502
+
 @app.route('/api/youtube/subtitles/<vid>')
 def api_youtube_subtitles(vid):
     lang = re.sub(r'[^a-z]', '', (request.args.get('lang') or 'es').lower())[:3] or 'es'

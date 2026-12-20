@@ -32,6 +32,7 @@ struct HomeView: View {
     @State var loaded = false
     @FocusState var focusedCard: String?
     @State var lastFocusedCard = ""
+    @State var didAutoFocusContinue = false
     @State var cacheNote = ""
 
     var channelRows: [(channel: String, videos: [DavEntry])] {
@@ -132,7 +133,17 @@ struct HomeView: View {
                 .padding(.vertical, 40)
             }
             .tabHeader("Inicio") { Task { await load() } }
-            .task { await load() }
+            .task {
+                await load()
+                // Seguir viendo sin fricción: al abrir, el último vídeo
+                // a medias queda enfocado y OK lo continúa.
+                if !didAutoFocusContinue, !continueItems.isEmpty,
+                   quickVideo != nil {
+                    didAutoFocusContinue = true
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    focusedCard = "quick-video"
+                }
+            }
             .onChange(of: playing) { _, new in
                 // Al volver del vídeo, el foco vuelve a la tarjeta de
                 // la que saliste, no al principio de Inicio.

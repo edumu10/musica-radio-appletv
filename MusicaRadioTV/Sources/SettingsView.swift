@@ -18,6 +18,8 @@ struct SettingsView: View {
     @State var usage = UsageStats()
     @State var usageText = ""
     @AppStorage("homeOrderByUsage") var homeOrderByUsage = true
+    @AppStorage("scrubSensitivity") var scrubSensitivity = "normal"
+    @AppStorage("groupTabs") var groupTabs = true
     @State var healthCheckedAt: Date?
     @State var panelBackupText = ""
     @State var clientErrors: [String] = []
@@ -75,6 +77,20 @@ struct SettingsView: View {
                     if !updateInfo.isEmpty {
                         Text(updateInfo).font(.callout).foregroundStyle(.secondary)
                     }
+                }
+                Section("Reproducción") {
+                    Picker("Velocidad al deslizar el dedo", selection: $scrubSensitivity) {
+                        Text("Lenta").tag("slow")
+                        Text("Normal").tag("normal")
+                        Text("Rápida").tag("fast")
+                    }
+                    Text("Cuánto avanza el vídeo al deslizar el dedo por el pad del mando.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Pestañas") {
+                    Toggle("Agrupar las poco usadas en «Más»", isOn: $groupTabs)
+                    Text("Según tu uso, las pestañas que menos tocas se guardan bajo «Más». Inicio, Buscar y Ajustes nunca se esconden. Apágalo y vuelven todas.")
+                        .foregroundStyle(.secondary)
                 }
                 Section("Modo sin distracciones") {
                     Toggle("Ocultar buscadores", isOn: $focusMode)

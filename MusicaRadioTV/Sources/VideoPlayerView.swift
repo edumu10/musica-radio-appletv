@@ -15,7 +15,7 @@ struct VideoPlayerView: View {
         let v = UserDefaults.standard.float(forKey: "videoRate")
         return v == 0 ? 1 : v
     }()
-    @State var chapterStarts: [Double] = []
+    @State var chapters: [PureLogic.VideoChapter] = []
     @State var bufferNote = ""
     @State var preparing = false
     @State var prepareFailed = false
@@ -175,10 +175,10 @@ struct VideoPlayerView: View {
             VideoAction(id: "back", label: "−10 s", icon: "gobackward.10") { ui.step(-10) },
             VideoAction(id: "fwd", label: "+30 s", icon: "goforward.30") { ui.step(30) },
         ]
-        if let chapter = chapterStarts.first(where: { $0 > seconds + 5 }) {
+        if let chapter = chapters.first(where: { $0.start > seconds + 5 }) {
             list.append(VideoAction(id: "intro", label: "Saltar intro",
                                     icon: "forward.end.fill") {
-                ui.seek(to: chapter); ui.closePanel(); playerFocused = true
+                ui.seek(to: chapter.start); ui.closePanel(); playerFocused = true
             })
         }
         list.append(VideoAction(id: "rate", label: "Velocidad \(rateLabel)",
@@ -395,12 +395,7 @@ struct VideoPlayerView: View {
             ui.flash("Sigue donde lo dejaste · " + PureLogic.clock(resumeAt), seconds: 2.5)
         }
         p.playImmediately(atRate: rate)
-        Task {
-            if let groups = try? await asset.loadChapterMetadataGroups(bestMatchingPreferredLanguages: ["es", "en"]) {
-                chapterStarts = groups.map { $0.timeRange.start.seconds }
-                    .filter { $0.isFinite && $0 > 1 }.sorted()
-            }
-        }
+        Task { await loadChapters(asset: asset) }
         // Si el streaming aún se está preparando (202 en el GET), AVPlayer
         // marca el item como fallido: se reintenta unas veces.
         Task {
@@ -469,6 +464,42 @@ struct VideoPlayerView: View {
             }
         })
         Task { await loadSubtitles() }
+    }
+    // Capítulos del archivo (metadatos) y, si no trae, los escritos en
+    // la descripción que acompaña al vídeo en el disco.
+    func loadChapters(asset: AVURLAsset) async {
+        var found: [PureLogic.VideoChapter] = []
+        if let groups = try? await asset.loadChapterMetadataGroups(
+            bestMatchingPreferredLanguages: ["es", "en"]) {
+            for group in groups {
+                var title = ""
+                if let item = AVMetadataItem.metadataItems(
+                    from: group.items,
+                    filteredByIdentifier: .commonIdentifierTitle).first,
+                   let value = try? await item.load(.stringValue) {
+                    title = value ?? ""
+                }
+                found.append(PureLogic.VideoChapter(
+                    start: group.timeRange.start.seconds, title: title))
+            }
+        }
+        found = PureLogic.normalizeChapters(found)
+        if found.isEmpty, !entry.relPath.isEmpty {
+            var comps = URLComponents(
+                string: CleanupAPI.base + "/api/videos/description")!
+            comps.queryItems = [URLQueryItem(name: "path",
+                                             value: entry.relPath)]
+            if let u = comps.url,
+               let (data, resp) = try? await URLSession.shared.data(from: u),
+               (resp as? HTTPURLResponse)?.statusCode == 200,
+               let obj = try? JSONSerialization.jsonObject(with: data)
+                   as? [String: Any],
+               let desc = obj["description"] as? String {
+                found = PureLogic.parseDescriptionChapters(desc)
+            }
+        }
+        chapters = found
+        ui.chapters = found
     }
     func savePosition() {
         guard let p = avPlayer else { return }

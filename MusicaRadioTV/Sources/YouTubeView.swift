@@ -254,6 +254,20 @@ struct YTPlayerView: View {
         p.playImmediately(atRate: rate)
         reloadCC()
         Task {
+            if let u = URL(string: base + "/api/youtube/chapters/" + videoId),
+               let (data, _) = try? await URLSession.shared.data(from: u),
+               let obj = try? JSONSerialization.jsonObject(with: data)
+                   as? [String: Any],
+               let rows = obj["chapters"] as? [[String: Any]] {
+                ui.chapters = PureLogic.normalizeChapters(rows.compactMap {
+                    guard let start = ($0["start"] as? NSNumber)?.doubleValue
+                    else { return nil }
+                    return PureLogic.VideoChapter(
+                        start: start, title: $0["title"] as? String ?? "")
+                })
+            }
+        }
+        Task {
             if let u = URL(string: base + "/api/sponsorblock/" + videoId),
                let (data, _) = try? await URLSession.shared.data(from: u),
                let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
