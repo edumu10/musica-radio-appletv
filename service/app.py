@@ -581,6 +581,8 @@ label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
 <p><input name="music_base" placeholder="Ruta WebDAV música MP3 (vacío = automática)" value="{c.get('music_base','')}"></p>
 <button class="sec">Guardar configuración</button></form></details>
 <h2>Estado yt-dlp / spotDL</h2><div class="card" id="ytdlp"><p class="muted">Comprobando…</p></div>
+<h2>Actualizar el descargador</h2><div class="card"><p class="muted" id="suinfo">Se actualiza solo cada 30 min desde GitHub (pasando los tests antes).</p>
+<button class="sec" id="subtn">Buscar actualización ahora</button><pre id="sulog" class="muted" style="white-space:pre-wrap"></pre></div>
 <h2>Errores de la app</h2><div class="card" id="clientlog"><p class="muted">Cargando…</p></div>
 <script>
 const $=id=>document.getElementById(id);
@@ -621,6 +623,11 @@ document.getElementById('f').onsubmit=async e=>{{e.preventDefault();
   await fetch('/api/config',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify(d)}});
   location.reload();}};
 loadJobs(); setInterval(loadJobs,3000);
+async function loadSU(){{try{{const j=await (await fetch('/api/self-update')).json();
+  $('suinfo').textContent=(j.deployed?'Versión instalada: '+j.deployed+'. ':'')+(j.requested?'Comprobando… (tarda 1-2 min; si se actualiza, la página se reinicia)':'Se actualiza solo cada 30 min desde GitHub (pasando los tests antes).');
+  $('sulog').textContent=(j.log||[]).join('\\n');}}catch(e){{}}}}
+$('subtn').onclick=async()=>{{await fetch('/api/self-update',{{method:'POST'}});loadSU();}};
+loadSU(); setInterval(loadSU,10000);
 let rdPending=null;
 function humanBytes(n){{if(!n&&n!==0)return '?';const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<4){{n/=1024;i++;}}return n.toFixed(i?2:0)+' '+u[i];}}
 async function loadRDStatus(){{
@@ -3769,6 +3776,31 @@ def _start_ytdlp_update_loop():
         return False
     threading.Thread(target=_ytdlp_update_loop, daemon=True).start()
     return True
+
+
+# --- Actualización manual del descargador ---------------------------------
+# El contenedor no puede reconstruirse a sí mismo: deja una marca en /data
+# (carpeta compartida con dockge) y el cron de dockge la ve en menos de un
+# minuto y lanza autoupdate.sh, que escribe su resultado en /data.
+UPDATE_FLAG = os.path.join(DATA, 'update-now')
+
+@app.route('/api/self-update', methods=['GET', 'POST'])
+def self_update():
+    if request.method == 'POST':
+        os.makedirs(DATA, exist_ok=True)
+        with open(UPDATE_FLAG, 'w') as f:
+            f.write(str(time.time()))
+    def _read(name):
+        try:
+            with open(os.path.join(DATA, name), encoding='utf-8', errors='replace') as f:
+                return f.read().strip()
+        except OSError:
+            return ''
+    log = _read('autoupdate.log').splitlines()[-8:]
+    return jsonify({'requested': os.path.exists(UPDATE_FLAG),
+                    'deployed': _read('deployed-sha')[:7],
+                    'log': log,
+                    'installed': bool(_read('autoupdate.log') or _read('deployed-sha'))})
 
 
 if __name__ == '__main__':
