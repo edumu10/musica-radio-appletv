@@ -1,6 +1,9 @@
 name: Compilar tvOS (sin firmar)
 on:
   workflow_dispatch:
+  # Cada cambio que llega a main se compila y publica solo (Release).
+  push:
+    branches: [main]
 jobs:
   service-tests:
     name: Tests del servicio y del panel del Mint (pytest)
@@ -43,6 +46,8 @@ jobs:
   build:
     needs: [service-tests, logic-tests]
     runs-on: macos-latest
+    permissions:
+      contents: write   # publicar la Release (solo desde main)
     steps:
       - uses: actions/checkout@v4
       - name: Instalar XcodeGen
@@ -73,3 +78,17 @@ jobs:
           path: MusicaRadioTV-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
+      # Desde main, cada compilación se publica como Release con el IPA.
+      # atvloadly vigila las Releases del repo y la instala sola en la tele.
+      - name: Publicar Release (solo main)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG="v${VER}-${{ github.run_number }}"
+          gh release create "$TAG" MusicaRadioTV-unsigned.ipa \
+            --repo "${{ github.repository }}" \
+            --title "Música y Radio ${VER} (${{ github.run_number }})" \
+            --notes "Versión ${VER}, build ${{ github.run_number }}. Cambios: CHANGELOG.md" \
+            --latest

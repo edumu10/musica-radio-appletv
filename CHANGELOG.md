@@ -3,6 +3,14 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.1 — 20-12-2026
+
+- Descargas › Podcasts: cada episodio con su casilla; OK marca o desmarca
+  (mantener pulsado para escucharlo). La ficha se ve a pantalla completa,
+  sin la barra de pestañas cortada.
+- Cada versión de main se publica sola como Release en GitHub, para que
+  atvloadly la instale en la tele sin enlaces.
+
 ## 0.8.0 — 20-12-2026
 
 Descargador en el Linux Mint:
