@@ -11,7 +11,8 @@
 #      (nunca toca ajustes.json, colas, historial ni datos-tv/) y sale con código 10:
 #      el panel se reinicia solo en cuanto no haya descargas en marcha.
 #
-# Registro corto: datos-tv/autoupdate.log (lo enseñan la app y la página :8090).
+# Registro corto: datos-tv/autoupdate.log (lo enseñan la app y la página :8090);
+# la salida de pip y de los tests, en datos-tv/autoupdate-detalle.log.
 set -euo pipefail
 
 REPO="edumu10/musica-radio-appletv"
@@ -26,6 +27,7 @@ fi
 trap 'rm -f "${BASH_SOURCE[0]}"' EXIT
 DATOS=${YTDL_DATA:-$DIR/datos-tv}
 LOG="$DATOS/autoupdate.log"
+DETALLE="$DATOS/autoupdate-detalle.log"   # salida de pip y pytest de la última prueba
 STATE="$DATOS/deployed-sha"
 PY="$DIR/venv/bin/python"
 [[ -x $PY ]] || PY=python3
@@ -57,13 +59,14 @@ src="$tmp/mint"
 [[ -f $src/app.py && -f $src/tv_api.py && -d $src/tests ]] || { log "Descarga incompleta de ${sha:0:7}"; exit 0; }
 
 log "Probando versión ${sha:0:7}"
+: > "$DETALLE"
 if ! cmp -s "$src/requirements.txt" "$DIR/requirements.txt"; then
-    if ! "$PY" -m pip install -q -r "$src/requirements.txt" >> "$LOG" 2>&1; then
+    if ! "$PY" -m pip install -q -r "$src/requirements.txt" >> "$DETALLE" 2>&1; then
         log "No se pudieron instalar las dependencias de ${sha:0:7}: no se instala"; exit 0
     fi
 fi
-if ! (cd "$src" && YTDL_DATA="$tmp/datos-prueba" "$PY" -m pytest -q -p no:cacheprovider tests >> "$LOG" 2>&1); then
-    log "Tests fallidos en ${sha:0:7}: no se instala (sigue la versión anterior)"
+if ! (cd "$src" && YTDL_DATA="$tmp/datos-prueba" "$PY" -m pytest -q -p no:cacheprovider tests >> "$DETALLE" 2>&1); then
+    log "Tests fallidos en ${sha:0:7}: no se instala (sigue la versión anterior; detalle en autoupdate-detalle.log)"
     exit 0
 fi
 
