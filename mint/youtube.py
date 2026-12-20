@@ -14,6 +14,7 @@ from pathlib import Path
 import yt_dlp
 from yt_dlp.utils import DownloadCancelled
 
+import ytopts
 from carpetas import problema_escritura
 from trabajos import Trabajo
 
@@ -348,6 +349,7 @@ def _build_opts(t: Trabajo, dest: Path, height: int | None, whole_list: bool, su
         "post_hooks": [lambda path: _mover_hermanos(Path(path), dest, t)],
         "noprogress": True,
         "js_runtimes": {r: {} for r in ("deno", "node") if shutil.which(r)} or {"deno": {}},
+        **ytopts.comunes(),  # IPv4, ruta de Deno y cookies si las hay (ver ytopts.py)
     }
     if audio:
         # Solo el sonido, en MP3 con la carátula dentro (sin subtítulos ni descripción).

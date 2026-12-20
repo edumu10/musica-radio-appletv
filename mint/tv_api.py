@@ -17,6 +17,7 @@ from datetime import datetime, timezone, timedelta
 from email.utils import formatdate
 from flask import Flask, request, jsonify, send_file, Response
 import yt_dlp
+import ytopts
 
 app = Flask(__name__)
 DATA = os.environ.get('YTDL_DATA') or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'datos-tv')
@@ -92,6 +93,10 @@ def save_conf(c):
     fd = os.open(CONF, os.O_WRONLY|os.O_CREAT|os.O_TRUNC, 0o600)
     with os.fdopen(fd,'w') as f: json.dump(c,f)
 
+def _ydl(opts):
+    """YoutubeDL con las opciones comunes del Mint (IPv4, Deno, cookies si las hay)."""
+    return yt_dlp.YoutubeDL(ytopts.con_comunes(opts))
+
 def ydl_opts(extra=None):
     o = {'quiet': True, 'no_warnings': True, 'skip_download': True}
     if extra: o.update(extra)
@@ -130,7 +135,7 @@ def search():
     q = request.args.get('q','').strip()
     if not q: return jsonify([])
     try:
-        with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True})) as y:
+        with _ydl(ydl_opts({'extract_flat': True})) as y:
             info = y.extract_info(f'ytsearch20:{q}', download=False)
         out = []
         for e in info.get('entries') or []:
@@ -146,7 +151,7 @@ def search():
 @app.route('/api/info/<vid>')
 def info(vid):
     try:
-        with yt_dlp.YoutubeDL(ydl_opts()) as y:
+        with _ydl(ydl_opts()) as y:
             i = y.extract_info(f'https://www.youtube.com/watch?v={vid}', download=False)
         # Mejor progresivo mp4 <=1080p para AVPlayer
         fmts = [f for f in i.get('formats') or []
@@ -179,7 +184,7 @@ def channel_videos_url(url='', channel_id=''):
     return u
 
 def fetch_channel_videos(url, limit=20):
-    with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True, 'playlistend': limit})) as y:
+    with _ydl(ydl_opts({'extract_flat': True, 'playlistend': limit})) as y:
         info = y.extract_info(url, download=False)
     vids = []
     for e in info.get('entries') or []:
@@ -488,7 +493,7 @@ def run_job(job_id, url, quality='1080', audio=False):
         # Nunca más de lo que cabe dejando el margen libre (con fusión
         # vídeo+audio se usa hasta ~2× el tamaño: de ahí el /2).
         opts['max_filesize'] = room_left('/tmp') // 2
-        with yt_dlp.YoutubeDL(opts) as y:
+        with _ydl(opts) as y:
             i = y.extract_info(url, download=True)
         if not i or not any(f for f in os.listdir(tmp)
                             if f.endswith(('.mp4', '.mp3', '.mkv', '.webm', '.m4a'))):
@@ -549,7 +554,7 @@ def run_playlist(job_id, url, quality, audio):
         return
     try:
         job['status'] = 'leyendo lista'
-        with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True})) as y:
+        with _ydl(ydl_opts({'extract_flat': True})) as y:
             info = y.extract_info(url, download=False)
         entries = [e for e in (info.get('entries') or []) if e and e.get('id')]
         job['total'] = min(len(entries), 100)
@@ -1913,7 +1918,7 @@ def prepare_play(vid):
                 if client:
                     opts['extractor_args'] = {'youtube': {'player_client': client}}
                 try:
-                    with yt_dlp.YoutubeDL(opts) as y:
+                    with _ydl(opts) as y:
                         y.extract_info(f'https://www.youtube.com/watch?v={vid}',
                                        download=True)
                     last = None
@@ -1934,6 +1939,26 @@ def prepare_play(vid):
             _evict_play_cache(keep=_play_file(vid))
     threading.Thread(target=dl, daemon=True).start()
     return _play_status(vid)
+
+@app.route('/api/youtube/diagnostico')
+def youtube_diagnostico():
+    """Prueba a sacar los formatos de un vídeo por IPv4 y por IPv6 (sin descargar nada).
+    Sirve para ver por qué YouTube pide «confirmar que no eres un bot»."""
+    vid = re.sub(r'[^A-Za-z0-9_-]', '', request.args.get('id') or 'jNQXAC9IVRw')[:20]
+    out = {'id': vid, 'cookies': bool(ytopts.archivo_cookies()),
+           'yt_dlp': getattr(yt_dlp.version, '__version__', '?')}
+    for nombre, src in (('ipv4', '0.0.0.0'), ('ipv6', '::')):
+        t0 = time.time()
+        opts = ytopts.con_comunes({'quiet': True, 'no_warnings': True, 'skip_download': True,
+                                   'source_address': src})
+        try:
+            with yt_dlp.YoutubeDL(opts) as y:
+                info = y.extract_info(f'https://www.youtube.com/watch?v={vid}', download=False)
+            out[nombre] = {'ok': True, 'formatos': len(info.get('formats') or []),
+                           'segundos': round(time.time() - t0, 1)}
+        except Exception as ex:
+            out[nombre] = {'ok': False, 'error': str(ex)[:300], 'segundos': round(time.time() - t0, 1)}
+    return jsonify(out)
 
 @app.route('/api/play/prepare', methods=['POST'])
 def play_prepare():
@@ -1982,14 +2007,14 @@ def youtube_shorts():
         try:
             url = ('https://www.youtube.com/results?search_query='
                    + urllib.parse.quote(query) + '&sp=EgIYAQ%3D%3D')
-            with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True,
+            with _ydl(ydl_opts({'extract_flat': True,
                                             'playlistend': limit * 4})) as y:
                 entries = list((y.extract_info(url, download=False) or {})
                                .get('entries') or [])
         except Exception:
             entries = []
         if len(entries) < limit:
-            with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True})) as y:
+            with _ydl(ydl_opts({'extract_flat': True})) as y:
                 info = y.extract_info(f'ytsearch{limit*5}:{query}', download=False)
             entries += list(info.get('entries') or [])
         out = []
@@ -2100,7 +2125,7 @@ def api_youtube_comments(vid):
     try:
         opts = ydl_opts({'getcomments': True, 'extractor_args': {'youtube': {
             'max_comments': ['100', 'all', '50', '0'], 'comment_sort': ['top']}}})
-        with yt_dlp.YoutubeDL(opts) as y:
+        with _ydl(opts) as y:
             i = y.extract_info(f'https://www.youtube.com/watch?v={vid}', download=False)
         comments = [{'author': c.get('author') or '?',
                      'text': (c.get('text') or '').strip(),
@@ -2122,7 +2147,7 @@ def api_youtube_subtitles(vid):
                 'writesubtitles': True, 'writeautomaticsub': True,
                 'subtitleslangs': [lang], 'subtitlesformat': 'srt',
                 'outtmpl': f'/tmp/ytsub-{vid}.%(ext)s'}
-        with yt_dlp.YoutubeDL(opts) as y:
+        with _ydl(opts) as y:
             y.extract_info(f'https://www.youtube.com/watch?v={vid}', download=True)
         data = b''
         for cand in (f'/tmp/ytsub-{vid}.{lang}.srt', f'/tmp/ytsub-{vid}.srt'):

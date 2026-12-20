@@ -355,3 +355,41 @@ def test_ocupado_cuenta_trabajos_propios(panel):
     assert svc.ocupado()
     svc.JOBS['a']['status'] = 'hecho'
     assert not svc.ocupado()
+
+
+# --------------------------------------------------------------------------- opciones comunes de yt-dlp
+
+def test_ytdlp_ipv4_y_cookies(tmp_path, monkeypatch):
+    import ytopts
+    monkeypatch.delenv('YTDLP_IPV6', raising=False)
+    monkeypatch.setenv('YTDLP_COOKIES', str(tmp_path / 'no.txt'))
+    o = ytopts.comunes()
+    assert o['source_address'] == '0.0.0.0' and 'cookiefile' not in o
+    (tmp_path / 'c.txt').write_text('# Netscape HTTP Cookie File\n')
+    monkeypatch.setenv('YTDLP_COOKIES', str(tmp_path / 'c.txt'))
+    monkeypatch.setenv('YTDLP_IPV6', '1')
+    o = ytopts.comunes()
+    assert 'source_address' not in o and o['cookiefile'] == str(tmp_path / 'c.txt')
+    assert ytopts.con_comunes({'source_address': '::'})['source_address'] == '::'
+
+
+def test_api_usa_opciones_comunes(monkeypatch):
+    vistos = []
+
+    class FakeYDL:
+        def __init__(self, opts): vistos.append(opts)
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def extract_info(self, url, download=False): return {'entries': []}
+    monkeypatch.delenv('YTDLP_IPV6', raising=False)
+    monkeypatch.setattr(svc.yt_dlp, 'YoutubeDL', FakeYDL)
+    with svc._ydl(svc.ydl_opts()) as y:
+        y.extract_info('x')
+    assert vistos[0]['source_address'] == '0.0.0.0' and vistos[0]['skip_download']
+
+
+def test_opciones_de_descarga_salen_por_ipv4(tmp_path, monkeypatch):
+    import youtube
+    monkeypatch.delenv('YTDLP_IPV6', raising=False)
+    t = types.SimpleNamespace(cancelado=False, poner=lambda **k: None, log=lambda *a: None)
+    assert youtube._build_opts(t, tmp_path, 1080, False, True)['source_address'] == '0.0.0.0'
