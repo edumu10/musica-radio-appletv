@@ -3,6 +3,14 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## Panel del Mint — 20-12-2026
+
+- Al reiniciar el Apple TV, el panel lo nota (desaparece de la red uno o dos
+  minutos y vuelve) y pide a atvloadly que instale la app nueva si hay
+  Release nueva. El reposo largo no cuenta. Sigue la instalación de madrugada.
+- Al encender el Mint (o reiniciarse el panel), busca solo actualización del panel.
+- Solo se publica Release cuando cambia la app, no por cambios del panel.
+
 ## 0.8.1 — 20-12-2026
 
 - Descargas › Podcasts: cada episodio con su casilla; OK marca o desmarca

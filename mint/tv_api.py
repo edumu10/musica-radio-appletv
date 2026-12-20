@@ -3433,6 +3433,29 @@ def self_update():
                     'log': log,
                     'installed': os.path.exists(UPDATE_SCRIPT)})
 
+def _log_update(msg):
+    try:
+        with open(os.path.join(DATA, 'autoupdate.log'), 'a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + msg + '\n')
+    except OSError:
+        pass
+
+def _update_on_boot(wait=90):
+    """Al arrancar el panel (p. ej. al encender el Mint) busca versión nueva una vez."""
+    time.sleep(wait)
+    with LOCK:
+        if _UPDATE['running'] or not os.path.exists(UPDATE_SCRIPT):
+            return
+        _UPDATE.update(running=True, last=time.time())
+    _log_update('Arranque del PC: buscando actualización del panel…')
+    _run_self_update()
+
+def al_arrancar():
+    """Lo llama app.py al arrancar: actualización del panel y vigilancia del Apple TV."""
+    import reinicios
+    threading.Thread(target=_update_on_boot, daemon=True, name='actualizar-al-arrancar').start()
+    reinicios.arrancar(_log_update)
+
 def ocupado():
     """¿Hay descargas propias (Spotify, podcasts) en marcha? (para no reiniciar)"""
     return any(j.get('status') not in ('hecho', 'error', 'ya existe') and not j.get('cola_id')

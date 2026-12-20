@@ -574,6 +574,9 @@ def _arrancar_tv(conf: dict) -> None:
     print(f"API de la tele en http://0.0.0.0:{puerto}", flush=True)
     # Streaming de vídeo y «preparar» vídeos de YouTube tienen conexiones largas: más hilos.
     threading.Thread(target=_servir, args=(tv_api.app, puerto, 16), daemon=True, name="api-tele").start()
+    # Al encender el Mint: busca versión nueva del panel; y vigila los reinicios del
+    # Apple TV para que atvloadly instale la app nueva justo entonces (reinicios.py).
+    tv_api.al_arrancar()
 
 
 def main() -> None:
