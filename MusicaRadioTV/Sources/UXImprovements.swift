@@ -106,10 +106,10 @@ struct HelpView: View {
             "Si ya está en el disco, la app avisa antes de bajarlo otra vez.",
             "Si una descarga se corta, sigue sola donde iba.",
         ]),
-        ("house", "Inicio aprende", [
-            "Lo que más usas sube en Inicio; lo que no tocas, baja.",
-            "Si prefieres el orden de siempre, apágalo en Ajustes.",
+        ("house", "Inicio simple", [
+            "Inicio solo trae lo de siempre, continuar viendo, novedades y añadidos recientes.",
             "«Lo de siempre» pone tu radio y tu último vídeo a un toque.",
+            "El resto está en su pestaña: favoritas en Radio, álbumes en Música y canales en Vídeos.",
         ]),
         ("gearshape", "Si algo falla", [
             "Mira Ajustes: ahí se ve si todo está en verde y el último error en llano.",

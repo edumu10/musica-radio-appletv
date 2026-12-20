@@ -622,6 +622,35 @@ enum PureLogic {
         }.map { $0.element }
     }
 
+    // Inicio simple (pedido de Eduardo 20-12-2026): solo Continuar
+    // viendo, Novedades y Añadidos recientemente, en ese orden fijo.
+    // «Lo de siempre» va aparte, arriba. Nada de filas por canal ni
+    // secciones que dupliquen otras pestañas (favoritas en Radio,
+    // álbumes en Música, podcasts en Podcasts).
+    static func homeSections(hasContinue: Bool, hasNews: Bool,
+                             hasLatest: Bool) -> [String] {
+        var sections: [String] = []
+        if hasContinue { sections.append("continue") }
+        if hasNews { sections.append("news") }
+        if hasLatest { sections.append("latest") }
+        return sections
+    }
+
+    // Añadidos recientemente sin repetir vídeos que ya salen arriba
+    // (Continuar viendo o Novedades) ni duplicados dentro de la fila.
+    static func homeLatestIds(_ ids: [String], excluding: [String],
+                              limit: Int = 12) -> [String] {
+        let excluded = Set(excluding)
+        var seen = Set<String>()
+        var out: [String] = []
+        for id in ids where !excluded.contains(id) && !seen.contains(id) {
+            seen.insert(id)
+            out.append(id)
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
     // Espera que habla: qué se hace y cuántos segundos lleva; si se
     // alarga, lo dice en llano en vez de dejar un girador mudo.
     static func waitingLabel(_ base: String, elapsedSeconds: Double) -> String {

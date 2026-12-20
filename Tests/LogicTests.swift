@@ -406,6 +406,23 @@ final class LogicTests: XCTestCase {
             ["A", "B"], counts: ["B": 6], byUsage: true), ["B", "A"])
     }
 
+    func testHomeSectionsSimple() {
+        // Inicio reducido: como mucho tres filas, orden fijo.
+        XCTAssertEqual(PureLogic.homeSections(
+            hasContinue: true, hasNews: true, hasLatest: true),
+            ["continue", "news", "latest"])
+        XCTAssertEqual(PureLogic.homeSections(
+            hasContinue: false, hasNews: true, hasLatest: false),
+            ["news"])
+        XCTAssertEqual(PureLogic.homeSections(
+            hasContinue: false, hasNews: false, hasLatest: false), [])
+        // Añadidos sin repetir lo de arriba ni duplicados.
+        XCTAssertEqual(PureLogic.homeLatestIds(
+            ["a", "b", "c", "b", "d"], excluding: ["b"]), ["a", "c", "d"])
+        XCTAssertEqual(PureLogic.homeLatestIds(
+            ["a", "b", "c"], excluding: [], limit: 2), ["a", "b"])
+    }
+
     func testWaitingLabelHabla() {
         XCTAssertEqual(PureLogic.waitingLabel("Buscando…", elapsedSeconds: 1),
                        "Buscando…")

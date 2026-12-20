@@ -17,7 +17,6 @@ struct SettingsView: View {
     @State var signingAutoRenew: Bool?
     @State var usage = UsageStats()
     @State var usageText = ""
-    @AppStorage("homeOrderByUsage") var homeOrderByUsage = true
     @AppStorage("scrubSensitivity") var scrubSensitivity = "normal"
     @AppStorage("groupTabs") var groupTabs = true
     @State var healthCheckedAt: Date?
@@ -156,8 +155,7 @@ struct SettingsView: View {
                     }
                 }
                 Section("Estadísticas de uso") {
-                    Toggle("Ordenar Inicio según mi uso", isOn: $homeOrderByUsage)
-                    Text("Si lo apagas, Inicio vuelve al orden fijo de siempre. El registro se guarda solo en el panel del Mint, en casa; no se envía fuera.")
+                    Text("El registro se guarda solo en el panel del Mint, en casa; no se envía fuera. Sirve para agrupar las pestañas poco usadas en «Más».")
                         .foregroundStyle(.secondary)
                     Button("Actualizar estadísticas") {
                         Task { await loadUsage() }

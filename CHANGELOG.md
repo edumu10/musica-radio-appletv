@@ -3,6 +3,16 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.8 — 20-12-2026
+
+- Inicio simple y reducido, como pidió Eduardo: solo «Lo de
+  siempre» a un toque, Continuar viendo, Novedades (disco y
+  canales de YouTube seguidos en una fila) y Añadidos
+  recientemente sin repetir vídeos de arriba. Fuera las filas por
+  canal, radios favoritas, últimos álbumes, episodios de podcasts
+  y Reciente: todo eso sigue en su pestaña. Tarjetas y títulos
+  más grandes. Con tests de la lógica de secciones.
+
 ## 1.0.7 — 20-12-2026
 
 - Tercera pasada de auditoría de experiencia de uso.
