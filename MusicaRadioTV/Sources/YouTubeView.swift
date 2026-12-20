@@ -104,7 +104,8 @@ struct YTPlayerView: View {
                                 onPickSubtitle: { selectCC($0) })
                     .ignoresSafeArea()
             } else {
-                ProgressView()
+                WaitingView(label: "Preparando vídeo…")
+                    .foregroundStyle(.white)
             }
         }
         .onPlayPauseCommand { ui.togglePause() }
@@ -396,10 +397,8 @@ struct ShortsPlayerView: View {
                         }
                 }
                 if player == nil {
-                    VStack(spacing: 16) {
-                        ProgressView()
-                        Text(status).foregroundStyle(.white).font(.headline)
-                    }
+                    WaitingView(label: status.isEmpty ? "Preparando vídeo…" : status)
+                        .foregroundStyle(.white)
                 }
                 if let r = current {
                     VStack {
@@ -587,8 +586,17 @@ struct YouTubeView: View {
                                      Task { await download(url: nil, key: r.id, title: r.title) }
                                  },
                                  onRemove: { r in
+                                     let wasLater = watchLater.contains { $0.id == r.id }
                                      shorts.removeAll { $0.id == r.id }
                                      watchLater.removeAll { $0.id == r.id }; saveLater()
+                                     if wasLater {
+                                         UndoCenter.shared.show(
+                                             PureLogic.undoMessage(r.title)) {
+                                             if !watchLater.contains(where: { $0.id == r.id }) {
+                                                 watchLater.append(r); saveLater()
+                                             }
+                                         }
+                                     }
                                  })
                     .ignoresSafeArea()
             }
@@ -614,7 +622,7 @@ struct YouTubeView: View {
                         .onSubmit { Task { await search() } }
                 }
                 Spacer()
-                if searching { ProgressView() }
+                if searching { WaitingView(label: "Buscando en YouTube…") }
             }
             .focusSection()
             if !status.isEmpty {
@@ -691,8 +699,16 @@ struct YouTubeView: View {
         }
         if watchLater.contains(where: { $0.id == r.id }) {
             Button("Quitar de Ver después") {
+                let index = watchLater.firstIndex { $0.id == r.id } ?? watchLater.count
                 watchLater.removeAll { $0.id == r.id }; saveLater()
                 jobStatus[r.id] = "✓ Quitado de Ver después"
+                UndoCenter.shared.show(PureLogic.undoMessage(r.title)) {
+                    if !watchLater.contains(where: { $0.id == r.id }) {
+                        watchLater.insert(r, at: min(index, watchLater.count))
+                        saveLater()
+                        jobStatus[r.id] = PureLogic.actionConfirmation("despues")
+                    }
+                }
             }
         } else {
             Button("🕐 Ver después") {

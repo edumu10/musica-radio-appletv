@@ -132,7 +132,7 @@ struct LyricsView: View {
         VStack(spacing: 24) {
             Text(player.title).font(.title)
             if loading {
-                Text("Buscando letra…").foregroundStyle(.secondary)
+                WaitingView(label: "Buscando letra…").foregroundStyle(.secondary)
             } else if !lines.isEmpty {
                 karaoke
             } else if let plain {

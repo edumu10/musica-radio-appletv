@@ -260,12 +260,35 @@ final class LogicTests: XCTestCase {
     func testOrderedHomeSectionsPorUsoYFijo() {
         let fixed = ["continue", "favorites", "albums"]
         let scores = ["continue": 1, "favorites": 9, "albums": 9]
+        // Continuar viendo siempre primero; el resto aprende por uso.
         XCTAssertEqual(PureLogic.orderedHomeSections(
             fixed, scores: scores, byUsage: true),
-            ["favorites", "albums", "continue"])
+            ["continue", "favorites", "albums"])
+        XCTAssertEqual(PureLogic.orderedHomeSections(
+            ["favorites", "albums", "history"],
+            scores: ["favorites": 1, "albums": 9, "history": 5],
+            byUsage: true),
+            ["albums", "history", "favorites"])
         XCTAssertEqual(PureLogic.orderedHomeSections(
             fixed, scores: scores, byUsage: false), fixed)
+        // Con muy poco uso no se mueve nada.
+        XCTAssertEqual(PureLogic.orderedHomeSections(
+            fixed, scores: ["albums": 2], byUsage: true), fixed)
         XCTAssertEqual(PureLogic.orderedByUsage(
-            ["A", "B"], counts: ["B": 3], byUsage: true), ["B", "A"])
+            ["A", "B"], counts: ["B": 6], byUsage: true), ["B", "A"])
+    }
+
+    func testWaitingLabelHabla() {
+        XCTAssertEqual(PureLogic.waitingLabel("Buscando…", elapsedSeconds: 1),
+                       "Buscando…")
+        XCTAssertEqual(PureLogic.waitingLabel("Buscando…", elapsedSeconds: 5),
+                       "Buscando… (5 s)")
+        XCTAssertTrue(PureLogic.waitingLabel("Buscando…", elapsedSeconds: 20)
+            .contains("Sigue trabajando"))
+    }
+
+    func testUndoMessage() {
+        XCTAssertEqual(PureLogic.undoMessage("Radio X"), "Quitado: Radio X")
+        XCTAssertEqual(PureLogic.undoMessage("  "), "Quitado.")
     }
 }

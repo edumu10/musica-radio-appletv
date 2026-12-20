@@ -121,10 +121,19 @@ struct RadioView: View {
         .contextMenu {
             Button(s.favorite ? "Quitar de favoritas" : "Añadir a favoritas") {
                 if let i = stations.firstIndex(where: { $0.id == s.id }) {
+                    let wasFavorite = stations[i].favorite
                     stations[i].favorite.toggle(); save()
                     favNote = PureLogic.actionConfirmation(
                         stations[i].favorite ? "favorita" : "quitar-favorita")
                         + ": " + s.name
+                    if wasFavorite {
+                        UndoCenter.shared.show(
+                            PureLogic.undoMessage("favorita " + s.name)) {
+                            if let j = stations.firstIndex(where: { $0.id == s.id }) {
+                                stations[j].favorite = true; save()
+                            }
+                        }
+                    }
                 }
             }
             Button("Subir al principio") {
@@ -134,7 +143,13 @@ struct RadioView: View {
                 }
             }
             Button("Borrar emisora", role: .destructive) {
+                let index = stations.firstIndex { $0.id == s.id } ?? stations.count
                 stations.removeAll { $0.id == s.id }; save()
+                UndoCenter.shared.show(PureLogic.undoMessage(s.name)) {
+                    if !stations.contains(where: { $0.id == s.id }) {
+                        stations.insert(s, at: min(index, stations.count)); save()
+                    }
+                }
             }
         }
     }
@@ -177,6 +192,7 @@ struct RadioView: View {
                                     }
                                 }
                             Button(searching ? "Buscando…" : "🔍 Buscar") { Task { await search() } }
+                            if searching { WaitingView(label: "Buscando emisoras…") }
                         }
                         if !searchStatus.isEmpty {
                             Text(PureLogic.plainMessage(searchStatus)).font(.headline).foregroundStyle(.secondary)

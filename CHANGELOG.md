@@ -3,6 +3,25 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.2 — 20-12-2026
+
+- Segunda pasada de auditoría de experiencia de uso.
+- Deshacer: al quitar favorita, emisora, suscripción o vídeo de
+  Ver después sale un aviso con Deshacer que lo restaura de verdad.
+  Borrar vídeos vistos o duplicados espera 10 segundos con
+  Deshacer antes de tocar el disco.
+- Nada de esperas mudas: toda espera dice qué está haciendo y
+  cuántos segundos lleva; si se alarga, lo dice en llano.
+- Atajos del mando: mantener pulsado OK en tarjetas de Inicio y
+  filas de Vídeos abre acciones rápidas (marcar visto, quitar de
+  Continuar viendo), como ya hacían YouTube, Radio y Podcasts.
+- Inicio que aprende también dentro de las filas (favoritas,
+  reciente, novedades de YouTube y podcasts); con muy poco uso no
+  se mueve nada y «Continuar viendo» va siempre primero. El orden
+  fijo de Ajustes se respeta.
+- Ayuda en pantalla: pestaña «Ayuda» con lo básico en frases
+  cortas y letra grande.
+
 ## 1.0.1 — 20-12-2026
 
 - Mejoras de experiencia de uso pedidas por Eduardo tras la 1.0.0

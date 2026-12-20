@@ -177,7 +177,7 @@ struct TVView: View {
     var body: some View {
         NavigationStack {
             List {
-                if loading { Text("Cargando canales TDT…") }
+                if loading { WaitingView(label: "Cargando canales TDT…") }
                 if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
                 if !focusMode {
                     Section("Buscar canal") {

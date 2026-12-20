@@ -50,6 +50,22 @@ struct HomeView: View {
             .prefix(12)
             .map { $0 }
     }
+    // Dentro de cada fila también aprende: lo más usado primero y lo
+    // que no se toca baja, salvo con el orden fijo de Ajustes.
+    func learned<T>(_ items: [T], name: (T) -> String) -> [T] {
+        guard homeOrderByUsage else { return items }
+        return items.enumerated().sorted {
+            let a = usage.channelCounts[name($0.element)] ?? 0
+            let b = usage.channelCounts[name($1.element)] ?? 0
+            return a == b ? $0.offset < $1.offset : a > b
+        }.map { $0.element }
+    }
+    var learnedFavorites: [Station] { learned(favorites) { $0.name } }
+    var learnedHistory: [HistoryItem] { learned(history) { $0.title } }
+    var learnedYTNew: [YTResult] { learned(ytNew) { $0.channel } }
+    var learnedPodNew: [(PodcastSub, PodcastEpisode)] {
+        learned(podNew) { $0.0.name }
+    }
     var isEmpty: Bool {
         continueItems.isEmpty && history.isEmpty && favorites.isEmpty
             && albums.isEmpty && latestVideos.isEmpty && newVideos.isEmpty
@@ -223,7 +239,7 @@ struct HomeView: View {
         case "ytNew":
                     if !ytNew.isEmpty {
                         row("🆕 Nuevos de tus canales de YouTube (\(ytNew.count))") {
-                            ForEach(ytNew.prefix(15)) { r in
+                            ForEach(learnedYTNew.prefix(15)) { r in
                                 Button { Task { await playYT(r) } } label: {
                                     cardLabel(imageURL: URL(string: r.thumbnail),
                                               title: r.title, subtitle: r.channel,
@@ -236,7 +252,7 @@ struct HomeView: View {
         case "podNew":
                     if !podNew.isEmpty {
                         row("🆕 Episodios nuevos de podcasts (\(podNew.count))") {
-                            ForEach(Array(podNew.enumerated()), id: \.offset) { _, pair in
+                            ForEach(Array(learnedPodNew.enumerated()), id: \.offset) { _, pair in
                                 Button { playPodcast(pair.1, sub: pair.0) } label: {
                                     cardLabel(imageURL: URL(string: pair.0.artwork),
                                               title: pair.1.title, subtitle: pair.0.name,
@@ -266,7 +282,7 @@ struct HomeView: View {
         case "favorites":
                     if !favorites.isEmpty {
                         row("Radios favoritas") {
-                            ForEach(favorites) { s in
+                            ForEach(learnedFavorites) { s in
                                 Button { player.playRadio(s) } label: {
                                     VStack(alignment: .leading, spacing: 10) {
                                         Text("📻").font(.system(size: 54))
@@ -298,7 +314,7 @@ struct HomeView: View {
         case "history":
                     if !history.isEmpty {
                         row("Reciente") {
-                            ForEach(history.prefix(12)) { h in
+                            ForEach(learnedHistory.prefix(12)) { h in
                                 Button {
                                     if h.kind == "radio" {
                                         player.playRadio(Station(name: h.title, url: h.url))
@@ -358,6 +374,30 @@ struct HomeView: View {
         }
         .buttonStyle(.card)
         .focused($focusedCard, equals: e.id)
+        // Mantener pulsado OK: acciones rápidas sin abrir el vídeo.
+        .contextMenu {
+            Button(e.isWatched ? "Marcar no visto" : "✓ Marcar visto") {
+                let was = UserDefaults.standard.bool(forKey: "watched:" + e.id)
+                UserDefaults.standard.set(!e.isWatched, forKey: "watched:" + e.id)
+                UndoCenter.shared.show(
+                    PureLogic.undoMessage("marca de visto: " + e.name)) {
+                    UserDefaults.standard.set(was, forKey: "watched:" + e.id)
+                }
+            }
+            if continueItems.contains(where: { $0.id == e.id }) {
+                Button("Quitar de Continuar viendo") {
+                    let saved = continueItems.first { $0.id == e.id }
+                    SharedStore.removeContinue(id: e.id)
+                    continueItems = SharedStore.continueItems()
+                    if let saved {
+                        UndoCenter.shared.show(PureLogic.undoMessage(e.name)) {
+                            SharedStore.recordContinue(saved)
+                            continueItems = SharedStore.continueItems()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Miniatura grande con progreso y marca de visto encima; título debajo.

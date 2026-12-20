@@ -81,7 +81,10 @@ struct VideoPlayerView: View {
                 .ignoresSafeArea()
             if preparing || prepareFailed {
                 VStack(spacing: 24) {
-                    if preparing { ProgressView() }
+                    if preparing {
+                        WaitingView(label: bufferNote.isEmpty
+                                    ? "Preparando vídeo…" : bufferNote)
+                    }
                     Text(bufferNote.isEmpty ? "Preparando vídeo…" : bufferNote)
                         .font(.title3).foregroundStyle(.white)
                         .multilineTextAlignment(.center)

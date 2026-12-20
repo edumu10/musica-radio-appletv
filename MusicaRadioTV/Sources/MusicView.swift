@@ -126,7 +126,7 @@ struct PlexView: View {
             VStack(alignment: .leading, spacing: 30) {
                 header
                 if loading && items.isEmpty {
-                    HStack(spacing: 16) { ProgressView(); Text("Cargando…") }
+                    WaitingView(label: "Cargando tu música…")
                         .foregroundStyle(.secondary)
                 } else if items.isEmpty {
                     Text(searchTitle.isEmpty ? "No hay nada aquí todavía." : "Sin resultados.")
@@ -317,7 +317,7 @@ struct ArtistView: View {
                 }
                 .focusSection()
                 if loading {
-                    HStack(spacing: 16) { ProgressView(); Text("Cargando álbumes…") }
+                    WaitingView(label: "Cargando álbumes…")
                         .foregroundStyle(.secondary)
                 }
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 50) {
@@ -415,7 +415,7 @@ struct AlbumTracksView: View {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     if loading {
-                        HStack(spacing: 16) { ProgressView(); Text("Cargando canciones…") }
+                        WaitingView(label: "Cargando canciones…")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in

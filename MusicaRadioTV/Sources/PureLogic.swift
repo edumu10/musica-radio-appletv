@@ -302,6 +302,10 @@ enum PureLogic {
         .init(tab: "Ajustes", id: "copia-panel", label: "Hacer copia ahora"),
         .init(tab: "Ajustes", id: "errores", label: "Actualizar errores"),
         .init(tab: "Ajustes", id: "autoprueba", label: "Ejecutar autoprueba ahora"),
+        .init(tab: "Inicio", id: "deshacer", label: "↩ Deshacer"),
+        .init(tab: "Inicio", id: "acciones-rapidas", label: "Marcar visto"),
+        .init(tab: "Vídeos", id: "acciones-rapidas", label: "Marcar visto"),
+        .init(tab: "Ayuda", id: "como-se-hace", label: "¿Cómo se hace?"),
     ]
     static func buttons(tab: String) -> [TabButtonSpec] {
         tabButtons.filter { $0.tab == tab }
@@ -369,17 +373,40 @@ enum PureLogic {
         }
     }
 
-    // Orden de filas de Inicio según uso: mayor puntuación primero y,
-    // en empate, el orden fijo de siempre. Sin uso, orden fijo.
+    // Orden de filas de Inicio según uso (Inicio que aprende): mayor
+    // puntuación primero y, en empate, el orden fijo de siempre. Con
+    // muy poco uso registrado no se mueve nada, para que un toque
+    // suelto no reordene la pantalla. «Continuar viendo» va siempre
+    // primero: es lo último que dejaste a medias.
     static func orderedHomeSections(_ sections: [String],
                                     scores: [String: Int],
                                     byUsage: Bool) -> [String] {
         guard byUsage else { return sections }
-        return sections.enumerated().sorted {
+        let total = sections.reduce(0) { $0 + (scores[$1] ?? 0) }
+        guard total >= 5 else { return sections }
+        let pinned = sections.filter { $0 == "continue" }
+        let rest = sections.filter { $0 != "continue" }
+        return pinned + rest.enumerated().sorted {
             let a = scores[$0.element] ?? 0
             let b = scores[$1.element] ?? 0
             return a == b ? $0.offset < $1.offset : a > b
         }.map { $0.element }
+    }
+
+    // Espera que habla: qué se hace y cuántos segundos lleva; si se
+    // alarga, lo dice en llano en vez de dejar un girador mudo.
+    static func waitingLabel(_ base: String, elapsedSeconds: Double) -> String {
+        let clean = base.trimmingCharacters(in: .whitespaces)
+        let secs = max(0, Int(elapsedSeconds))
+        if secs < 3 { return clean }
+        if secs < 15 { return "\(clean) (\(secs) s)" }
+        return "\(clean) Sigue trabajando… (\(secs) s)"
+    }
+
+    // Texto del aviso con Deshacer: qué se quitó, en una frase.
+    static func undoMessage(_ what: String) -> String {
+        let clean = what.trimmingCharacters(in: .whitespaces)
+        return clean.isEmpty ? "Quitado." : "Quitado: \(clean)"
     }
 
     static func orderedByUsage(_ names: [String],

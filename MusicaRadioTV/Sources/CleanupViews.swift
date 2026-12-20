@@ -18,6 +18,7 @@ struct WatchedCleanupView: View {
     @State var deleting = false
     @State var status = ""
     @State var confirm = false
+    @State var pendingDelete: Task<Void, Never>?
     var selected: [CleanupItem] { items.filter { $0.selected } }
     var selectedSize: Double { selected.compactMap { $0.size }.reduce(0, +) }
     var body: some View {
@@ -25,7 +26,7 @@ struct WatchedCleanupView: View {
             Section {
                 Text("Vídeos marcados como vistos en esta app. Desmarca los que quieras conservar; no se borra nada hasta que confirmes. Al borrar se quitan también su miniatura, descripción y subtítulos.")
                     .foregroundStyle(.secondary)
-                if loading { Text("Buscando vistos y tamaños…") }
+                if loading { WaitingView(label: "Buscando vistos y tamaños…") }
                 if !status.isEmpty { Text(status) }
                 if items.isEmpty && !loading {
                     Text("No hay vídeos marcados como vistos.").foregroundStyle(.secondary)
@@ -68,12 +69,12 @@ struct WatchedCleanupView: View {
         .navigationTitle("Limpiar vistos")
         .task { await load() }
         .alert("¿Borrar \(selected.count) vídeos vistos?", isPresented: $confirm) {
-            Button("Borrar definitivamente", role: .destructive) {
-                Task { await deleteSelected() }
+            Button("Borrar", role: .destructive) {
+                scheduleDelete()
             }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("Se borrarán del disco del router (\(CleanupAPI.fmtSize(selectedSize)) aprox.), con su miniatura, descripción y subtítulos. No se puede deshacer.")
+            Text("Se borrarán del disco del router (\(CleanupAPI.fmtSize(selectedSize)) aprox.), con su miniatura, descripción y subtítulos. Tendrás 10 segundos para deshacerlo.")
         }
     }
     func load() async {
@@ -106,6 +107,22 @@ struct WatchedCleanupView: View {
             items[i].size = v["size"] as? Double
             items[i].exists = v["exists"] as? Bool ?? true
             if !items[i].exists { items[i].selected = false }
+        }
+    }
+    // Borrado diferido: 10 s de Deshacer antes de tocar el disco.
+    func scheduleDelete() {
+        pendingDelete?.cancel()
+        let count = selected.count
+        status = "Se borrarán \(count) vídeos en 10 segundos…"
+        pendingDelete = Task {
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            if !Task.isCancelled { await deleteSelected() }
+        }
+        UndoCenter.shared.show(
+            PureLogic.undoMessage("\(count) vídeos vistos")) {
+            pendingDelete?.cancel()
+            pendingDelete = nil
+            status = "Borrado cancelado. No se ha borrado nada."
         }
     }
     func deleteSelected() async {
@@ -142,6 +159,7 @@ struct DuplicatesView: View {
     @State var status = ""
     @State var criterion = ""
     @State var confirm = false
+    @State var pendingDelete: Task<Void, Never>?
     var selectedFiles: [DupFile] { groups.flatMap { $0.files }.filter { $0.selected } }
     var selectedSize: Double { selectedFiles.map { $0.size }.reduce(0, +) }
     var leavesNone: Bool {
@@ -155,7 +173,7 @@ struct DuplicatesView: View {
                 if !criterion.isEmpty {
                     Text(criterion).foregroundStyle(.secondary).font(.callout)
                 }
-                if loading { Text("Escaneando la carpeta de vídeos…") }
+                if loading { WaitingView(label: "Escaneando la carpeta de vídeos…") }
                 if !status.isEmpty { Text(status) }
                 if groups.isEmpty && !loading && status.isEmpty {
                     Text("Sin duplicados.").foregroundStyle(.secondary)
@@ -208,12 +226,12 @@ struct DuplicatesView: View {
         .navigationTitle("Duplicados")
         .task { await load() }
         .alert("¿Borrar \(selectedFiles.count) duplicados?", isPresented: $confirm) {
-            Button("Borrar definitivamente", role: .destructive) {
-                Task { await deleteSelected() }
+            Button("Borrar", role: .destructive) {
+                scheduleDelete()
             }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("Se borrarán del disco del router (\(CleanupAPI.fmtSize(selectedSize)) aprox.), con su miniatura, descripción y subtítulos. Quedará al menos una copia de cada grupo. No se puede deshacer.")
+            Text("Se borrarán del disco del router (\(CleanupAPI.fmtSize(selectedSize)) aprox.), con su miniatura, descripción y subtítulos. Quedará al menos una copia de cada grupo. Tendrás 10 segundos para deshacerlo.")
         }
     }
     func load() async {
@@ -249,6 +267,21 @@ struct DuplicatesView: View {
             : "\(groups.count) grupos entre \(scanned) vídeos. Liberarías \(CleanupAPI.fmtSize(selectedSize))."
         if o["truncated"] as? Bool == true {
             status += " Escaneo recortado por tamaño de la carpeta."
+        }
+    }
+    func scheduleDelete() {
+        pendingDelete?.cancel()
+        let count = selectedFiles.count
+        status = "Se borrarán \(count) duplicados en 10 segundos…"
+        pendingDelete = Task {
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            if !Task.isCancelled { await deleteSelected() }
+        }
+        UndoCenter.shared.show(
+            PureLogic.undoMessage("\(count) duplicados")) {
+            pendingDelete?.cancel()
+            pendingDelete = nil
+            status = "Borrado cancelado. No se ha borrado nada."
         }
     }
     func deleteSelected() async {

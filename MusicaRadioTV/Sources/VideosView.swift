@@ -74,7 +74,7 @@ struct VideosView: View {
                 Section("Buscar") {
                     TextField("Canal o título", text: $query)
                         .onSubmit { Task { await search() } }
-                    if searching { Text("Buscando…") }
+                    if searching { WaitingView(label: "Buscando en tus vídeos…") }
                     if !searchResults.isEmpty {
                         Button("Limpiar búsqueda") { searchResults = []; query = "" }
                         ForEach(searchResults) { e in entryRow(e) }
@@ -107,7 +107,7 @@ struct VideosView: View {
                 if !path.isEmpty {
                     Button("‹ Volver") { goBack() }
                 }
-                if loading { Text("Cargando…") }
+                if loading { WaitingView(label: "Cargando tus vídeos…") }
                 if !loadNote.isEmpty && path.isEmpty {
                     Text(loadNote).foregroundStyle(.secondary)
                 }
@@ -247,11 +247,8 @@ struct VideosView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Divider()
                 if descriptionLoading {
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        Text("Cargando descripción…")
-                            .foregroundStyle(.secondary)
-                    }
+                    WaitingView(label: "Cargando descripción…")
+                        .foregroundStyle(.secondary)
                 } else if !descriptionText.isEmpty {
                     ScrollView {
                         Text(descriptionText)
@@ -396,6 +393,31 @@ struct VideosView: View {
                 }
             }
             .focused($focusedVideoID, equals: e.id)
+            // Mantener pulsado OK: acciones rápidas sin abrir el vídeo.
+            .contextMenu {
+                Button(e.isWatched ? "Marcar no visto" : "✓ Marcar visto") {
+                    let was = UserDefaults.standard.bool(forKey: "watched:" + e.id)
+                    UserDefaults.standard.set(!e.isWatched, forKey: "watched:" + e.id)
+                    UndoCenter.shared.show(
+                        PureLogic.undoMessage("marca de visto: " + e.name)) {
+                        UserDefaults.standard.set(was, forKey: "watched:" + e.id)
+                    }
+                }
+                if continueItems.contains(where: { $0.id == e.id }) {
+                    Button("Quitar de Continuar viendo") {
+                        let saved = continueItems.first { $0.id == e.id }
+                        SharedStore.removeContinue(id: e.id)
+                        continueItems = SharedStore.continueItems()
+                        if let saved {
+                            UndoCenter.shared.show(
+                                PureLogic.undoMessage(e.name)) {
+                                SharedStore.recordContinue(saved)
+                                continueItems = SharedStore.continueItems()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     static func fold(_ text: String) -> String { PureLogic.fold(text) }

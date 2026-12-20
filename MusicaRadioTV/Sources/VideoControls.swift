@@ -285,7 +285,7 @@ struct VideoChromeView: View {
                     .background(Circle().fill(Color.black.opacity(0.45)))
                     .transition(.opacity)
             } else if model.buffering {
-                ProgressView().scaleEffect(1.6)
+                WaitingView(label: "Cargando vídeo…").foregroundStyle(.white).padding(20).background(Color.black.opacity(0.45), in: Capsule())
             }
 
             if !model.toast.isEmpty {

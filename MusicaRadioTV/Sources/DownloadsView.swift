@@ -184,7 +184,7 @@ struct DownloadsView: View {
                 // Lo que tienes en Real-Debrid, lo último primero. OK descarga
                 // al PC; mantener pulsado OK para elegir archivos sueltos.
                 Section("En tu Real-Debrid (\(filteredTorrents.count)) · OK marca · mantén pulsado para elegir archivos") {
-                    if loading && torrents.isEmpty { Text("Cargando tus torrents…").foregroundStyle(.secondary) }
+                    if loading && torrents.isEmpty { WaitingView(label: "Cargando tus torrents…").foregroundStyle(.secondary) }
                     selectionRows(filteredTorrents.filter { $0.status == "downloaded" }.map(\.id)) {
                         await downloadSelectedTorrents()
                     }

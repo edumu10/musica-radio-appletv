@@ -329,7 +329,7 @@ struct PodcastsView: View {
             TextField("o pega su RSS", text: $rssLink)
                 .frame(maxWidth: 600)
                 .onSubmit { Task { await subscribeRSS() } }
-            if searching { ProgressView() }
+            if searching { WaitingView(label: "Buscando podcasts…") }
         }
         .focusSection()
     }
@@ -345,6 +345,12 @@ struct PodcastsView: View {
             Button(subscribed ? "Quitar suscripción" : "Suscribirse") {
                 lib.toggle(s)
                 status = subscribed ? "✓ Quitado: \(s.name)" : PureLogic.actionConfirmation("suscribir") + ": \(s.name)"
+                if subscribed {
+                    UndoCenter.shared.show(PureLogic.undoMessage(s.name)) {
+                        lib.subscribe(s)
+                        status = PureLogic.actionConfirmation("suscribir") + ": " + s.name
+                    }
+                }
             }
             Button("Ver episodios") { path.append(s) }
         }

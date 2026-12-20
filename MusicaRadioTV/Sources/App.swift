@@ -25,10 +25,8 @@ struct ContentView: View {
             } else {
                 // Breve espera al arrancar: restaurar la copia de ajustes
                 // (tras reinstalación) antes de crear las pestañas.
-                VStack(spacing: 24) {
-                    ProgressView()
-                    Text("Cargando…").foregroundStyle(.secondary)
-                }
+                WaitingView(label: "Cargando tus ajustes…")
+                    .foregroundStyle(.secondary)
             }
         }
         .task {
@@ -106,6 +104,8 @@ struct ContentView: View {
                     .tabItem { Label("Descargas", systemImage: "arrow.down.circle") }
                 SettingsView().playerBarSpace().tag("Ajustes")
                     .tabItem { Label("Ajustes", systemImage: "gearshape") }
+                HelpView().playerBarSpace().tag("Ayuda")
+                    .tabItem { Label("Ayuda", systemImage: "questionmark.circle") }
             }
             // Barra compacta de altura fija encima de todo; cada pestaña
             // deja libre ese hueco abajo (playerBarSpace) para que la barra
@@ -160,6 +160,12 @@ struct ContentView: View {
                     .frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, 90)
                     .allowsHitTesting(false)
+            }
+            VStack {
+                Spacer()
+                UndoBanner()
+                    .padding(.bottom, player.title.isEmpty
+                             ? 48 : ContentView.playerBarHeight + 28)
             }
             if !player.title.isEmpty {
                 playerBar

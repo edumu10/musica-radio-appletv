@@ -52,7 +52,7 @@ struct GlobalSearchView: View {
                         }
                         .disabled(searching)
                         if searching {
-                            Text("Buscando en Plex, vídeos, radio, podcasts y YouTube…")
+                            WaitingView(label: "Buscando en Plex, vídeos, radio, podcasts y YouTube…")
                                 .foregroundStyle(.secondary)
                         }
                         if !actionStatus.isEmpty {
@@ -403,7 +403,7 @@ struct PlexChildrenView: View {
     @State var loading = true
     var body: some View {
         List {
-            if loading { Text("Cargando…") }
+            if loading { WaitingView(label: "Cargando…") }
             ForEach(children) { child in
                 if child.type == "album" || child.type == "playlist" {
                     NavigationLink { AlbumTracksView(album: child) } label: { label(child) }
@@ -495,7 +495,7 @@ struct GlobalPodcastDetailView: View {
                                 Button("Reintentar") { Task { await load() } }
                             }
                         }
-                        if loading { Text("Cargando episodios…").foregroundStyle(.secondary) }
+                        if loading { WaitingView(label: "Cargando episodios…").foregroundStyle(.secondary) }
                         if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
                     }
                 }
