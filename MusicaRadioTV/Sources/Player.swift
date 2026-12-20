@@ -312,6 +312,17 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         Task { _ = try? await item.asset.load(.isPlayable) }
         preloaded = (next.url, item)
     }
+    // Mientras hay un vídeo en pantalla, Play/Pausa del mando es del vídeo,
+    // aunque el foco se haya ido a otra parte (antes, pasado un rato, la
+    // pulsación acababa en la música y el vídeo no se pausaba).
+    private var videoControl: (id: UUID, toggle: () -> Void)?
+    func claimPlayPause(_ id: UUID, _ toggle: @escaping () -> Void) { videoControl = (id, toggle) }
+    func releasePlayPause(_ id: UUID) { if videoControl?.id == id { videoControl = nil } }
+    var videoOnScreen: Bool { videoControl != nil }
+    func remotePlayPause() {
+        if let v = videoControl { v.toggle() } else if !pausedByVideo { toggle() }
+    }
+
     // Un solo audio a la vez: al empezar un vídeo se pausa la
     // música/radio/podcast; al salir se reanuda solo si estaba sonando.
     func pauseForVideo() {
@@ -501,15 +512,21 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     private func setupRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
         c.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.play() }
+            Task { @MainActor in
+                guard let self else { return }
+                if self.videoOnScreen { self.remotePlayPause() } else { self.play() }
+            }
             return .success
         }
         c.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.pause() }
+            Task { @MainActor in
+                guard let self else { return }
+                if self.videoOnScreen { self.remotePlayPause() } else { self.pause() }
+            }
             return .success
         }
         c.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.toggle() }
+            Task { @MainActor in self?.remotePlayPause() }
             return .success
         }
         c.nextTrackCommand.addTarget { [weak self] _ in

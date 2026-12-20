@@ -61,6 +61,7 @@ struct YTPlayerView: View {
     @State var subTask: Task<Void, Never>?
     @StateObject var ui = VideoChromeModel()
     @FocusState var ytPlayerFocused: Bool
+    @State private var remoteID = UUID()
     @EnvironmentObject var musicPlayer: Player
     @Environment(\.dismiss) var dismiss
     static let subLangs = [SubtitleOption(lang: "es", label: "Español"),
@@ -115,8 +116,18 @@ struct YTPlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
             player?.pause(); dismiss()
         }
-        .onAppear { musicPlayer.pauseForVideo(); start(); ytPlayerFocused = true }
+        .onAppear {
+            musicPlayer.pauseForVideo(); start(); ytPlayerFocused = true
+            musicPlayer.claimPlayPause(remoteID) { [weak ui] in ui?.togglePause() }
+        }
+        .onChange(of: ytPlayerFocused) { _, focused in
+            guard !focused else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                if !ui.panelOpen { ytPlayerFocused = true }
+            }
+        }
         .onDisappear {
+            musicPlayer.releasePlayPause(remoteID)
             ui.stopTimers(); subTask?.cancel()
             if let observer, let player { player.removeTimeObserver(observer) }
             player?.pause()

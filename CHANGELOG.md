@@ -3,6 +3,13 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.2 — 20-12-2026
+
+- Vídeos y YouTube: Play/Pausa del mando funciona siempre. Pasado un rato el
+  foco se escapaba del vídeo (al abrir y cerrar el panel o tras «Preparando
+  vídeo») y la pulsación no llegaba al vídeo. Ahora, con un vídeo en
+  pantalla, Play/Pausa es siempre suyo y el foco vuelve solo al vídeo.
+
 ## Panel del Mint — 20-12-2026
 
 - Al reiniciar el Apple TV, el panel lo nota (desaparece de la red uno o dos

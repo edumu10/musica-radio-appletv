@@ -95,7 +95,7 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.25), value: player.title.isEmpty)
         .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
         .dynamicTypeSize(fontScale == "xlarge" ? .xxLarge : (fontScale == "large" ? .xLarge : .large))
-        .onPlayPauseCommand { if !player.pausedByVideo { player.toggle() } }
+        .onPlayPauseCommand { player.remotePlayPause() }
         .fullScreenCover(isPresented: $showNowPlaying) { NowPlayingView() }
         .fullScreenCover(isPresented: $showQueue) {
             QueueView { showQueue = false }

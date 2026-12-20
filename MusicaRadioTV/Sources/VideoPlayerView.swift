@@ -34,6 +34,7 @@ struct VideoPlayerView: View {
     @State var upNextTask: Task<Void, Never>?
     @StateObject var ui = VideoChromeModel()
     @FocusState var playerFocused: Bool
+    @State private var remoteID = UUID()
     @FocusState var upNextFocused: Bool
     @EnvironmentObject var musicPlayer: Player
     @Environment(\.dismiss) var dismiss
@@ -109,8 +110,18 @@ struct VideoPlayerView: View {
         }
         .onAppear {
             musicPlayer.pauseForVideo(); ui.rate = rate; start(); playerFocused = true
+            musicPlayer.claimPlayPause(remoteID) { [weak ui] in ui?.togglePause() }
         }
+        // Si el foco se escapa (aviso de «Preparando», tarjeta de siguiente…), vuelve al vídeo.
+        .onChange(of: playerFocused) { _, focused in
+            guard !focused else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                if !ui.panelOpen && upNext == nil && !prepareFailed { playerFocused = true }
+            }
+        }
+        .onChange(of: preparing) { _, now in if !now && !ui.panelOpen { playerFocused = true } }
         .onDisappear {
+            musicPlayer.releasePlayPause(remoteID)
             ui.stopTimers(); upNextTask?.cancel(); prepareTask?.cancel()
             savePosition(); avPlayer?.pause(); removeObservers()
             musicPlayer.resumeAfterVideo()

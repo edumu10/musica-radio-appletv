@@ -33,7 +33,9 @@ struct ConditionalMoveCommand: ViewModifier {
     let active: Bool
     let action: (MoveCommandDirection) -> Void
     func body(content: Content) -> some View {
-        if active { content.onMoveCommand { action($0) } } else { content }
+        // Siempre el mismo árbol de vistas: con if/else, abrir o cerrar el panel
+        // recreaba la vista del vídeo y el foco (y Play/Pausa) se perdía.
+        content.onMoveCommand { if active { action($0) } }
     }
 }
 
