@@ -3,6 +3,17 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.5 — 20-12-2026
+
+- Ficha de Vídeos: la descripción se lee de verdad con las flechas.
+  ▶ desde la lista entra en la ficha (borde marcado), ▲ ▼ la
+  desplaza por trozos hasta el final y ◀ vuelve a la lista sin
+  perder el vídeo. Antes el foco nunca salía de la lista y las
+  flechas no hacían nada. La ficha da más alto a la descripción
+  para que no se corte por abajo.
+- Títulos de vídeo sin la fecha inicial (2026-11-18, 18/11/2026…),
+  también combinada con canal y código de episodio. Con tests.
+
 ## 1.0.4 — 20-12-2026
 
 - Scrubbing en el reproductor de vídeo (Vídeos y YouTube): deslizar

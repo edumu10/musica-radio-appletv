@@ -184,6 +184,46 @@ final class LogicTests: XCTestCase {
             PureLogic.cleanVideoTitle(name: "Canal - S01E001.mp4",
                                       channel: "Canal"),
             "Canal - S01E001")
+        // Fecha inicial fuera, en sus formatos habituales.
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(
+                name: "2026-11-18 - Feijóo Responde a las preguntas.mp4"),
+            "Feijóo Responde a las preguntas")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "18/11/2026 - Título con fecha.mp4"),
+            "Título con fecha")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "[2026-11-18] Título entre corchetes.mp4"),
+            "Título entre corchetes")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(
+                name: "Canal - 2026-11-18 - Título tras canal y fecha.mp4",
+                channel: "Canal"),
+            "Título tras canal y fecha")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(
+                name: "2026-11-18 - Canal - S01E003 - Título completo.mp4",
+                channel: "Canal"),
+            "Título completo")
+        // Un año suelto no es fecha: se queda.
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "2026 - Lo que viene.mp4"),
+            "2026 - Lo que viene")
+    }
+
+    // Descripción por trozos para leerla con ▲ ▼ en la ficha.
+    func testDescriptionChunks() {
+        XCTAssertEqual(PureLogic.descriptionChunks(""), [])
+        XCTAssertEqual(PureLogic.descriptionChunks("Hola mundo"), ["Hola mundo"])
+        let long = (1...40).map { "palabra\($0)" }.joined(separator: " ")
+        let chunks = PureLogic.descriptionChunks(long, maxChars: 60)
+        XCTAssertGreaterThan(chunks.count, 1)
+        XCTAssertTrue(chunks.allSatisfy { $0.count <= 60 })
+        XCTAssertEqual(chunks.joined(separator: " "), long)
+        // Párrafos separados, sin trozos vacíos.
+        XCTAssertEqual(
+            PureLogic.descriptionChunks("Uno.\n\nDos.\nTres."),
+            ["Uno.", "Dos.", "Tres."])
     }
 
     // v0.6: subtítulos con ▲ ▼ en el reproductor de vídeo.

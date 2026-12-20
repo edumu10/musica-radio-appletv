@@ -181,11 +181,12 @@ enum PureLogic {
     }
 
     // Título limpio de vídeo: solo la parte relevante. Fuera la
-    // extensión, el canal/serie repetido (al principio o al final) y
-    // el código de episodio (S01E001, s01e1, T01E02…), esté donde
-    // esté: "Canal - S01E001 - Título.mp4" -> "Título". Sin código
-    // de episodio ni canal conocido no se toca el título, para no
-    // comerse un "Título - Parte 2" legítimo.
+    // extensión, la fecha inicial (2026-11-18, 18/11/2026…), el
+    // canal/serie repetido (al principio o al final) y el código de
+    // episodio (S01E001, s01e1, T01E02…), esté donde esté:
+    // "2026-11-18 - Canal - S01E001 - Título.mp4" -> "Título". Sin
+    // código de episodio ni canal conocido no se toca el título, para
+    // no comerse un "Título - Parte 2" legítimo.
     static func cleanVideoTitle(name: String, channel: String = "") -> String {
         var t = name.trimmingCharacters(in: .whitespaces)
         for ext in [".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi"] {
@@ -201,6 +202,26 @@ enum PureLogic {
         }
         func isChannel(_ s: String) -> Bool {
             !channel.isEmpty && folded(s) == folded(channel)
+        }
+        // Fecha completa como tramo: 2026-11-18, 18/11/2026, 20261118…
+        func isDateSegment(_ s: String) -> Bool {
+            let v = s.trimmingCharacters(in: CharacterSet(charactersIn: " []()"))
+            return v.range(
+                of: #"^(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|\d{8})$"#,
+                options: .regularExpression) != nil
+        }
+        // Fecha pegada al principio: "2026-11-18 - Título",
+        // "[18/11/2026] Título", "2026/11/18: Título".
+        func stripLeadingDate(_ s: String) -> String {
+            var v = s
+            for _ in 0..<2 {
+                let stripped = v.replacingOccurrences(
+                    of: #"^[\[\(]?(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})[\]\)]?\s*(?:[-–—|:·]\s*)?"#,
+                    with: "", options: .regularExpression)
+                if stripped == v { break }
+                v = stripped.trimmingCharacters(in: .whitespaces)
+            }
+            return v
         }
         func isEpisodeSegment(_ s: String) -> Bool {
             let v = s.trimmingCharacters(in: CharacterSet(charactersIn: " []()"))
@@ -228,7 +249,13 @@ enum PureLogic {
             return v.trimmingCharacters(in: .whitespaces)
         }
 
+        t = stripLeadingDate(t)
         var parts = segments(t)
+        // Fecha como primer tramo tras el canal o delante de él.
+        while parts.count > 1, isDateSegment(parts.first ?? "") {
+            parts.removeFirst()
+            t = parts.joined(separator: " - ")
+        }
         if let idx = parts.firstIndex(where: isEpisodeSegment) {
             // Con código de episodio, lo relevante va detrás de él;
             // delante solo hay canal/serie. Si no hay nada detrás,
@@ -259,6 +286,9 @@ enum PureLogic {
         // Canal repetido al principio o al final (también con ":").
         if parts.count > 1 {
             if isChannel(parts.first ?? "") { parts.removeFirst() }
+            while parts.count > 1, isDateSegment(parts.first ?? "") {
+                parts.removeFirst()
+            }
             if parts.count > 1, isChannel(parts.last ?? "") {
                 parts.removeLast()
             }
@@ -276,8 +306,33 @@ enum PureLogic {
         t = t.replacingOccurrences(
             of: #"[\(\[]?\b[STst]\d{1,2}[Ee]\d{1,3}\b[\)\]]?"#, with: "",
             options: .regularExpression)
-        t = tidy(t)
+        t = tidy(stripLeadingDate(t))
         return t.isEmpty ? original : t
+    }
+
+    // Descripción troceada para leerla con ▲ ▼ en la ficha: párrafos
+    // partidos en trozos de unas pocas líneas, sin cortar palabras.
+    // Cada pulsación baja/sube un trozo y el último siempre se alcanza.
+    static func descriptionChunks(_ text: String,
+                                  maxChars: Int = 280) -> [String] {
+        var chunks: [String] = []
+        for paragraph in text.components(separatedBy: "\n") {
+            let p = paragraph.trimmingCharacters(in: .whitespaces)
+            if p.isEmpty { continue }
+            var current = ""
+            for word in p.split(separator: " ") {
+                if current.isEmpty {
+                    current = String(word)
+                } else if current.count + 1 + word.count <= maxChars {
+                    current += " " + word
+                } else {
+                    chunks.append(current)
+                    current = String(word)
+                }
+            }
+            if !current.isEmpty { chunks.append(current) }
+        }
+        return chunks
     }
 
     // Subtítulos con arriba/abajo en el reproductor de vídeo: recorre

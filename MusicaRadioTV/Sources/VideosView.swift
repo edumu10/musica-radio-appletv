@@ -28,6 +28,10 @@ struct VideosView: View {
     @State var descriptionNote = ""
     @State var descriptionLoading = false
     @State var descriptionCache: [String: String] = [:]
+    // Lectura de la descripción: ▶ entra en la ficha, ▲ ▼ la desplaza
+    // por trozos y ◀ vuelve a la lista sin perder el vídeo.
+    @FocusState var descriptionFocused: Bool
+    @State var descChunkIndex = 0
     let videoExt = ["mp4", "m4v", "mov", "mkv", "webm", "avi"]
     var channels: [String] {
         Array(Set(serviceVideos.map { $0.channel })).sorted()
@@ -150,6 +154,7 @@ struct VideosView: View {
             .clipped()   // las filas no asoman por encima de la cabecera
             detailPanel
                 .frame(width: 840)
+                .frame(maxHeight: .infinity)
             }
             .padding(.horizontal, 24)
             }
@@ -172,6 +177,7 @@ struct VideosView: View {
                                 serviceDuration: item.duration)
             }
             .onChange(of: detailVideo?.id) { _, _ in
+                descChunkIndex = 0
                 if let e = detailVideo { Task { await loadDescription(e) } }
             }
             .onChange(of: openChannel) { _, v in
@@ -215,7 +221,7 @@ struct VideosView: View {
                             }
                         }
                     }
-                    .frame(width: 260, height: 146)
+                    .frame(width: 220, height: 124)
                     .clipped()
                     .cornerRadius(12)
                     VStack(alignment: .leading, spacing: 6) {
@@ -250,21 +256,7 @@ struct VideosView: View {
                     WaitingView(label: "Cargando descripción…")
                         .foregroundStyle(.secondary)
                 } else if !descriptionText.isEmpty {
-                    ScrollView {
-                        Text(descriptionText)
-                            .font(.system(size: 36))
-                            .lineSpacing(14)
-                            .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(28)
-                    }
-                    .frame(maxHeight: .infinity)
-                    .background(Color.primary.opacity(0.12))
-                    .cornerRadius(16)
-                    .focusable(true)
-                    Text("Flechas para leerla entera")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
+                    descriptionReader
                 } else {
                     Text(descriptionNote.isEmpty
                          ? "Sin descripción junto a este vídeo."
@@ -286,6 +278,72 @@ struct VideosView: View {
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(.ultraThinMaterial)
         .cornerRadius(20)
+    }
+    // Descripción desplazable de verdad: el contenedor es enfocable
+    // (▶ desde la lista entra aquí), ▲ ▼ desplaza por trozos con
+    // ScrollViewReader y ◀ devuelve el foco al vídeo de la lista.
+    // Antes el ScrollView llevaba .focusable(true) pero el foco nunca
+    // salía de la lista y las flechas no hacían nada.
+    @ViewBuilder var descriptionReader: some View {
+        let chunks = PureLogic.descriptionChunks(descriptionText)
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(Array(chunks.enumerated()), id: \.offset) { i, chunk in
+                            Text(chunk)
+                                .font(.system(size: 36))
+                                .lineSpacing(14)
+                                .foregroundStyle(.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .id(i)
+                        }
+                    }
+                    .padding(28)
+                }
+                .onChange(of: descChunkIndex) { _, i in
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        proxy.scrollTo(i, anchor: .top)
+                    }
+                }
+                .onChange(of: descriptionText) { _, _ in
+                    descChunkIndex = 0
+                    proxy.scrollTo(0, anchor: .top)
+                }
+            }
+            .frame(minHeight: 220, maxHeight: .infinity)
+            .layoutPriority(1)
+            .background(Color.primary.opacity(0.12))
+            .cornerRadius(16)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(descriptionFocused
+                            ? Color.accentColor : Color.clear,
+                            lineWidth: 4))
+            Text(descriptionFocused
+                 ? "▲ ▼ para leerla entera · ◀ volver a la lista"
+                 : "▶ para leer la descripción entera")
+                .font(.headline)
+                .foregroundStyle(descriptionFocused
+                                 ? Color.primary : Color.secondary)
+        }
+        .focusable(true)
+        .focused($descriptionFocused)
+        .focusSection()
+        .onMoveCommand { direction in
+            switch direction {
+            case .down:
+                descChunkIndex = min(descChunkIndex + 1,
+                                     max(0, chunks.count - 1))
+            case .up:
+                descChunkIndex = max(descChunkIndex - 1, 0)
+            case .left:
+                descriptionFocused = false
+                if let id = detailVideo?.id { focusedVideoID = id }
+            default:
+                break
+            }
+        }
     }
     static func prettyDate(_ raw: String) -> String? {
         guard !raw.isEmpty else { return nil }
