@@ -4,6 +4,12 @@
 > poner `http://192.168.8.165:8090` en Ajustes de la app no basta, porque la
 > app la trata como antigua: habría que quitarla de `retiredServiceBases` en
 > `PureLogic.swift`).
+>
+> **Pendiente al dejarlo parado:** en dockge sigue el cron de actualización de este Docker
+> (`/etc/cron.d/ytdl-autoupdate`, ver «Actualización automática» abajo). Si se activara con un
+> cambio en `service/`, haría `docker compose up -d --build` y **volvería a arrancar ytdl**.
+> Quitarlo: `rm /etc/cron.d/ytdl-autoupdate` (no borra nada más). Los tests de `service/` se
+> siguen pasando en GitHub Actions para que la vuelta atrás funcione.
 
 # Descargador (:8090) — código del servicio
 

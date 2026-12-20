@@ -3,6 +3,18 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## Documentación (2) — 20-12-2026
+
+- README: fuera el apartado histórico de la 0.6 (está abajo, en 0.6.0)
+  y el bloque técnico de la 0.8.7 que había quedado pegado al final.
+- mint/DOCUMENTACION.md: ese bloque pasa a su sitio (sección 1b), la
+  fecha de cabecera y el historial se ponen al día con la 1.0.8 y la
+  actualización «a la antigua» desde Windows queda marcada como ya
+  innecesaria.
+- service/README: aviso de que el cron `/etc/cron.d/ytdl-autoupdate`
+  de dockge podría volver a arrancar el Docker parado y cómo quitarlo.
+  Solo documentación.
+
 ## Documentación — 20-12-2026
 
 - RESCATE.md reescrito y al día (app v1.0.8): qué se pierde y qué no
