@@ -31,6 +31,7 @@ struct GlobalSearchView: View {
     @State var ytPlaying: YTResult?
     @State var ytPlayingURL: URL?
     @State var actionStatus = ""
+    @State var ytJobStatus: [String: String] = [:]
     @ObservedObject var podLib = PodcastLibrary.shared
 
     var body: some View {
@@ -216,30 +217,42 @@ struct GlobalSearchView: View {
         .listRowBackground(Color.primary.opacity(0.07))
     }
 
-    // Como en YouTube: cabecera y cada acción en su fila enfocable.
+    // Tarjeta única por resultado: miniatura, título y botones juntos,
+    // con el estado de la acción visible en la propia tarjeta.
     @ViewBuilder func ytRow(_ r: YTResult) -> some View {
-        HStack(spacing: 16) {
-            CachedAsyncImage(url: URL(string: r.thumbnail)) { $0.resizable() }
-                placeholder: { Color.gray }
-                .frame(width: 160, height: 90).cornerRadius(8)
-            VStack(alignment: .leading) {
-                Text(r.title).font(.headline)
-                Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 16) {
+                CachedAsyncImage(url: URL(string: r.thumbnail)) { $0.resizable() }
+                    placeholder: { Color.gray }
+                    .frame(width: 240, height: 135).cornerRadius(8)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(r.title).font(.headline).lineLimit(2)
+                    Text("\(r.channel) · \(r.duration / 60):\(String(format: "%02d", r.duration % 60))")
+                        .foregroundStyle(.secondary)
+                    if let st = ytJobStatus[r.id] {
+                        Text(st).foregroundStyle(.secondary)
+                    }
+                }
             }
+            HStack(spacing: 24) {
+                Button("▶ Ver") { Task { await playYT(r) } }
+                Button("⬇ Descargar") { Task { await downloadYT(r) } }
+                Button("🕐 Después") {
+                    var later = YouTubeView.loadLater()
+                    if !later.contains(where: { $0.id == r.id }) {
+                        later.append(r)
+                        UserDefaults.standard.set(try? JSONEncoder().encode(later),
+                                                  forKey: "ytWatchLater")
+                        ytJobStatus[r.id] = "Guardado en Ver después (pestaña YouTube)."
+                    } else {
+                        ytJobStatus[r.id] = "Ya está en Ver después."
+                    }
+                }
+            }
+            .focusSection()
         }
+        .padding(.vertical, 8)
         .listRowBackground(Color.primary.opacity(0.07))
-        Button("▶ Ver") { Task { await playYT(r) } }
-        Button("⬇ Descargar") { Task { await downloadYT(r) } }
-        Button("🕐 Después") {
-            var later = YouTubeView.loadLater()
-            if !later.contains(where: { $0.id == r.id }) {
-                later.append(r)
-                UserDefaults.standard.set(try? JSONEncoder().encode(later),
-                                          forKey: "ytWatchLater")
-            }
-            actionStatus = "Guardado en Ver después (pestaña YouTube)."
-        }
     }
 
     func search() async {
@@ -339,25 +352,44 @@ struct GlobalSearchView: View {
     }
 
     func playYT(_ r: YTResult) async {
-        actionStatus = "Preparando vídeo…"
-        for _ in 0..<60 {
+        // Igual que en la pestaña YouTube: preparar y consultar el estado,
+        // sin descargar el vídeo entero para sondear si ya está listo.
+        ytJobStatus[r.id] = "Preparando vídeo…"
+        var req = URLRequest(url: URL(string: CleanupAPI.base + "/api/play/prepare")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["ids": [r.id]])
+        _ = try? await URLSession.shared.data(for: req)
+        let started = Date()
+        for _ in 0..<170 {
             do {
-                let (_, resp) = try await URLSession.shared.data(
-                    from: URL(string: CleanupAPI.base + "/api/play/" + r.id)!)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if code == 206 || code == 200 {
-                    ytPlaying = r
-                    ytPlayingURL = URL(string: CleanupAPI.base + "/api/play/" + r.id)
-                    actionStatus = ""
-                    return
+                var sreq = URLRequest(url: URL(string: CleanupAPI.base + "/api/play/" + r.id + "/status")!)
+                sreq.timeoutInterval = 10
+                let (data, _) = try await URLSession.shared.data(for: sreq)
+                if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    let st = obj["status"] as? String ?? ""
+                    if st == "ready" {
+                        ytPlaying = r
+                        ytPlayingURL = URL(string: CleanupAPI.base + "/api/play/" + r.id)
+                        ytJobStatus[r.id] = ""
+                        return
+                    }
+                    if st == "error" {
+                        ytJobStatus[r.id] = "No se pudo preparar: \(obj["error"] as? String ?? "")"
+                        return
+                    }
+                    let pr = obj["progress"] as? Int ?? 0
+                    let secs = Int(Date().timeIntervalSince(started))
+                    ytJobStatus[r.id] = pr > 0 ? "Preparando vídeo… \(pr)% (\(secs) s)"
+                                               : "Preparando vídeo… (\(secs) s)"
                 }
             } catch {
-                actionStatus = "El descargador no responde en \(CleanupAPI.base)"
+                ytJobStatus[r.id] = "El descargador no responde en \(CleanupAPI.base)"
                 return
             }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 700_000_000)
         }
-        actionStatus = "Tarda demasiado en preparar el vídeo"
+        ytJobStatus[r.id] = "Tarda demasiado en preparar el vídeo"
     }
 
     func downloadYT(_ r: YTResult) async {
@@ -371,9 +403,9 @@ struct GlobalSearchView: View {
            (resp as? HTTPURLResponse)?.statusCode == 200,
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            obj["id"] as? String != nil {
-            actionStatus = "Descargando «\(r.title)» al disco (mira la pestaña YouTube)."
+            ytJobStatus[r.id] = "Descargando al disco (mira la pestaña YouTube)."
         } else {
-            actionStatus = "El descargador no responde en \(CleanupAPI.base)"
+            ytJobStatus[r.id] = "El descargador no responde en \(CleanupAPI.base)"
         }
     }
 }
