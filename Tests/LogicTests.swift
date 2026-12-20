@@ -421,16 +421,17 @@ final class LogicTests: XCTestCase {
     }
 
     func testScrubSensitivity() {
-        XCTAssertEqual(PureLogic.scrubSensitivityFactor("slow"), 0.5)
-        XCTAssertEqual(PureLogic.scrubSensitivityFactor("normal"), 1)
-        XCTAssertEqual(PureLogic.scrubSensitivityFactor("fast"), 1.75)
-        XCTAssertEqual(PureLogic.scrubSensitivityFactor("otra"), 1)
+        XCTAssertEqual(PureLogic.scrubSensitivityFactor("slow"), 0.4)
+        // Normal un poco más baja que la 1.0.6 (factor 1).
+        XCTAssertEqual(PureLogic.scrubSensitivityFactor("normal"), 0.7)
+        XCTAssertEqual(PureLogic.scrubSensitivityFactor("fast"), 1.25)
+        XCTAssertEqual(PureLogic.scrubSensitivityFactor("otra"), 0.7)
         XCTAssertEqual(PureLogic.scrubTarget(from: 60, fraction: 1,
                                              duration: 1200,
-                                             sensitivity: "slow"), 360)
+                                             sensitivity: "slow"), 300)
         XCTAssertEqual(PureLogic.scrubTarget(from: 60, fraction: 1,
                                              duration: 1200,
-                                             sensitivity: "normal"), 660)
+                                             sensitivity: "normal"), 480)
         XCTAssertEqual(PureLogic.scrubThumbKey(target: 62), 12)
         XCTAssertEqual(PureLogic.scrubThumbKey(target: -5), 0)
     }

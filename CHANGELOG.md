@@ -7,7 +7,8 @@ es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
 - Tercera pasada de auditoría de experiencia de uso.
 - Sensibilidad del deslizamiento del pad ajustable en Ajustes
-  (lenta/normal/rápida, normal por defecto).
+  (lenta/normal/rápida); la normal va un poco más baja que en la
+  1.0.6, como pidió Eduardo.
 - Miniaturas en el avance: fotograma del destino mientras se desliza,
   con caché por gesto y sin pedir trozos del HLS aún sin generar.
 - Capítulos visibles: en el panel del reproductor, lista de capítulos

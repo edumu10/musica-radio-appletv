@@ -429,13 +429,14 @@ enum PureLogic {
         guard duration.isFinite, duration > 0 else { return 60 }
         return min(max(duration * 0.5, 60), 900)
     }
-    // Sensibilidad del deslizamiento (Ajustes): lenta recorre la mitad,
-    // rápida casi el doble; normal es el recorrido de siempre.
+    // Sensibilidad del deslizamiento (Ajustes): la normal va un poco
+    // más baja que en la 1.0.6 (petición de Eduardo), lenta aún menos
+    // y rápida por encima de la de siempre.
     static func scrubSensitivityFactor(_ setting: String) -> Double {
         switch setting {
-        case "slow": return 0.5
-        case "fast": return 1.75
-        default: return 1
+        case "slow": return 0.4
+        case "fast": return 1.25
+        default: return 0.7
         }
     }
     static func scrubSpan(duration: Double, sensitivity: String) -> Double {
