@@ -1140,10 +1140,14 @@ def _check_dir(path, writable=False):
     out['error'] = f'{path}: {problem}' if problem else None
     return out
 
+def _gb(n):
+    return f"{n/1e9:.0f} GB" if isinstance(n,(int,float)) else '?'
+
 def _health_router():
     """Disco del router, montado en el Mint (antes se miraba por WebDAV)."""
     out = _check_dir(tv_dir('videos'), writable=True)
     out.update(configured=True, base=local_url(tv_dir('videos')))
+    out['detail'] = out['error'] or f"Libre {_gb(out.get('free_bytes'))} · {out['latency_ms']} ms"
     return out
 
 def _health_media_pc():
@@ -1153,9 +1157,11 @@ def _health_media_pc():
     folders = {'pelis': rd.get('pelis'), 'series': rd.get('series'), 'musica': sp_conf()['dest']}
     checks = {k: _check_dir(v, writable=True) for k, v in folders.items() if v}
     bad = [c['error'] for c in checks.values() if not c['ok']]
+    err = '; '.join(bad)[:300] if bad else None
     return {'ok': not bad, 'host': 'local', 'latency_ms': int((time.time() - t0) * 1000),
             'smb_checked': False, 'folders': {k: v['ok'] for k, v in checks.items()},
-            'error': '; '.join(bad)[:300] if bad else None}
+            'error': err,
+            'detail': err or 'Pelis, Series y Música accesibles'}
 
 def _health_atvloadly():
     t0 = time.time()
@@ -1181,6 +1187,7 @@ def _health_atvloadly():
             app_item = it
             break
     out['ok'] = True
+    out['detail'] = 'Responde'
     if app_item is None:
         out['error'] = 'atvloadly responde pero no lista «Música y Radio».'
         return out
@@ -1193,6 +1200,7 @@ def _health_atvloadly():
                 dt = dt.replace(tzinfo=timezone.utc)
             out['days_remaining'] = round(
                 (dt - datetime.now(timezone.utc)).total_seconds() / 86400, 1)
+            out['detail'] = f"Firma: quedan {out['days_remaining']:.0f} días"
         except Exception:
             pass
     return out
@@ -1213,9 +1221,17 @@ def api_health():
     run('router_disk', _health_router)
     run('media_pc', _health_media_pc)
     run('atvloadly', _health_atvloadly)
+    def _backup():
+        import copia_panel
+        est = copia_panel.estado()
+        return {'ok': est['ok'], 'error': est.get('error'),
+                'detail': (f"Última copia {str(est.get('fecha') or '')[:16].replace('T',' ')}"
+                           f" · {est['copias']} guardadas") if est['ok'] else est.get('error'),
+                'last_backup_at': est.get('fecha'), 'copies': est.get('copias')}
+    run('panel_backup', _backup)
     for th in threads:
         th.join(timeout=12)
-    for name in ('router_disk', 'media_pc', 'atvloadly'):
+    for name in ('router_disk', 'media_pc', 'atvloadly', 'panel_backup'):
         checks.setdefault(name, {'ok': False, 'error': 'Comprobación agotó el tiempo.'})
     cache_files = cache_bytes = 0
     try:
@@ -1233,8 +1249,10 @@ def api_health():
                'remux_cache_max_bytes': _remux_max_bytes(),
                'service_disk_free_bytes': disk_free,
                'ytdlp_version': _installed_version('yt-dlp'),
-               'spotdl_version': _installed_version('spotdl')}
-    all_ok = all(checks[n].get('ok') for n in checks)
+               'spotdl_version': _installed_version('spotdl'),
+               'detail': f"Panel del Mint responde · libre {_gb(disk_free)}"}
+    # La copia del panel avisa en su semáforo, pero no degrada la salud general.
+    all_ok = all(checks[n].get('ok') for n in checks if n != 'panel_backup')
     return jsonify({
         'ok': all_ok,
         'status': 'ok' if all_ok else 'degraded',
@@ -1243,6 +1261,19 @@ def api_health():
         'signing_expires_at': checks['atvloadly'].get('signing_expires_at'),
         'components': {'service': service, **checks},
     })
+
+@app.route('/api/panel-backup', methods=['GET', 'POST'])
+def api_panel_backup():
+    """Copia de la configuración del panel fuera del Mint (disco del router).
+
+    GET estado; POST crea una ahora. Sin secretos en la copia.
+    """
+    import copia_panel
+    if request.method == 'POST':
+        r = copia_panel.crear()
+        return jsonify(r), (201 if r.get('ok') else 502)
+    return jsonify(copia_panel.estado())
+
 
 @app.route('/api/videos/stream')
 def api_videos_stream():
@@ -3606,6 +3637,12 @@ def al_arrancar():
     """Lo llama app.py al arrancar: actualización del panel y vigilancia del Apple TV."""
     import reinicios
     threading.Thread(target=_update_on_boot, daemon=True, name='actualizar-al-arrancar').start()
+    try:
+        import copia_panel
+        threading.Thread(target=copia_panel.hilo_diario, daemon=True,
+                         name='copia-panel-diaria').start()
+    except Exception:
+        pass
     reinicios.arrancar(_log_update)
 
 def ocupado():
