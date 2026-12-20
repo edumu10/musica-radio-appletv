@@ -1,66 +1,52 @@
 # Instrucciones para Muse: compilar y subir al Apple TV
 
-## Resumen rápido (desde 0.7.0)
+## Resumen rápido (desde 0.8.0, al día en 1.0.8)
 
-- **Descargador (desde 0.8.0, en el Linux Mint 192.168.8.113):** es el panel
-  de descargas del Mint (`mint/`; la app usa el puerto 8090). Se actualiza
-  solo cada vez que se abre la app en la tele (o con «Buscar actualización
-  ahora»): mira la rama `main`; si hay cambios en `mint/`, pasa los tests y
-  solo entonces los instala (se reinicia cuando no hay descargas). Registro:
-  `/opt/panel-descargas/datos-tv/autoupdate.log` en el Mint. El Docker
-  «ytdl» de dockge (`service/`) está parado; dockge solo lleva atvloadly y
-  atvtext.
-- **App:** cada versión nueva se compila en GitHub Actions y se instala con
-  atvloadly (pasos 2 y 3). Cierra la app en la tele antes de instalar.
-- **Firma:** la renovación semanal la hace Muse, como hasta ahora.
-- Cambios de cada versión: `CHANGELOG.md`.
+- **Descargador:** panel del Linux Mint 192.168.8.113 (`mint/`; la app
+  usa el puerto 8090, la web de configurar es el 8080). Se actualiza
+  solo al abrir la app en la tele o al arrancar el Mint: mira `main`,
+  pasa los tests de `mint/` y solo entonces instala, reiniciándose
+  cuando no hay descargas. Registro:
+  `/opt/panel-descargas/datos-tv/autoupdate.log`. El Docker «ytdl» de
+  dockge (`service/`) está **parado sin borrar**; dockge solo lleva
+  atvloadly y atvtext.
+- **App:** subir a `main` → GitHub Actions pasa tests, compila sin
+  firma y publica una Release con `MusicaRadioTV-unsigned.ipa` →
+  atvloadly (192.168.8.165:5533, vinculado a las Releases) la firma
+  con el Apple ID dedicado y la instala sola de madrugada, al
+  reiniciar el Apple TV, o al momento con «Check for updates» +
+  «Update». **Cierra la app en la tele antes de instalar** y nunca
+  dos instalaciones a la vez.
+- **Firma:** cuenta gratuita, 7 días, 3 apps por dispositivo, 10
+  identificadores por semana. atvloadly renueva solo de madrugada;
+  además, cadena de sábados 09:00 regletas (Home Assistant), 09:06
+  refresco en dockge, 09:15 actualización de LXC en Proxmox.
+- **Identificador** `es.edumu.musicaradiotv`: no cambiarlo, se
+  perderían los ajustes. Sin extensiones/App Groups/iCloud: la firma
+  gratuita los rechaza.
+- **Rescate:** si se rompe el Mint, Proxmox o hay que instalar desde
+  cero, sigue [RESCATE.md](RESCATE.md). Ahí está también qué hacer si
+  una instalación se atasca en «installing» (pasó el 20-12-2026:
+  reiniciar el contenedor atvloadly y relanzar una sola vez).
+- Cambios de cada versión: `CHANGELOG.md`. Sube el número de versión
+  en `project.yml` y anota el cambio en cada ronda.
 
-No hace falta tocar código. Solo compilar en GitHub Actions e instalar con
-atvloadly. **No pegues ni pidas contraseñas ni tokens**: no hacen falta.
+Repositorio **público** `edumu10/musica-radio-appletv`, rama `main`
+(en repos públicos los runners estándar de Actions, incluido macOS,
+son gratis). **No pegues ni pidas contraseñas ni tokens**: no hacen
+falta, y el repo es público. La API de atvloadly devuelve un campo
+`password`: no copiarlo ni registrarlo.
 
-## 1. Subir el código al repositorio
+## Comprobar en la tele (2 minutos)
 
-Repositorio privado `edumu10/musica-radio-appletv` (rama `main`).
-Sustituye su contenido por el de esta carpeta (incluida `.github/`), y en
-el commit escribe «v0.6.0: controles de vídeo, cuadrículas, audio».
+- Ajustes muestra la versión nueva y el semáforo en verde.
+- Inicio reducido: lo de siempre, Continuar viendo, Novedades y
+  Añadidos recientemente, sin duplicados.
+- Vídeos: títulos limpios, descripción desplazable con ▶/▲▼/◀,
+  deslizar el pad avanza con tiempo destino en pantalla.
+- Buscar: Ver/Descargar/Después funcionan y el vídeo arranca en
+  segundos (reproducción progresiva HLS), sin esperar la descarga.
+- Radio sonando: se baja con el mando a la barra de reproducción.
 
-Borra del repo, si siguen ahí, la carpeta `TopShelf/` y el archivo
-`MusicaRadioTV/MusicaRadioTV.entitlements` (ya no se usan).
-
-## 2. Compilar
-
-Al subir a `main` el workflow «Compilar tvOS (sin firmar)» arranca solo
-(o pestaña **Actions** → ese workflow → **Run workflow**). Hace, por orden:
-1. Tests del servicio (pytest): 67 deben pasar.
-2. Tests de lógica Swift (macOS): 17 deben pasar.
-3. Compila la app tvOS sin firma y empaqueta `MusicaRadioTV-unsigned.ipa`.
-
-**Si la compilación falla** (esta versión se revisó con el analizador de
-Swift pero no se pudo compilar contra el SDK de tvOS, que solo existe en
-Mac): abre el log del paso «Compilar sin firma», busca las líneas
-`error:` y corrige solo esas líneas, sin cambiar el comportamiento. Los
-avisos (`warning:`) se pueden ignorar. Errores típicos y arreglo:
-- «… is only available in tvOS 18» → envolver en `if #available(tvOS 18, *)`.
-- «main actor-isolated … from a nonisolated context» → envolver la llamada
-  en `MainActor.assumeIsolated { … }` o `Task { @MainActor in … }`.
-- «cannot infer type» en una vista larga → partirla en `@ViewBuilder var`.
-
-## 3. Instalar
-
-1. Descarga el artefacto `MusicaRadioTV-unsigned-ipa` (es un zip con el IPA).
-2. En atvloadly (http://192.168.8.165:5533) instala el IPA sobre «Música y
-   Radio», **mismo bundle ID** `es.edumu.musicaradiotv` (así no se pierden
-   Plex, emisoras ni ajustes). La renovación de los sábados sigue igual.
-
-## 4. Comprobar en la tele (2 minutos)
-
-- Ajustes muestra la versión 0.6.0 (6).
-- Vídeos: abrir un vídeo → ▲ ▼ cambia subtítulos con la lista a la
-  derecha; ◀ ▶ salta 10 s; OK abre el panel; Menu sale.
-- Vídeos: la descripción se lee a la derecha y nada queda tapado.
-- Música: cuadrícula de carátulas; abrir un álbum y reproducir.
-- YouTube: cuadrícula; mantener pulsado OK en un vídeo muestra acciones.
-- Radio: con una emisora sonando, el título sale en la barra de abajo.
-
-Dile a Eduardo qué cambió (resumen en README.md) y que **sí** hay que
-reinstalar con atvloadly. Si algo no funciona, que mande foto de la tele.
+Si algo no funciona, pide foto de la tele: la foto manda sobre los
+tests y la API.
