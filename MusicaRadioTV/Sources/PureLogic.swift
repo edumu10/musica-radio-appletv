@@ -223,6 +223,30 @@ enum PureLogic {
             }
             return v
         }
+        // Tramo que solo es un hashtag (con número de programa detrás):
+        // "#ESDLB 718", "#directo".
+        func isHashtagSegment(_ s: String) -> Bool {
+            let v = s.trimmingCharacters(in: CharacterSet(charactersIn: " []()"))
+            return v.range(of: #"^#[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][\wÁÉÍÓÚÜÑáéíóúüñ]*(\s+\d+)?$"#,
+                           options: .regularExpression) != nil
+        }
+        // Hashtags pegados al título: "Título #ESDLB 718", "Título #directo".
+        // Se conserva un "#1" legítimo (número, no etiqueta).
+        func stripHashtags(_ s: String) -> String {
+            var v = s.replacingOccurrences(
+                of: #"\s*#[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][\wÁÉÍÓÚÜÑáéíóúüñ]*(\s+\d+)?(?=\s*($|[-–—|:·]))"#,
+                with: "", options: .regularExpression)
+            v = v.replacingOccurrences(
+                of: #"^#[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][\wÁÉÍÓÚÜÑáéíóúüñ]*(\s+\d+)?\s*[-–—|:·]?\s*"#,
+                with: "", options: .regularExpression)
+            return v
+        }
+        // Fecha pegada al final: "Título - 2026-11-18", "Título (18/11/2026)".
+        func stripTrailingDate(_ s: String) -> String {
+            s.replacingOccurrences(
+                of: #"\s*[-–—|:·]?\s*[\[\(]?(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})[\]\)]?\s*$"#,
+                with: "", options: .regularExpression)
+        }
         func isEpisodeSegment(_ s: String) -> Bool {
             let v = s.trimmingCharacters(in: CharacterSet(charactersIn: " []()"))
             return v.range(of: #"^([STst]\d{1,2}[Ee]\d{1,3}|[Ee]\d{2,3})$"#,
@@ -251,10 +275,16 @@ enum PureLogic {
 
         t = stripLeadingDate(t)
         var parts = segments(t)
-        // Fecha como primer tramo tras el canal o delante de él.
-        while parts.count > 1, isDateSegment(parts.first ?? "") {
-            parts.removeFirst()
-            t = parts.joined(separator: " - ")
+        // Tramos que no son título, estén donde estén: fecha, hashtag
+        // o el canal repetido. Solo si queda algo relevante detrás.
+        if parts.count > 1 {
+            let kept = parts.filter {
+                !isDateSegment($0) && !isHashtagSegment($0) && !isChannel($0)
+            }
+            if !kept.isEmpty {
+                parts = kept
+                t = parts.joined(separator: " - ")
+            }
         }
         if let idx = parts.firstIndex(where: isEpisodeSegment) {
             // Con código de episodio, lo relevante va detrás de él;
@@ -306,7 +336,7 @@ enum PureLogic {
         t = t.replacingOccurrences(
             of: #"[\(\[]?\b[STst]\d{1,2}[Ee]\d{1,3}\b[\)\]]?"#, with: "",
             options: .regularExpression)
-        t = tidy(stripLeadingDate(t))
+        t = tidy(stripTrailingDate(stripHashtags(stripLeadingDate(t))))
         return t.isEmpty ? original : t
     }
 

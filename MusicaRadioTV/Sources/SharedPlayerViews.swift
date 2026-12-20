@@ -8,15 +8,62 @@ import UIKit
 // Los controles propios se muestran al pulsar y se ocultan solos.
 struct CleanPlayerView: UIViewRepresentable {
     let player: AVPlayer
+    // Si viene modelo, deslizar el dedo por el pad del mando hace
+    // scrubbing. En tvOS no hay DragGesture: la vía es un
+    // UIPanGestureRecognizer de toques indirectos sobre la vista
+    // enfocada, como hacen las apps comerciales.
+    var scrubModel: VideoChromeModel?
+    func makeCoordinator() -> ScrubCoordinator { ScrubCoordinator() }
     func makeUIView(context: Context) -> PlayerLayerUIView {
         let v = PlayerLayerUIView()
         v.playerLayer.player = player
         v.playerLayer.videoGravity = .resizeAspect
         v.backgroundColor = .black
+        if scrubModel != nil {
+            let pan = UIPanGestureRecognizer(
+                target: context.coordinator,
+                action: #selector(ScrubCoordinator.handlePan(_:)))
+            pan.allowedTouchTypes =
+                [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+            v.addGestureRecognizer(pan)
+        }
+        context.coordinator.model = scrubModel
         return v
     }
     func updateUIView(_ uiView: PlayerLayerUIView, context: Context) {
         if uiView.playerLayer.player !== player { uiView.playerLayer.player = player }
+        context.coordinator.model = scrubModel
+    }
+}
+
+final class ScrubCoordinator: NSObject {
+    weak var model: VideoChromeModel?
+    // Puntos de deslizamiento que cuentan como gesto completo del pad.
+    private let fullSwipe: Double = 700
+    @objc func handlePan(_ gesture: UIPanGestureRecognizer) {
+        guard let model else { return }
+        let t = gesture.translation(in: gesture.view)
+        let fraction = Double(t.x) / fullSwipe
+        MainActor.assumeIsolated {
+            switch gesture.state {
+            case .began, .changed:
+                guard !model.panelOpen else { return }
+                if model.scrubbing
+                    || PureLogic.isHorizontalScrub(width: Double(t.x),
+                                                   height: Double(t.y)) {
+                    model.updateScrub(fraction: fraction)
+                }
+            case .ended:
+                if model.scrubbing {
+                    model.updateScrub(fraction: fraction)
+                    model.confirmScrub()
+                }
+            case .cancelled, .failed:
+                model.cancelScrub()
+            default:
+                break
+            }
+        }
     }
 }
 final class PlayerLayerUIView: UIView {

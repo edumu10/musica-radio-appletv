@@ -209,6 +209,31 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(
             PureLogic.cleanVideoTitle(name: "2026 - Lo que viene.mp4"),
             "2026 - Lo que viene")
+        // Ejemplo real: fecha inicial y hashtag con número al final.
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(
+                name: "2026-11-18 - Feijóo Responde sobre Vox, la Dana y la Inmigración | #ESDLB 718"),
+            "Feijóo Responde sobre Vox, la Dana y la Inmigración")
+        // Fecha al final y hashtag pegado sin separador de tramo.
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "Título bueno - 2026-11-18.mp4"),
+            "Título bueno")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "Título bueno #ESDLB 718.mp4"),
+            "Título bueno")
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "#ESDLB 718 - Título bueno.mp4"),
+            "Título bueno")
+        // Canal en tramo intermedio y separadores sobrantes.
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(
+                name: "2026-11-18 - Canal - Título bueno | Canal",
+                channel: "Canal"),
+            "Título bueno")
+        // Un "#1" legítimo se conserva.
+        XCTAssertEqual(
+            PureLogic.cleanVideoTitle(name: "El número #1 de la lista.mp4"),
+            "El número #1 de la lista")
     }
 
     // Descripción por trozos para leerla con ▲ ▼ en la ficha.

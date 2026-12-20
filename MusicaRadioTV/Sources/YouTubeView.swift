@@ -80,7 +80,7 @@ struct YTPlayerView: View {
                     Button("Volver") { dismiss() }
                 }.padding(50)
             } else if let player {
-                CleanPlayerView(player: player).ignoresSafeArea()
+                CleanPlayerView(player: player, scrubModel: ui).ignoresSafeArea()
                     .focusable(!ui.panelOpen)
                     .focused($ytPlayerFocused)
                     .modifier(ConditionalMoveCommand(active: !ui.panelOpen) { direction in
@@ -92,7 +92,6 @@ struct YTPlayerView: View {
                         @unknown default: break
                         }
                     })
-                    .modifier(ScrubPadModifier(model: ui, active: !ui.panelOpen))
                     .onTapGesture {
                         if ui.scrubbing { ui.confirmScrub() }
                         else { ui.openPanel() }

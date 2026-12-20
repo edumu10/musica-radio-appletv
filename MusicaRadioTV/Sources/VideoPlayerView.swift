@@ -54,7 +54,7 @@ struct VideoPlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let avPlayer {
-                CleanPlayerView(player: avPlayer)
+                CleanPlayerView(player: avPlayer, scrubModel: ui)
                     .ignoresSafeArea()
                     .focusable(!ui.panelOpen && upNext == nil)
                     .focused($playerFocused)
@@ -67,8 +67,6 @@ struct VideoPlayerView: View {
                         @unknown default: break
                         }
                     })
-                    .modifier(ScrubPadModifier(model: ui,
-                                               active: !ui.panelOpen && upNext == nil))
                     .onTapGesture {
                         if ui.scrubbing { ui.confirmScrub() }
                         else { ui.openPanel() }

@@ -659,34 +659,3 @@ enum EmbeddedSubtitles {
     }
 }
 
-// Deslizar el dedo por el pad táctil del mando (scrubbing): el gesto
-// horizontal mueve el destino con vista previa y al soltar se confirma.
-// Los clics en los bordes siguen llegando como ◀ ▶ (onMoveCommand) y el
-// clic central como toque (OK): si se pulsa durante el scrubbing,
-// confirma en vez de abrir el panel.
-struct ScrubPadModifier: ViewModifier {
-    @ObservedObject var model: VideoChromeModel
-    let active: Bool
-    // Puntos de deslizamiento que cuentan como gesto completo del pad.
-    private let fullSwipe: Double = 700
-    func body(content: Content) -> some View {
-        content.gesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { value in
-                    guard active, !model.panelOpen else { return }
-                    let w = Double(value.translation.width)
-                    let h = Double(value.translation.height)
-                    guard model.scrubbing
-                        || PureLogic.isHorizontalScrub(width: w, height: h)
-                    else { return }
-                    model.updateScrub(fraction: w / fullSwipe)
-                }
-                .onEnded { value in
-                    guard model.scrubbing else { return }
-                    model.updateScrub(
-                        fraction: Double(value.translation.width) / fullSwipe)
-                    model.confirmScrub()
-                }
-        )
-    }
-}

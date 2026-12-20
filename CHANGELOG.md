@@ -3,6 +3,17 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.6 — 20-12-2026
+
+- Títulos de vídeo solo con lo relevante en todas las superficies
+  (Inicio y mosaicos, Vídeos, Buscar, YouTube y Descargas): fuera
+  fecha inicial o final, canal repetido en cualquier tramo,
+  S01E001, hashtags tipo "#ESDLB 718" y separadores sobrantes.
+  "2026-11-18 - Feijóo Responde… | #ESDLB 718" se ve como
+  "Feijóo Responde…". Con tests con ejemplos reales.
+- Scrubbing con el gesto pan de UIKit (toques indirectos del pad):
+  DragGesture no existe en tvOS y la 1.0.4/1.0.5 no compilaron.
+
 ## 1.0.5 — 20-12-2026
 
 - Ficha de Vídeos: la descripción se lee de verdad con las flechas.
