@@ -178,6 +178,13 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
                                        subtitle: item.subtitle, url: item.url.absoluteString,
                                        date: Date().timeIntervalSince1970))
         }
+        if let key = item.podcastKey {
+            PodcastListened.record(PodcastListened.Item(
+                id: key, title: item.title, podcast: item.subtitle,
+                audio: item.url.absoluteString,
+                artwork: item.artworkURL?.absoluteString ?? "",
+                date: Date().timeIntervalSince1970))
+        }
         currentRatingKey = item.ratingKey
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)

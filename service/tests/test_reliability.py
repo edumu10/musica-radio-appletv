@@ -270,3 +270,77 @@ def test_status_endpoint_y_pagina(client, monkeypatch):
     # el JS va en un f-string: no deben quedar llaves dobladas sin renderizar
     assert 'loadReliability(){{' not in html
     assert 'async function loadReliability(){' in html
+
+
+def test_cache_play_limpia_restos_y_respeta_limite(tmp_path, monkeypatch):
+    # Restos viejos de descargas fallidas se borran; la caché no pasa del límite.
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path))
+    monkeypatch.setattr(svc, 'PLAY_CACHE_MAX', 250_000)
+    old = 1_000_000_000
+    for name, size, mtime in [('aaaaaaa.f137.mp4', 50_000, old),
+                              ('bbbbbbb.mp4.part', 50_000, old),
+                              ('ccccccc.mp4', 150_000, old),
+                              ('ddddddd.mp4', 150_000, old + 10),
+                              ('eeeeeee.f140.m4a', 10, None)]:
+        p = tmp_path / name
+        p.write_bytes(b'x' * size)
+        if mtime:
+            os.utime(p, (mtime, mtime))
+    svc._evict_play_cache()
+    left = sorted(os.listdir(tmp_path))
+    assert left == ['ddddddd.mp4', 'eeeeeee.f140.m4a']
+
+
+def test_conserje_borra_temporales_viejos_y_respeta_vivos(tmp_path, monkeypatch):
+    monkeypatch.setattr(svc, 'DATA', str(tmp_path))
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path / 'ytcache'))
+    os.makedirs(svc.CACHE, exist_ok=True)
+    old = tmp_path / 'rdtmp' / 'viejo'; old.mkdir(parents=True)
+    (old / 'peli.mkv.part').write_bytes(b'x' * 10)
+    os.utime(old / 'peli.mkv.part', (1_000, 1_000)); os.utime(old, (1_000, 1_000))
+    vivo = tmp_path / 'rdtmp' / 'vivo'; vivo.mkdir()
+    (vivo / 'serie.mkv.part').write_bytes(b'x' * 10)
+    svc.janitor_once()
+    assert not old.exists()
+    assert vivo.exists()
+
+
+def test_conserje_vacia_caches_si_queda_poco_disco(tmp_path, monkeypatch):
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path))
+    (tmp_path / 'aaaaaaa.mp4').write_bytes(b'x' * 1000)
+    monkeypatch.setattr(svc, 'disk_free', lambda _p: 0)
+    svc.janitor_once()
+    assert not (tmp_path / 'aaaaaaa.mp4').exists()
+    assert svc.PLAY_CACHE_MAX > 0
+
+
+def test_sin_espacio_no_prepara_video(monkeypatch):
+    monkeypatch.setattr(svc, 'disk_free', lambda _p: 0)
+    monkeypatch.setattr(svc, 'janitor_once', lambda: None)
+    st = svc.prepare_play('zzzzzzzzzzz')
+    assert st['status'] == 'error' and 'lleno' in st['error']
+
+
+def test_room_left_cancela_si_no_hay_margen(monkeypatch):
+    monkeypatch.setattr(svc, 'disk_free', lambda _p: svc.MIN_FREE_BYTES - 1)
+    monkeypatch.setattr(svc, 'janitor_once', lambda: None)
+    with pytest.raises(RuntimeError, match='casi lleno'):
+        svc.room_left('/tmp')
+    monkeypatch.setattr(svc, 'disk_free', lambda _p: svc.MIN_FREE_BYTES + 500)
+    assert svc.room_left('/tmp') == 500
+
+
+def test_pagina_js_sin_errores_y_formularios_sin_get(client):
+    # Un error de JS dejó «Comprobando…» colgado y el navegador mandó el
+    # token de Real-Debrid en la URL (GET). Ni lo uno ni lo otro.
+    import re, shutil, subprocess, tempfile
+    html = client.get('/').get_data(as_text=True)
+    for tag in re.findall(r'<form[^>]*>', html):
+        assert 'method="post"' in tag
+    if not shutil.which('node'):
+        pytest.skip('sin node para comprobar el JS')
+    js = '\n'.join(re.findall(r'<script>(.*?)</script>', html, re.S))
+    with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
+        f.write(js)
+    r = subprocess.run(['node', '--check', f.name], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[-400:]

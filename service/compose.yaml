@@ -6,3 +6,13 @@ services:
     network_mode: host
     volumes:
       - ./data:/data
+    # Registros del contenedor con tope (sin esto crecen sin límite).
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      PLAY_CACHE_MAX_BYTES: "2147483648"   # caché de YouTube: 2 GB
+      REMUX_CACHE_MAX_GB: "2"              # caché de MKV→MP4: 2 GB
+      MIN_FREE_GB: "2"                     # margen libre mínimo del disco

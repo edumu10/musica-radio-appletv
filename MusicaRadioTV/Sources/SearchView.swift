@@ -31,7 +31,7 @@ struct GlobalSearchView: View {
     @State var ytPlaying: YTResult?
     @State var ytPlayingURL: URL?
     @State var actionStatus = ""
-    @State var subs: [PodcastSub] = PodcastStore.load()
+    @ObservedObject var podLib = PodcastLibrary.shared
 
     var body: some View {
         NavigationStack {
@@ -204,12 +204,11 @@ struct GlobalSearchView: View {
                 }
             }
             Spacer()
-            if subs.contains(where: { $0.feed == sub.feed }) {
+            if podLib.isSubscribed(sub) {
                 Text("Suscrito ✓").foregroundStyle(.secondary)
             } else {
                 Button("Suscribirse") {
-                    subs.append(sub)
-                    PodcastStore.save(subs)
+                    podLib.subscribe(sub)
                     actionStatus = "Suscrito a \(sub.name)."
                 }
             }
@@ -431,63 +430,130 @@ struct PlexChildrenView: View {
     }
 }
 
-// Episodios de un podcast desde el buscador global (como en Podcasts).
+// Ficha de un podcast (Podcasts y Buscar): suscribirse arriba y cada
+// episodio una fila; mantener pulsado para descargar o marcar.
 struct GlobalPodcastDetailView: View {
     let sub: PodcastSub
     @EnvironmentObject var player: Player
+    @ObservedObject var lib = PodcastLibrary.shared
     @State var episodes: [PodcastEpisode] = []
     @State var loading = true
     @State var status = ""
+    @State var jobStatus: [String: String] = [:]
+    @State var refresh = 0
+    @State var selected: Set<String> = []
+    var base: String {
+        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+        return v.isEmpty ? "http://192.168.8.165:8090" : v
+    }
     var body: some View {
-        List {
-            Section {
-                HStack(spacing: 16) {
-                    if let u = URL(string: sub.artwork), !sub.artwork.isEmpty {
-                        CachedAsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
-                            .frame(width: 80, height: 80).cornerRadius(8)
-                    }
-                    VStack(alignment: .leading) {
-                        Text(sub.name).font(.headline)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                HStack(alignment: .top, spacing: 40) {
+                    CachedAsyncImage(url: URL(string: sub.artwork)) {
+                        $0.resizable().scaledToFill()
+                    } placeholder: { Color.secondary.opacity(0.25) }
+                        .frame(width: 300, height: 300)
+                        .clipShape(RoundedRectangle(cornerRadius: 14))
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(sub.name).font(.title2.bold()).lineLimit(2)
                         if !sub.author.isEmpty {
                             Text(sub.author).foregroundStyle(.secondary)
                         }
+                        HStack(spacing: 24) {
+                            Button {
+                                lib.toggle(sub)
+                            } label: {
+                                Label(lib.isSubscribed(sub) ? "Suscrito ✓" : "Suscribirse",
+                                      systemImage: lib.isSubscribed(sub) ? "checkmark" : "plus")
+                            }
+                            if let first = episodes.first {
+                                Button { play(first) } label: {
+                                    Label("Último episodio", systemImage: "play.fill")
+                                }
+                            }
+                            if !loading && episodes.isEmpty {
+                                Button("Reintentar") { Task { await load() } }
+                            }
+                        }
+                        if loading { Text("Cargando episodios…").foregroundStyle(.secondary) }
+                        if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
                     }
                 }
-                if loading { Text("Cargando episodios…") }
-                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
-                if !loading && episodes.isEmpty {
-                    Button("Reintentar") { Task { await load() } }
+                .focusSection()
+                if !episodes.isEmpty {
+                    let ids = episodes.map(\.id)
+                    let all = ids.allSatisfy { selected.contains($0) }
+                    HStack(spacing: 24) {
+                        Button(all ? "Quitar toda la selección" : "Seleccionar todo (\(ids.count))") {
+                            if all { selected.removeAll() } else { selected = Set(ids) }
+                        }
+                        Button("⬇ Descargar seleccionados (\(selected.count))") {
+                            for ep in episodes where selected.contains(ep.id) {
+                                Task { await download(ep) }
+                            }
+                            selected.removeAll()
+                        }
+                        .disabled(selected.isEmpty)
+                    }
+                    .focusSection()
+                    if !selected.isEmpty {
+                        Text("Modo selección: OK marca o desmarca episodios.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
+                LazyVStack(spacing: 12) {
+                    ForEach(episodes) { ep in row(ep) }
+                }
+                .focusSection()
+                .id(refresh)
             }
-            Section("Episodios") {
-                ForEach(episodes.prefix(60)) { ep in
-                    let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
-                    let pos = UserDefaults.standard.double(forKey: "podpos:" + ep.id)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(ep.title).font(.headline)
-                        HStack(spacing: 12) {
-                            if let d = ep.date {
-                                Text(d, style: .date).foregroundStyle(.secondary)
-                            }
-                            if !ep.duration.isEmpty {
-                                Text(ep.duration).foregroundStyle(.secondary)
-                            }
-                            if heard { Text("✓ escuchado").foregroundStyle(.secondary) }
-                            else if pos > 5 {
-                                Text("▶ seguir en \(Int(pos) / 60) min")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Button(pos > 5 && !heard ? "▶ Seguir" : "▶ Escuchar") {
-                            play(ep)
-                        }
+            .padding(.horizontal, 80)
+            .padding(.vertical, 40)
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await load() }
+    }
+
+    func row(_ ep: PodcastEpisode) -> some View {
+        let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
+        let pos = UserDefaults.standard.double(forKey: "podpos:" + ep.id)
+        return Button {
+            if selected.isEmpty { play(ep) }
+            else if selected.contains(ep.id) { selected.remove(ep.id) }
+            else { selected.insert(ep.id) }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    if !selected.isEmpty {
+                        Image(systemName: selected.contains(ep.id) ? "checkmark.circle.fill" : "circle")
                     }
-                    .listRowBackground(Color.primary.opacity(0.07))
+                    Text(ep.title).font(.headline).lineLimit(1)
+                }
+                HStack(spacing: 14) {
+                    if let d = ep.date { Text(d, style: .date) }
+                    if !ep.duration.isEmpty { Text(ep.duration) }
+                    if heard { Text("✓ escuchado") }
+                    else if pos > 5 { Text("▶ seguir en \(Int(pos) / 60) min") }
+                    if let s = jobStatus[ep.id] { Text(s) }
+                }
+                .font(.caption).opacity(0.7)
+                if !ep.summary.isEmpty {
+                    Text(ep.summary).font(.caption).opacity(0.7).lineLimit(2)
                 }
             }
         }
-        .navigationTitle(sub.name)
-        .task { await load() }
+        .buttonStyle(FocusRowStyle())
+        .contextMenu {
+            Button("Descargar al disco") { Task { await download(ep) } }
+            Button(selected.contains(ep.id) ? "Desmarcar" : "Seleccionar") {
+                if selected.contains(ep.id) { selected.remove(ep.id) } else { selected.insert(ep.id) }
+            }
+            Button(heard ? "Marcar no escuchado" : "Marcar escuchado") {
+                UserDefaults.standard.set(!heard, forKey: "podheard:" + ep.id)
+                refresh += 1
+            }
+        }
     }
     func play(_ ep: PodcastEpisode) {
         guard let u = URL(string: ep.audio) else { return }
@@ -503,10 +569,40 @@ struct GlobalPodcastDetailView: View {
             episodes = eps
             status = eps.isEmpty
                 ? "Este podcast no trae episodios con audio en su feed."
-                : "\(eps.count) episodios"
+                : "\(eps.count) episodios · mantén pulsado para descargar"
+            PodcastStore.markKnown(eps.prefix(5).map { $0.id })
         } else {
             status = "No se pudo cargar el feed de este podcast."
         }
         loading = false
+    }
+    func download(_ ep: PodcastEpisode) async {
+        guard let url = URL(string: base + "/api/podcast/download") else { return }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: [
+            "url": ep.audio, "title": ep.title, "podcast": sub.name,
+            "artwork": sub.artwork])
+        guard let (data, _) = try? await URLSession.shared.data(for: req),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let jobId = obj["id"] as? String else {
+            jobStatus[ep.id] = "El descargador no responde"
+            return
+        }
+        jobStatus[ep.id] = "En cola…"
+        for _ in 0..<600 {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard let u = URL(string: base + "/api/jobs"),
+                  let (d, _) = try? await URLSession.shared.data(from: u),
+                  let jobs = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]],
+                  let j = jobs.first(where: { ($0["id"] as? String) == jobId })
+            else { continue }
+            let st = j["status"] as? String ?? ""
+            let pr = j["progress"] as? Int ?? 0
+            jobStatus[ep.id] = st == "error"
+                ? "Error: \(j["error"] as? String ?? "")" : "\(st) \(pr)%"
+            if ["hecho", "error", "ya existe"].contains(st) { break }
+        }
     }
 }

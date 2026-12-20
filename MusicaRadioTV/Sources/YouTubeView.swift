@@ -12,6 +12,24 @@ struct YTResult: Identifiable, Codable, Hashable {
     var channelId: String = ""
 }
 
+// Vídeos de YouTube vistos en la app (para descargarlos luego desde Descargas).
+enum YTWatched {
+    static let key = "ytWatched"
+    static func load() -> [YTResult] {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let v = try? JSONDecoder().decode([YTResult].self, from: d) else { return [] }
+        return v
+    }
+    static func record(id: String, title: String, channel: String) {
+        guard !id.isEmpty else { return }
+        var items = load().filter { $0.id != id }
+        items.insert(YTResult(id: id, title: title.isEmpty ? id : title, channel: channel,
+                              duration: 0,
+                              thumbnail: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg"), at: 0)
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(items.prefix(100))), forKey: key)
+    }
+}
+
 struct YTChannel: Identifiable {
     let id: String
     let name: String
@@ -162,6 +180,12 @@ struct YTPlayerView: View {
         subTask = Task { await loadCC() }
     }
     func loadCC() async {
+        await loadSidecarCC()
+        if let item = player?.currentItem {
+            await EmbeddedSubtitles.apply(to: item, lang: subLang, useEmbedded: cues.isEmpty)
+        }
+    }
+    func loadSidecarCC() async {
         if subLang == "off" { cues = []; return }
         let lang = subLang
         guard let u = URL(string: base + "/api/youtube/subtitles/" + videoId
@@ -180,13 +204,15 @@ struct YTPlayerView: View {
         }
     }
     func start() {
-        reloadCC()
+        YTWatched.record(id: videoId, title: title, channel: channel)
         let p = AVPlayer(url: url)
+        p.appliesMediaSelectionCriteriaAutomatically = false
         p.defaultRate = rate
         player = p
         ui.attach(p)
         ui.rate = rate
         p.playImmediately(atRate: rate)
+        reloadCC()
         Task {
             if let u = URL(string: base + "/api/sponsorblock/" + videoId),
                let (data, _) = try? await URLSession.shared.data(from: u),
@@ -511,7 +537,6 @@ struct YouTubeView: View {
                             Button("Marcar todos como vistos") { Task { await markSeen() } }
                         }
                     }
-                    if !focusMode { shortsRow }
                     if !watchLater.isEmpty {
                         grid("Ver después", watchLater)
                     }
@@ -525,11 +550,13 @@ struct YouTubeView: View {
                 .padding(.top, 40)
                 .padding(.bottom, 60)
             }
+            // Que nada se dibuje debajo de la barra del reproductor.
+            .clipped()
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $commentsFor) { r in
                 YTCommentsView(result: r, base: base)
             }
-            .task { await loadChannels(); await loadShorts(open: false) }
+            .task { await loadChannels() }
             .fullScreenCover(isPresented: $showShorts) {
                 ShortsPlayerView(items: shorts, index: shortsIndex, base: base,
                                  onDownload: { r in

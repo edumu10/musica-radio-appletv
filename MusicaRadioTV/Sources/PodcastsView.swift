@@ -43,6 +43,25 @@ enum PodcastStore {
     }
 }
 
+// Episodios escuchados en la app (para descargarlos desde Descargas).
+enum PodcastListened {
+    struct Item: Codable, Identifiable, Hashable {
+        var id: String; var title: String; var podcast: String
+        var audio: String; var artwork: String; var date: Double
+    }
+    static let key = "podcastListened"
+    static func load() -> [Item] {
+        guard let d = UserDefaults.standard.data(forKey: key),
+              let v = try? JSONDecoder().decode([Item].self, from: d) else { return [] }
+        return v
+    }
+    static func record(_ item: Item) {
+        var items = load().filter { $0.id != item.id }
+        items.insert(item, at: 0)
+        UserDefaults.standard.set(try? JSONEncoder().encode(Array(items.prefix(100))), forKey: key)
+    }
+}
+
 final class RSSParser: NSObject, XMLParserDelegate {
     var channelTitle = ""
     var channelImage = ""
@@ -198,145 +217,139 @@ enum Podcasts {
     }
 }
 
+// Una sola lista de suscripciones para toda la app (Podcasts, Buscar,
+// ficha del podcast). Antes cada pestaña tenía su copia y al guardar
+// una pisaba lo que había guardado la otra.
+@MainActor
+final class PodcastLibrary: ObservableObject {
+    static let shared = PodcastLibrary()
+    @Published private(set) var subs: [PodcastSub] = PodcastStore.load()
+
+    func reload() { subs = PodcastStore.load() }
+    func isSubscribed(_ sub: PodcastSub) -> Bool {
+        subs.contains { $0.feed == sub.feed }
+    }
+    func subscribe(_ sub: PodcastSub) {
+        reload()
+        guard !isSubscribed(sub) else { return }
+        subs.append(sub)
+        persist()
+    }
+    func unsubscribe(_ sub: PodcastSub) {
+        reload()
+        subs.removeAll { $0.feed == sub.feed }
+        persist()
+    }
+    func toggle(_ sub: PodcastSub) {
+        isSubscribed(sub) ? unsubscribe(sub) : subscribe(sub)
+    }
+    private func persist() {
+        PodcastStore.save(subs)
+        UserDefaults.standard.synchronize()
+        // Copia en casa al momento: sobrevive a una reinstalación.
+        Task { await SettingsBackup.uploadIfChanged() }
+    }
+}
+
+// Pestaña Podcasts: cuadrícula de carátulas (como Música), un único
+// elemento enfocable por hueco para que arriba/Menu lleven siempre a
+// la barra de pestañas.
 struct PodcastsView: View {
     @AppStorage("focusMode") var focusMode = false
     @EnvironmentObject var player: Player
-    @State var subs: [PodcastSub] = PodcastStore.load()
+    @ObservedObject var lib = PodcastLibrary.shared
     @State var query = ""
     @State var rssLink = ""
     @State var results: [PodcastSub] = []
     @State var searching = false
     @State var status = ""
-    @State var episodes: [PodcastEpisode] = []
-    @State var loadingEps = false
-    @State var epStatus = ""
     @State var fresh: [(PodcastSub, PodcastEpisode)] = []
-    @State var jobStatus: [String: String] = [:]
-    var base: String {
-        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
-        return v.isEmpty ? "http://192.168.8.165:8090" : v
-    }
+    @State var path: [PodcastSub] = []
+
+    let columns = [GridItem(.adaptive(minimum: 250, maximum: 250), spacing: 50)]
+
     var body: some View {
-        NavigationStack {
-            List {
-                if !fresh.isEmpty {
-                    Section("🆕 Episodios nuevos (\(fresh.count))") {
-                        ForEach(Array(fresh.enumerated()), id: \.offset) { _, pair in
-                            episodeRow(pair.1, sub: pair.0)
+        NavigationStack(path: $path) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 40) {
+                    if !focusMode { searchBar }
+                    if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                    if !results.isEmpty {
+                        Text("Resultados").font(.headline)
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 50) {
+                            ForEach(results) { r in card(r) }
                         }
+                        .focusSection()
                     }
-                }
-                Group {
-                    if !focusMode {
-                        Section("Buscar podcasts") {
-                            TextField("Nombre del podcast", text: $query)
-                                .onSubmit { Task { await doSearch() } }
-                            if searching { Text("Buscando…") }
-                            ForEach(results) { r in
-                                HStack(spacing: 16) {
-                                    artwork(r.artwork)
-                                    VStack(alignment: .leading) {
-                                        Text(r.name).font(.headline)
-                                        if !r.author.isEmpty {
-                                            Text(r.author).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    if subs.contains(where: { $0.feed == r.feed }) {
-                                        Text("Suscrito ✓").foregroundStyle(.secondary)
-                                    } else {
-                                        Button("Suscribirse") { subscribe(r) }
+                    if !fresh.isEmpty {
+                        Text("Episodios nuevos (\(fresh.count))").font(.headline)
+                        VStack(spacing: 12) {
+                            ForEach(Array(fresh.prefix(10).enumerated()), id: \.offset) { _, pair in
+                                Button { play(pair.1, sub: pair.0) } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(pair.1.title).font(.headline).lineLimit(1)
+                                        Text(pair.0.name).font(.caption).opacity(0.7)
                                     }
                                 }
-                                .listRowBackground(Color.primary.opacity(0.07))
+                                .buttonStyle(FocusRowStyle())
                             }
                         }
-                        Section("Suscribirse por RSS") {
-                            TextField("https://…/feed.xml", text: $rssLink)
-                                .onSubmit { Task { await subscribeRSS() } }
-                        }
+                        .focusSection()
                     }
-                    Section("Mis podcasts") {
-                        if subs.isEmpty {
-                            Text("Busca un podcast o pega su RSS para suscribirte.")
-                                .foregroundStyle(.secondary)
+                    Text("Mis podcasts").font(.headline)
+                    if lib.subs.isEmpty {
+                        Text("Busca un podcast y pulsa en él para ver episodios y suscribirte.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 50) {
+                            ForEach(lib.subs) { s in card(s) }
                         }
-                        ForEach(subs) { sub in
-                            HStack(spacing: 16) {
-                                NavigationLink {
-                                    GlobalPodcastDetailView(sub: sub)
-                                } label: {
-                                    HStack(spacing: 16) {
-                                        artwork(sub.artwork)
-                                        VStack(alignment: .leading) {
-                                            Text(sub.name).font(.headline)
-                                            if !sub.author.isEmpty {
-                                                Text(sub.author).foregroundStyle(.secondary)
-                                            }
-                                            Text("Ver episodios ›")
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                }
-                                Spacer()
-                                Button("Quitar") {
-                                    subs.removeAll { $0.feed == sub.feed }
-                                    PodcastStore.save(subs)
-                                }
-                            }
-                            .listRowBackground(Color.primary.opacity(0.07))
-                        }
+                        .focusSection()
                     }
                 }
-                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                .padding(.horizontal, 80)
+                .padding(.bottom, 60)
             }
             .tabHeader("Podcasts") { Task { fresh = await Podcasts.newEpisodes() } }
+            .navigationDestination(for: PodcastSub.self) { s in
+                GlobalPodcastDetailView(sub: s)
+            }
             .task {
-                subs = PodcastStore.load()
+                lib.reload()
                 fresh = await Podcasts.newEpisodes()
             }
         }
     }
-    @ViewBuilder func artwork(_ url: String) -> some View {
-        if let u = URL(string: url), !url.isEmpty {
-            CachedAsyncImage(url: u) { $0.resizable() } placeholder: { Color.gray }
-                .frame(width: 80, height: 80).cornerRadius(8)
-        } else {
-            Text("🎙").font(.largeTitle).frame(width: 80, height: 80)
+
+    var searchBar: some View {
+        HStack(spacing: 30) {
+            TextField("Buscar podcast", text: $query)
+                .frame(maxWidth: 700)
+                .onSubmit { Task { await doSearch() } }
+            TextField("o pega su RSS", text: $rssLink)
+                .frame(maxWidth: 600)
+                .onSubmit { Task { await subscribeRSS() } }
+            if searching { ProgressView() }
+        }
+        .focusSection()
+    }
+
+    func card(_ s: PodcastSub) -> some View {
+        let subscribed = lib.isSubscribed(s)
+        return ArtworkCard(url: URL(string: s.artwork), title: s.name,
+                           subtitle: subscribed && results.contains(s) ? "Suscrito ✓" : s.author,
+                           placeholderIcon: "mic") {
+            path.append(s)
+        }
+        .contextMenu {
+            Button(subscribed ? "Quitar suscripción" : "Suscribirse") {
+                lib.toggle(s)
+                status = subscribed ? "Quitado: \(s.name)" : "Suscrito a \(s.name)"
+            }
+            Button("Ver episodios") { path.append(s) }
         }
     }
-    @ViewBuilder func episodeRow(_ ep: PodcastEpisode, sub: PodcastSub) -> some View {
-        let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
-        let pos = UserDefaults.standard.double(forKey: "podpos:" + ep.id)
-        VStack(alignment: .leading, spacing: 6) {
-            Text(ep.title).font(.headline)
-            HStack(spacing: 12) {
-                if let d = ep.date {
-                    Text(d, style: .date).foregroundStyle(.secondary)
-                }
-                if !ep.duration.isEmpty {
-                    Text(ep.duration).foregroundStyle(.secondary)
-                }
-                if heard { Text("✓ escuchado").foregroundStyle(.secondary) }
-                else if pos > 5 {
-                    Text("▶ seguir en \(Int(pos) / 60) min").foregroundStyle(.secondary)
-                }
-            }
-            if !ep.summary.isEmpty {
-                Text(ep.summary).foregroundStyle(.secondary).lineLimit(2)
-            }
-            if let s = jobStatus[ep.id] { Text(s).foregroundStyle(.secondary) }
-            HStack {
-                Button(pos > 5 && !heard ? "▶ Seguir" : "▶ Escuchar") { play(ep, sub: sub) }
-                Button("⬇ Al disco") { Task { await download(ep, sub: sub) } }
-                Button(heard ? "Marcar no escuchado" : "Marcar escuchado") {
-                    UserDefaults.standard.set(!heard, forKey: "podheard:" + ep.id)
-                    status = heard ? "Marcado como no escuchado" : "Marcado como escuchado"
-                }
-            }
-        }
-        .listRowBackground(Color.primary.opacity(0.07))
-    }
+
     func play(_ ep: PodcastEpisode, sub: PodcastSub) {
         guard let u = URL(string: ep.audio) else { return }
         let heard = UserDefaults.standard.bool(forKey: "podheard:" + ep.id)
@@ -344,13 +357,6 @@ struct PodcastsView: View {
         player.playQueue([QueueItem(title: ep.title, subtitle: sub.name, url: u,
                                      podcastKey: ep.id, startAt: pos,
                                      artworkURL: URL(string: sub.artwork))])
-    }
-    func subscribe(_ sub: PodcastSub) {
-        if !subs.contains(where: { $0.feed == sub.feed }) {
-            subs.append(sub); PodcastStore.save(subs)
-        }
-        status = "Suscrito a \(sub.name)"
-        Task { _ = await Podcasts.newEpisodes() }
     }
     func subscribeRSS() async {
         let link = rssLink.trimmingCharacters(in: .whitespaces)
@@ -362,82 +368,17 @@ struct PodcastsView: View {
                              message: "No se pudo leer el RSS de un podcast")
             return
         }
-        subscribe(PodcastSub(name: title.isEmpty ? link : title, feed: link, artwork: image))
+        let s = PodcastSub(name: title.isEmpty ? link : title, feed: link, artwork: image)
+        lib.subscribe(s)
+        status = "Suscrito a \(s.name)"
         rssLink = ""
     }
     func doSearch() async {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return }
+        guard !q.isEmpty else { results = []; return }
         searching = true; defer { searching = false }
+        status = ""
         results = await Podcasts.search(q)
         if results.isEmpty { status = "Sin resultados" }
-    }
-    @ViewBuilder func detailView(_ sub: PodcastSub) -> some View {
-        List {
-            Section {
-                HStack(spacing: 16) {
-                    artwork(sub.artwork)
-                    VStack(alignment: .leading) {
-                        Text(sub.name).font(.headline)
-                        if !sub.author.isEmpty {
-                            Text(sub.author).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if loadingEps { Text("Cargando episodios…") }
-                if !epStatus.isEmpty { Text(epStatus).foregroundStyle(.secondary) }
-                if !loadingEps && episodes.isEmpty {
-                    Button("Reintentar") { Task { await open(sub) } }
-                }
-            }
-            Section("Episodios") {
-                ForEach(episodes.prefix(60)) { ep in episodeRow(ep, sub: sub) }
-            }
-        }
-        .navigationTitle(sub.name)
-        .task { await open(sub) }
-    }
-    func open(_ sub: PodcastSub) async {
-        loadingEps = true; episodes = []; epStatus = ""
-        if let (_, _, eps) = await Podcasts.fetchFeed(sub.feed) {
-            episodes = eps
-            epStatus = eps.isEmpty
-                ? "Este podcast no trae episodios con audio en su feed."
-                : "\(eps.count) episodios"
-            PodcastStore.markKnown(eps.prefix(5).map { $0.id })
-            fresh.removeAll { $0.0.feed == sub.feed }
-        } else {
-            epStatus = "No se pudo cargar el feed de este podcast. "
-                + "Revisa la conexión y pulsa Reintentar."
-        }
-        loadingEps = false
-    }
-    func download(_ ep: PodcastEpisode, sub: PodcastSub) async {
-        var req = URLRequest(url: URL(string: base + "/api/podcast/download")!)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "url": ep.audio, "title": ep.title, "podcast": sub.name,
-            "artwork": sub.artwork])
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let jobId = obj["id"] as? String else {
-            jobStatus[ep.id] = "El descargador no responde en \(base)"
-            return
-        }
-        jobStatus[ep.id] = "En cola…"
-        for _ in 0..<600 {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard let u = URL(string: base + "/api/jobs"),
-                  let (d, _) = try? await URLSession.shared.data(from: u),
-                  let jobs = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]],
-                  let j = jobs.first(where: { ($0["id"] as? String) == jobId })
-            else { continue }
-            let st = j["status"] as? String ?? ""
-            let pr = j["progress"] as? Int ?? 0
-            jobStatus[ep.id] = st == "error"
-                ? "Error: \(j["error"] as? String ?? "")" : "\(st) \(pr)%"
-            if ["hecho", "error", "ya existe"].contains(st) { break }
-        }
     }
 }

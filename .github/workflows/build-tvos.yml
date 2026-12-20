@@ -56,7 +56,7 @@ jobs:
         run: |
           xcodebuild -project MusicaRadioTV.xcodeproj -scheme MusicaRadioTV \
             -configuration Release -destination 'generic/platform=tvOS' \
-            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGN_IDENTITY="" build
       - name: Empaquetar IPA
         run: |

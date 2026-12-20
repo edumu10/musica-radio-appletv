@@ -373,3 +373,40 @@ struct VideoChromeView: View {
         .focusSection()
     }
 }
+
+// Subtítulos que vienen DENTRO del vídeo (pista de texto del MP4 o
+// subtítulos opcionales que tvOS activa solo si están puestos en Ajustes).
+// Antes AVPlayer los pintaba por su cuenta y «Desactivados» no los quitaba.
+// Ahora la app decide: con «Desactivados» no se muestra ninguna pista; con
+// un idioma se usa el .srt de al lado y, si no hay, la pista interna.
+@MainActor
+enum EmbeddedSubtitles {
+    // Idiomas de las pistas internas (es, en…), sin repetir.
+    static func languages(of item: AVPlayerItem) async -> [String] {
+        guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+        else { return [] }
+        var seen: [String] = []
+        for option in group.options {
+            let code = option.locale?.language.languageCode?.identifier
+                ?? option.extendedLanguageTag ?? "und"
+            if !seen.contains(code) { seen.append(code) }
+        }
+        return seen
+    }
+
+    // useEmbedded: true solo si el usuario eligió un idioma y no hay .srt.
+    static func apply(to item: AVPlayerItem, lang: String, useEmbedded: Bool) async {
+        guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+        else { return }
+        if useEmbedded && lang != "off" {
+            let match = group.options.first {
+                ($0.locale?.language.languageCode?.identifier ?? $0.extendedLanguageTag) == lang
+            }
+            if let match {
+                item.select(match, in: group)
+                return
+            }
+        }
+        item.select(nil, in: group)
+    }
+}

@@ -29,7 +29,10 @@ struct ContentView: View {
         }
         .task {
             let result = await SettingsBackup.syncOnLaunch()
-            if case .restored = result { player.reloadPreferences() }
+            if case .restored = result {
+                player.reloadPreferences()
+                PodcastLibrary.shared.reload()
+            }
             backupSynced = true
             // Subir cambios de ajustes mientras la app está abierta.
             while !Task.isCancelled {

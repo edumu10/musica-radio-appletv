@@ -338,8 +338,15 @@ def run_job(job_id, url, quality='1080', audio=False):
                     'writesubtitles': True, 'writeautomaticsub': True, 'subtitleslangs': ['es', 'en'],
                     'subtitlesformat': 'srt', 'progress_hooks': [hook], 'ignoreerrors': True,
                     'writedescription': True}
+        # Nunca más de lo que cabe dejando el margen libre (con fusión
+        # vídeo+audio se usa hasta ~2× el tamaño: de ahí el /2).
+        opts['max_filesize'] = room_left('/tmp') // 2
         with yt_dlp.YoutubeDL(opts) as y:
             i = y.extract_info(url, download=True)
+        if not i or not any(f for f in os.listdir(tmp)
+                            if f.endswith(('.mp4', '.mp3', '.mkv', '.webm', '.m4a'))):
+            raise RuntimeError('No se descargó nada (¿vídeo demasiado grande '
+                               'para el espacio libre del servicio?)')
         job['title'] = i.get('title'); job['channel'] = i.get('channel') or i.get('uploader')
         channel = sanitize(job['channel'])
         chan_url = base + urllib.parse.quote(channel) + '/' + ('' if audio else 'Season%2001/')
@@ -384,6 +391,8 @@ def run_job(job_id, url, quality='1080', audio=False):
         job.update(status='hecho', progress=100, file=f"{channel}/{stem}.{'mp3' if audio else 'mp4'}")
     except Exception as ex:
         job.update(status='error', error=str(ex)[:300])
+    finally:
+        shutil.rmtree(f'/tmp/ytdl-{job_id}', ignore_errors=True)
 
 def run_playlist(job_id, url, quality, audio):
     job = JOBS[job_id]
@@ -532,7 +541,7 @@ label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
 <button id="spgo" style="display:none">⬇ Descargar álbumes marcados</button>
 </div>
 <details class="card"><summary>Configuración Spotify</summary>
-<form id="spf">
+<form id="spf" method="post" action="javascript:void(0)">
 <p><input name="dest" placeholder="Carpeta de música SMB"></p>
 <p><input name="client_id" placeholder="Spotify Client ID (opcional)"></p>
 <p><input name="client_secret" type="password" placeholder="Spotify Client Secret (opcional, vacío = conservar)"></p>
@@ -552,7 +561,7 @@ label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
 <div id="rdchoice"></div>
 </div>
 <details class="card"><summary>Configuración Real-Debrid</summary>
-<form id="rdf">
+<form id="rdf" method="post" action="javascript:void(0)">
 <p><input name="token" type="password" placeholder="API token de Real-Debrid (vacío = conservar)"></p>
 <p class="muted">Token en real-debrid.com/apitoken</p>
 <p><input name="tmdb_key" type="password" placeholder="Clave TMDB opcional (vacío = conservar)"></p>
@@ -565,7 +574,7 @@ label{{font-size:14px;color:#cbd5e1}} .muted{{color:#94a3b8;font-size:14px}}
 <select name="simultaneas"><option>1</option><option selected>2</option><option>3</option><option>4</option></select>
 <button class="sec">Guardar Real-Debrid</button></form></details>
 <details class="card"><summary>Configuración del disco del router</summary>
-<form id="f">
+<form id="f" method="post" action="javascript:void(0)">
 <p><input name="user" placeholder="Usuario del disco" value="{c.get('user','')}"></p>
 <p><input name="password" type="password" placeholder="Contraseña del disco"></p>
 <p><input name="base" placeholder="Ruta WebDAV vídeos (vacío = detectar)" value="{c.get('base','')}"></p>
@@ -630,7 +639,7 @@ async function loadRDTorrents(){{
   $('rdmsg').textContent=j.length+' torrents';
   $('rdlist').innerHTML=j.slice(0,100).map(t=>'<div class="job"><b>'+escapeHtml(t.filename)+'</b><br><span class="muted">'
     +humanBytes(t.bytes)+' · '+(t.status==='downloaded'?'listo':escapeHtml(t.status||''))+' · '+t.links+' enlaces</span>'
-    +(t.status==='downloaded'?'<br><button class="sec" onclick="rdDownload(\''+t.id+'\')">⬇ Descargar</button>':'')
+    +(t.status==='downloaded'?'<br><button class="sec" data-id="'+escapeHtml(t.id)+'" onclick="rdDownload(this.dataset.id)">⬇ Descargar</button>':'')
     +'</div>').join('')+(j.length>100?'<p class="muted">Se muestran 100; busca para afinar.</p>':'');
 }}
 async function rdDownload(tid,movie,skip){{
@@ -669,7 +678,7 @@ document.getElementById('spsearch').onclick=async()=>{{
   const r=await fetch('/api/spotify/search?q='+encodeURIComponent(q));const j=await r.json();
   if(j.error){{$('spmsg').textContent=j.error;return;}}
   $('spmsg').textContent=j.length?'Elige el artista:':'Sin resultados';
-  $('spartists').innerHTML=j.map(a=>'<div class="job"><button class="sec" onclick="spLoadAlbums(\''+a.id+'\',\''+escapeHtml(a.name).replace(/'/g,"\\'")+'\')">'+escapeHtml(a.name)+'</button></div>').join('');
+  $('spartists').innerHTML=j.map(a=>'<div class="job"><button class="sec" data-id="'+escapeHtml(a.id)+'" data-name="'+escapeHtml(a.name)+'" onclick="spLoadAlbums(this.dataset.id,this.dataset.name)">'+escapeHtml(a.name)+'</button></div>').join('');
 }};
 async function spLoadAlbums(id,name){{
   $('spmsg').textContent='Leyendo discografía de '+name+'…';
@@ -1004,7 +1013,7 @@ def _remux_worker(key, conf, base, rel, size, final):
     try:
         cleanup_remux_cache(keep=final)
         free = shutil.disk_usage(d).free
-        if size and free < size * 2.2 + 200 * 1024**2:
+        if size and not disk_has_room(d, size * 2.2):
             raise RuntimeError(
                 f'Sin espacio en la caché del servicio para convertir este vídeo '
                 f'({free // 1024**2} MB libres, hacen falta ~{int(size * 2.2) // 1024**2} MB).')
@@ -1727,14 +1736,32 @@ def _play_status(vid):
         out['prepare_seconds'] = st['prepare_seconds']
     return out
 
+def _is_play_leftover(name):
+    # Restos de descargas a medias o fallidas (.part, .ytdl, pistas
+    # sueltas .fNNN antes de unir): nunca se reproducen.
+    base = os.path.basename(name)
+    return (base.endswith(('.part', '.ytdl', '.temp', '.webm', '.m4a'))
+            or re.search(r'\.f\d+\.', base) is not None
+            or not base.endswith('.mp4'))
+
 def _evict_play_cache(keep=None):
     try:
         files = []
         total = 0
+        now = time.time()
         for name in os.listdir(CACHE):
             fp = os.path.join(CACHE, name)
             if not os.path.isfile(fp): continue
-            sz = os.path.getsize(fp); total += sz
+            sz = os.path.getsize(fp)
+            vid = name.split('.', 1)[0]
+            busy = PLAY_STATE.get(vid, {}).get('status') == 'preparing'
+            if (_is_play_leftover(name) and not busy
+                    and now - os.path.getmtime(fp) > 3600):
+                try:
+                    os.remove(fp); continue
+                except OSError:
+                    pass
+            total += sz
             files.append((os.path.getmtime(fp), fp, sz))
         if total <= PLAY_CACHE_MAX: return
         for _, fp, sz in sorted(files):
@@ -1749,6 +1776,85 @@ def _evict_play_cache(keep=None):
     except OSError:
         pass
 
+# --- Conserje del disco ---------------------------------------------------
+# El 19-12-2026 la caché de YouTube llenó el disco de dockge (7,4 GB): solo
+# se recortaba tras una descarga correcta. Ahora, al arrancar y cada 10 min:
+#  1. cachés a su límite (YouTube PLAY_CACHE_MAX, remux REMUX_CACHE_MAX_GB);
+#  2. temporales de trabajos (/tmp/ytdl-*, pod-*, ytsub-*, rdtmp, spotdl-tmp)
+#     sin tocar en STALE_TMP_HOURS se borran (un trabajo vivo los toca);
+#  3. si quedan menos de MIN_FREE_GB libres, vacía las cachés (se regeneran).
+# Y antes de descargas grandes se comprueba que caben (disk_has_room).
+MIN_FREE_BYTES = int(float(os.environ.get('MIN_FREE_GB', '2')) * 1024**3)
+STALE_TMP_SECONDS = int(float(os.environ.get('STALE_TMP_HOURS', '12')) * 3600)
+
+def disk_free(path):
+    try: return shutil.disk_usage(path).free
+    except OSError: return 0
+
+def disk_has_room(path, need_bytes):
+    return disk_free(path) - int(need_bytes or 0) >= MIN_FREE_BYTES
+
+def room_left(path):
+    """Bytes que se pueden escribir dejando MIN_FREE_BYTES libres
+    (antes limpia cachés si hace falta). Lanza si no queda sitio."""
+    if not disk_has_room(path, 0):
+        janitor_once()
+    room = disk_free(path) - MIN_FREE_BYTES
+    if room <= 0:
+        raise RuntimeError('Disco del servicio casi lleno: descarga cancelada '
+                           'para no llenarlo (mira la caché en dockge)')
+    return room
+
+def _newest_mtime(path):
+    newest = os.path.getmtime(path)
+    if os.path.isdir(path):
+        for root, _dirs, files in os.walk(path):
+            for f in files:
+                try: newest = max(newest, os.path.getmtime(os.path.join(root, f)))
+                except OSError: pass
+    return newest
+
+def _stale_tmp_paths():
+    out = []
+    for name in os.listdir('/tmp') if os.path.isdir('/tmp') else []:
+        if name.startswith(('ytdl-', 'pod-', 'ytsub-')):
+            out.append(os.path.join('/tmp', name))
+    for d in (os.path.join(DATA, 'rdtmp'), os.path.join(DATA, 'spotdl-tmp')):
+        if os.path.isdir(d):
+            out += [os.path.join(d, n) for n in os.listdir(d)]
+    return out
+
+def janitor_once(now=None):
+    now = now or time.time()
+    _evict_play_cache()
+    try: cleanup_remux_cache()
+    except Exception: pass
+    for p in _stale_tmp_paths():
+        try:
+            if now - _newest_mtime(p) > STALE_TMP_SECONDS:
+                if os.path.isdir(p): shutil.rmtree(p, ignore_errors=True)
+                else: os.unlink(p)
+        except OSError:
+            pass
+    if disk_free(CACHE) < MIN_FREE_BYTES:
+        global PLAY_CACHE_MAX
+        saved = PLAY_CACHE_MAX
+        try:
+            PLAY_CACHE_MAX = 0
+            _evict_play_cache()
+        finally:
+            PLAY_CACHE_MAX = saved
+    if disk_free(remux_cache_dir()) < MIN_FREE_BYTES:
+        try: cleanup_remux_cache(max_bytes=0)
+        except Exception: pass
+
+def _janitor_loop():
+    while True:
+        try: janitor_once()
+        except Exception: pass
+        time.sleep(600)
+threading.Thread(target=_janitor_loop, daemon=True).start()
+
 def prepare_play(vid):
     """Prepara (descarga a caché H.264/AAC) un vídeo para streaming.
     Idempotente: si ya está listo o preparándose no duplica trabajo."""
@@ -1757,6 +1863,11 @@ def prepare_play(vid):
     st = _play_status(vid)
     if st['status'] in ('ready', 'preparing'):
         return st
+    if not disk_has_room(CACHE, 0):
+        janitor_once()
+        if not disk_has_room(CACHE, 0):
+            return {'id': vid, 'status': 'error',
+                    'error': 'Disco del servicio casi lleno: no se prepara el vídeo'}
     with PLAY_LOCK:
         st = _play_status(vid)
         if st['status'] in ('ready', 'preparing'):
@@ -1804,6 +1915,8 @@ def prepare_play(vid):
         except Exception as ex:
             PLAY_STATE[vid].update(status='error', error=str(ex)[:200],
                                    prepare_seconds=round(time.time() - started, 1))
+        finally:
+            _evict_play_cache(keep=_play_file(vid))
     threading.Thread(target=dl, daemon=True).start()
     return _play_status(vid)
 
@@ -1848,10 +1961,27 @@ def youtube_shorts():
         return jsonify(hit[1])
     query = f'{q} #shorts' if q else '#shorts'
     try:
-        with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True})) as y:
-            info = y.extract_info(f'ytsearch{limit*3}:{query}', download=False)
+        # Búsqueda con el filtro «menos de 4 minutos» de YouTube (sp=EgIYAQ==):
+        # casi todo son Shorts. Si falla, búsqueda normal ampliada.
+        entries = []
+        try:
+            url = ('https://www.youtube.com/results?search_query='
+                   + urllib.parse.quote(query) + '&sp=EgIYAQ%3D%3D')
+            with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True,
+                                            'playlistend': limit * 4})) as y:
+                entries = list((y.extract_info(url, download=False) or {})
+                               .get('entries') or [])
+        except Exception:
+            entries = []
+        if len(entries) < limit:
+            with yt_dlp.YoutubeDL(ydl_opts({'extract_flat': True})) as y:
+                info = y.extract_info(f'ytsearch{limit*5}:{query}', download=False)
+            entries += list(info.get('entries') or [])
         out = []
-        for e in info.get('entries') or []:
+        seen = set()
+        for e in entries:
+            if not e or not e.get('id') or e['id'] in seen: continue
+            seen.add(e['id'])
             if not e or not e.get('id'): continue
             dur = e.get('duration') or 0
             if dur and dur > 180: continue
@@ -1979,11 +2109,17 @@ def api_youtube_subtitles(vid):
                 'outtmpl': f'/tmp/ytsub-{vid}.%(ext)s'}
         with yt_dlp.YoutubeDL(opts) as y:
             y.extract_info(f'https://www.youtube.com/watch?v={vid}', download=True)
+        data = b''
         for cand in (f'/tmp/ytsub-{vid}.{lang}.srt', f'/tmp/ytsub-{vid}.srt'):
-            if os.path.exists(cand):
-                data = open(cand, 'rb').read()
-                if data:
-                    return Response(data, content_type='text/plain; charset=utf-8')
+            if os.path.exists(cand) and not data:
+                with open(cand, 'rb') as fh:
+                    data = fh.read()
+        for f in os.listdir('/tmp'):
+            if f.startswith(f'ytsub-{vid}.'):
+                try: os.unlink(os.path.join('/tmp', f))
+                except OSError: pass
+        if data:
+            return Response(data, content_type='text/plain; charset=utf-8')
         return jsonify({'error': 'Sin subtítulos en ' + lang}), 404
     except Exception as ex:
         return jsonify({'error': 'Sin subtítulos: ' + str(ex)[:200]}), 502
@@ -2070,8 +2206,11 @@ def run_podcast_job(job_id, url, title, podcast, artwork):
             ext = '.mp3'
         src = os.path.join(tmp, 'episodio' + ext)
         req = urllib.request.Request(url, headers={'User-Agent': 'MusicaRadioTV/1.0'})
+        room = room_left(tmp) // 2  # original + copia etiquetada
         with urllib.request.urlopen(req, timeout=300) as r:
             total = int(r.headers.get('Content-Length') or 0)
+            if total > room:
+                raise RuntimeError('El episodio no cabe en el disco del servicio')
             done = 0
             with open(src, 'wb') as f:
                 while True:
@@ -2079,6 +2218,8 @@ def run_podcast_job(job_id, url, title, podcast, artwork):
                     if not chunk:
                         break
                     f.write(chunk); done += len(chunk)
+                    if done > room:
+                        raise RuntimeError('El episodio no cabe en el disco del servicio')
                     if total:
                         job['progress'] = int(done * 100 / total)
         # Metadatos con ffmpeg (título, podcast como artista/álbum); si falla, original.
@@ -2110,6 +2251,8 @@ def run_podcast_job(job_id, url, title, podcast, artwork):
                    file=f'Musica/Podcasts/{channel}/{name}')
     except Exception as ex:
         job.update(status='error', error=str(ex)[:300])
+    finally:
+        shutil.rmtree(f'/tmp/pod-{job_id}', ignore_errors=True)
 
 @app.route('/api/podcast/download', methods=['POST'])
 def podcast_download():
@@ -2588,6 +2731,10 @@ def rd_run_job(job_id):
         if existing is not None and (job['size'] is None or existing == job['size']):
             job.update(status='ya existe', progress=100); return
         os.makedirs(RD_TMP, exist_ok=True)
+        if job.get('size') and not disk_has_room(RD_TMP, job['size']):
+            raise RDError('No cabe en el disco del servicio: '
+                          f"hacen falta {job['size'] / 1024**3:.1f} GB y deja "
+                          f'{MIN_FREE_BYTES / 1024**3:.0f} GB de margen')
         tmpdir = os.path.join(RD_TMP, job_id)
         os.makedirs(tmpdir, exist_ok=True)
         local = os.path.join(tmpdir, name)
@@ -2627,6 +2774,7 @@ def rd_run_job(job_id):
                    note=('Renombrado para Plex' + (' + ' + ' + '.join(extra) if extra else '')) if renamed else job.get('note', ''))
     except Exception as e:
         job.update(status='error', error=str(e)[:300], speed=0)
+        # El .part se guarda para reanudar; el conserje lo borra a las 12 h.
 
 def rd_public_conf(conf):
     return {'configured': bool(conf['token']), 'tmdb_configured': bool(conf['tmdb_key']),
@@ -2936,6 +3084,24 @@ def sp_search():
         used.add(m.group(1))
         out.append({'id': m.group(1), 'name': text.strip(), 'image': '', 'url': href, 'source': 'web'})
         if len(out) >= 10: break
+    # Primero los que coinciden con lo buscado (la web mezcla parecidos).
+    nq = rd_norm(q)
+    out.sort(key=lambda a: (rd_norm(a['name']) != nq,
+                            not rd_norm(a['name']).startswith(nq), nq not in rd_norm(a['name'])))
+    # Foto del artista por oEmbed (público, sin cuenta), en paralelo.
+    from concurrent.futures import ThreadPoolExecutor
+    def _thumb(a):
+        try:
+            u = 'https://open.spotify.com/oembed?url=' + urllib.parse.quote(
+                f"https://open.spotify.com/artist/{a['id']}", safe='')
+            with urllib.request.urlopen(urllib.request.Request(
+                    u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=8) as r:
+                return json.loads(r.read()).get('thumbnail_url', '')
+        except Exception:
+            return ''
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for a, img in zip(out, ex.map(_thumb, out)):
+            a['image'] = img
     return jsonify(out)
 
 @app.route('/api/spotify/artist/<aid>/albums')
@@ -3033,6 +3199,10 @@ def sp_run_job(job_id, albums):
                        note='Álbumes ya presentes: ' + ', '.join(job.get('skipped', []))); return
         total_tracks = sum(a.get('tracks') or 0 for a in todo) or len(todo)
         job['total'] = total_tracks
+        # ~40 MB por canción en el peor caso (FLAC): si no cabe, no empieza.
+        if room_left(DATA) < total_tracks * 40 * 1024**2:
+            raise RuntimeError('No cabe en el disco del servicio: descarga menos '
+                               'álbumes a la vez')
         tmp = os.path.join(DATA, 'spotdl-tmp', job_id)
         os.makedirs(tmp, exist_ok=True)
         # Cada URL como argumento separado, nunca un .txt (spotDL 4.6)
