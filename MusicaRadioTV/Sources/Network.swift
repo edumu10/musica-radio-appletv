@@ -208,6 +208,7 @@ struct HealthComponent: Identifiable {
 struct HealthReport {
     var components: [HealthComponent]
     var signingExpiresAt: Date?
+    var checkedAt: Date = Date()
 }
 
 enum HealthAPI {
@@ -216,6 +217,7 @@ enum HealthAPI {
         ("plex", "Plex"),
         ("router_disk", "Disco del router"),
         ("media_113", "Discos del Mint (Pelis, Series, Música)"),
+        ("panel_backup", "Copia del panel (fuera del Mint)"),
     ]
 
     static func fetch(plex: Plex?) async -> HealthReport {
@@ -263,6 +265,7 @@ enum HealthAPI {
     // Normaliza claves: "router-disk", "Router Disk", "disk_router" -> parecido.
     private static func slot(forKey raw: String) -> String? {
         let k = raw.lowercased().filter { $0.isLetter || $0.isNumber }
+        if k.contains("backup") || k.contains("copia") { return "panel_backup" }
         if k.contains("113") || k == "mediapc" || k.contains("mediapc") { return "media_113" }
         if k.contains("plex") { return "plex" }
         if k.contains("router") || k.contains("disco") || k == "disk"
