@@ -3,6 +3,16 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.3 — 20-12-2026
+
+- Arreglo: en Buscar, los botones Ver, Descargar y Después de YouTube
+  no hacían nada visible. Ver descargaba el vídeo entero para sondear
+  si estaba listo (en vídeos largos, minutos sin respuesta) y el
+  estado salía arriba del todo, fuera de pantalla. Ahora prepara y
+  consulta el estado como en la pestaña YouTube, cada resultado es
+  una tarjeta con miniatura, título y botones juntos, y el estado de
+  la acción se ve en la propia tarjeta. Mismo arreglo en Inicio.
+
 ## 0.8.2 — 20-12-2026
 
 - Arreglo: el botón ⏯ dejaba de pausar el vídeo al cabo de un rato
