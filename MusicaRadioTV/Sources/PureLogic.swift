@@ -534,6 +534,7 @@ enum PureLogic {
         .init(tab: "Ayuda", id: "como-se-hace", label: "¿Cómo se hace?"),
         .init(tab: "Reproductor", id: "capitulos", label: "Capítulos"),
         .init(tab: "Más", id: "abrir-pestana", label: "Más"),
+        .init(tab: "Inicio", id: "barra-reproductor", label: "Reproductor"),
     ]
     static func buttons(tab: String) -> [TabButtonSpec] {
         tabButtons.filter { $0.tab == tab }

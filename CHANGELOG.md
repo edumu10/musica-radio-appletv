@@ -18,6 +18,11 @@ es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
   se marca y sale junto al tiempo.
 - «Seguir viendo» sin fricción: al abrir la app, el último vídeo a
   medias queda enfocado en Inicio para continuar con OK.
+- Arreglo de foco prioritario: la barra de reproducción (Pausa,
+  Reproductor, Parar) va ahora en el layout bajo las pestañas, no
+  superpuesta; desde cualquier pestaña se baja a ella con el mando
+  y se vuelve arriba. Chequeo estático en CI para que no vuelva a
+  quedar inalcanzable.
 - Menos pestañas a la vista: según las estadísticas locales, las
   poco usadas se agrupan bajo «Más» (Inicio, Buscar y Ajustes nunca
   se esconden); reversible en Ajustes.

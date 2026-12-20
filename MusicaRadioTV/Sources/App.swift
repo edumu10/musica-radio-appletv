@@ -90,14 +90,26 @@ struct ContentView: View {
                                     Color.clear, Color.accentColor.opacity(0.06)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
                 .ignoresSafeArea()
-            TabView(selection: $selectedTab) {
-                ForEach(visibleTabs, id: \.self) { tab in
-                    tabContent(tab).playerBarSpace().tag(tab)
-                        .tabItem { Label(tab, systemImage: tabIcon(tab)) }
+            // La barra de reproducción va EN el layout, debajo de las
+            // pestañas, no superpuesta: superpuesta el foco del mando
+            // no bajaba hasta ella y «Reproductor» era inalcanzable.
+            // En un VStack, bajar desde cualquier pestaña llega a la
+            // barra y subir vuelve al contenido.
+            VStack(spacing: 0) {
+                TabView(selection: $selectedTab) {
+                    ForEach(visibleTabs, id: \.self) { tab in
+                        tabContent(tab).tag(tab)
+                            .tabItem { Label(tab, systemImage: tabIcon(tab)) }
+                    }
+                    if !groupedTabs.isEmpty {
+                        moreView.tag("Más")
+                            .tabItem { Label("Más", systemImage: "ellipsis.circle") }
+                    }
                 }
-                if !groupedTabs.isEmpty {
-                    moreView.playerBarSpace().tag("Más")
-                        .tabItem { Label("Más", systemImage: "ellipsis.circle") }
+                if !player.title.isEmpty {
+                    playerBar
+                        .transition(.move(edge: .bottom)
+                            .combined(with: .opacity))
                 }
             }
             // Barra compacta de altura fija encima de todo; cada pestaña
@@ -158,11 +170,7 @@ struct ContentView: View {
                 Spacer()
                 UndoBanner()
                     .padding(.bottom, player.title.isEmpty
-                             ? 48 : ContentView.playerBarHeight + 28)
-            }
-            if !player.title.isEmpty {
-                playerBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                             ? 48 : ContentView.playerBarHeight + 48)
             }
         }
         .animation(.easeInOut(duration: 0.25), value: player.title.isEmpty)
@@ -353,13 +361,11 @@ struct ContentView: View {
     }
 }
 
-// Hueco abajo del tamaño de la barra de reproducción, solo cuando suena
-// algo. Así el final de las listas y las fichas queda siempre a la vista.
+// La barra de reproducción ya ocupa su sitio en el layout (VStack en
+// ContentView), así que no hace falta reservar hueco: queda como
+// modificador vacío por compatibilidad con las pestañas que lo usan.
 struct PlayerBarSpace: ViewModifier {
-    @EnvironmentObject var player: Player
-    func body(content: Content) -> some View {
-        content.padding(.bottom, player.title.isEmpty ? 0 : ContentView.playerBarHeight + 12)
-    }
+    func body(content: Content) -> some View { content }
 }
 
 extension View {
