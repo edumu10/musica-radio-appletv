@@ -299,11 +299,17 @@ def _build_opts(t: Trabajo, dest: Path, height: int | None, whole_list: bool, su
         {"key": "FFmpegEmbedSubtitle", "already_have_subtitle": True},
     ] if subs and has_ffmpeg else []
 
+    reanudado = {"avisado": False}
     def hook(d: dict) -> None:
         if t.cancelado:
             raise DownloadCancelled()
         info = d.get("info_dict") or {}
         if d["status"] == "downloading":
+            # Si el primer aviso ya trae bytes, yt-dlp está continuando
+            # un .part anterior: se dice en el estado, no se empieza de cero.
+            if not reanudado["avisado"] and (d.get("downloaded_bytes") or 0) > 1024 * 1024:
+                reanudado["avisado"] = True
+                t.log("Reanudando la descarga donde iba (archivo parcial conservado).")
             total = d.get("total_bytes") or d.get("total_bytes_estimate")
             pct = d["downloaded_bytes"] * 100 / total if total else 0
             speed = (d.get("_speed_str") or "").strip()
@@ -344,6 +350,12 @@ def _build_opts(t: Trabajo, dest: Path, height: int | None, whole_list: bool, su
         # Con subtítulos tiene que ser True: con "only_download", si YouTube no da los
         # subtítulos (error 429) tampoco baja el vídeo.
         "ignoreerrors": True if subs else "only_download",
+        # Reanudación: conservar el .part y seguir donde iba si se corta
+        # la red o se reinicia el panel; reintentos de fragmentos y red.
+        "continuedl": True,
+        "retries": 10,
+        "fragment_retries": 10,
+        "file_access_retries": 5,
         "logger": Registro(t),
         "progress_hooks": [hook],
         "post_hooks": [lambda path: _mover_hermanos(Path(path), dest, t)],
@@ -570,6 +582,20 @@ class ColaYouTube:
                     if self.en_curso == item["id"]:
                         self.en_curso = None
                     item["resultado"] = final
+                    intentos = int(item.get("intentos") or 0)
+                    if ("cancel" not in final.lower()
+                            and not final.startswith("¡Descarga terminada")
+                            and not final.startswith("No puedo")
+                            and not final.startswith("No hay vídeos")
+                            and intentos < 3):
+                        # Se cortó (red, reinicio…): vuelve a la cola y
+                        # yt-dlp continúa el .part donde iba.
+                        item["intentos"] = intentos + 1
+                        item["estado"] = "en cola"
+                        item["resultado"] = (f"Se cortó; reanudando donde iba "
+                                             f"(intento {intentos + 2} de 4)…")
+                        self._guardar()
+                        return
                     if "cancel" in final.lower():
                         item["estado"] = "cancelado"
                     elif final.startswith("¡Descarga terminada"):

@@ -3,6 +3,23 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.9 — 20-12-2026
+
+- Descargas con reanudación: si una descarga se corta (red o reinicio
+  del panel), vuelve sola a la cola (hasta 3 reintentos) y yt-dlp
+  continúa el archivo parcial donde iba, con el estado visible
+  («Se cortó; reanudando donde iba…»).
+- Duplicados en el disco: antes de descargar, el panel avisa si el
+  vídeo ya está en el disco aunque tenga otro nombre (mismo ID o
+  título normalizado); pulsar Descargar otra vez lo baja igualmente.
+- Velocidad en YouTube verificada: 1×, 1,25×, 1,5× y 2× en el panel
+  del reproductor, recordada entre vídeos (misma que en Vídeos).
+- Temporizador de apagado visible: cuenta atrás en pantalla (también
+  sobre el vídeo) y fundido de volumen en los últimos 30 s.
+- Buscar por voz: el dictado es del sistema de tvOS en cualquier
+  campo de texto, sin permisos especiales; pista visible en Buscar y
+  YouTube (mantener pulsado el micrófono del mando dentro del campo).
+
 ## 0.8.8 — 20-12-2026
 
 - Aviso de firma: si caduca en menos de 48 h y no consta renovación

@@ -45,6 +45,8 @@ struct GlobalSearchView: View {
                     Section("Buscar en todo") {
                         TextField("Música, vídeo, radio, podcast o YouTube", text: $query)
                             .onSubmit { Task { await search() } }
+                        Text("🎤 Por voz: entra en el campo y mantén pulsado el micrófono del mando para dictar.")
+                            .font(.callout).foregroundStyle(.secondary)
                         Button(searching ? "Buscando…" : "🔍 Buscar") {
                             Task { await search() }
                         }
@@ -372,12 +374,18 @@ struct GlobalSearchView: View {
         var req = URLRequest(url: URL(string: CleanupAPI.base + "/api/download")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "id": r.id, "title": r.title, "quality": quality, "audio": false])
-        if let (data, resp) = try? await URLSession.shared.data(for: req),
-           (resp as? HTTPURLResponse)?.statusCode == 200,
-           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           obj["id"] as? String != nil {
+        var body: [String: Any] = ["id": r.id, "title": r.title,
+                                   "quality": quality, "audio": false]
+        if (ytJobStatus[r.id] ?? "").hasPrefix("Ya está en el disco") { body["force"] = true }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        var obj: [String: Any]? = nil
+        if let (data, _) = try? await URLSession.shared.data(for: req) {
+            obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        if obj?["duplicate"] as? Bool == true {
+            ytJobStatus[r.id] = "Ya está en el disco: \(obj?["existing"] as? String ?? ""). "
+                + "Pulsa Descargar otra vez para bajarlo igualmente."
+        } else if obj?["id"] as? String != nil {
             ytJobStatus[r.id] = "Descargando al disco (mira la pestaña YouTube)."
         } else {
             ytJobStatus[r.id] = "El descargador no responde en \(CleanupAPI.base)"

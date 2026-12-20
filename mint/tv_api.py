@@ -466,9 +466,10 @@ def run_job(job_id, url, quality='1080', audio=False):
     if not base:
         job.update(status='error', error=NO_DISK)
         return
+    tmp = None
     try:
         job['status'] = 'descargando'
-        tmp = f'/tmp/ytdl-{job_id}'
+        tmp = '/tmp/ytdl-' + hashlib.sha1(url.encode()).hexdigest()[:12]  # estable: el .part sobrevive al reintento
         os.makedirs(tmp, exist_ok=True)
         def hook(d):
             if d.get('status') == 'downloading' and d.get('total_bytes'):
@@ -489,6 +490,7 @@ def run_job(job_id, url, quality='1080', audio=False):
                     'merge_output_format': 'mp4', 'writethumbnail': True,
                     'writesubtitles': True, 'writeautomaticsub': True, 'subtitleslangs': ['es', 'en'],
                     'subtitlesformat': 'srt', 'progress_hooks': [hook], 'ignoreerrors': True,
+                    'continuedl': True, 'retries': 10, 'fragment_retries': 10,
                     'writedescription': True}
         # Nunca más de lo que cabe dejando el margen libre (con fusión
         # vídeo+audio se usa hasta ~2× el tamaño: de ahí el /2).
@@ -544,7 +546,10 @@ def run_job(job_id, url, quality='1080', audio=False):
     except Exception as ex:
         job.update(status='error', error=str(ex)[:300])
     finally:
-        shutil.rmtree(f'/tmp/ytdl-{job_id}', ignore_errors=True)
+        # Solo se limpia si terminó bien; si falló, el .part queda para
+        # que el reintento continúe donde iba.
+        if tmp and job.get('status') in ('hecho', 'ya existe'):
+            shutil.rmtree(tmp, ignore_errors=True)
 
 def run_playlist(job_id, url, quality, audio):
     job = JOBS[job_id]
@@ -597,12 +602,43 @@ def queue_youtube(url, quality='1080', audio=False, playlist=False, title=''):
         threading.Thread(target=target, args=(job_id, url, quality, bool(audio)), daemon=True).start()
     return job
 
+def _norm_titulo(s):
+    s = unicodedata.normalize('NFKD', s or '')
+    s = ''.join(c for c in s if not unicodedata.combining(c)).lower()
+    return re.sub(r'[^a-z0-9]+', ' ', s).strip()
+
+def find_duplicate(vid='', title='', audio=False):
+    """Busca en el disco un vídeo ya descargado aunque tenga otro nombre:
+    mismo ID de YouTube en el nombre o título normalizado contenido en el
+    nombre del archivo. Devuelve la ruta relativa o None."""
+    root = tv_dir('musica_youtube' if audio else 'videos')
+    if not os.path.isdir(root):
+        return None
+    exts = ('.mp3',) if audio else ('.mp4', '.mkv', '.webm')
+    titulo = _norm_titulo(title)
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if not name.lower().endswith(exts):
+                continue
+            if vid and vid in name:
+                return os.path.relpath(os.path.join(dirpath, name), root)
+            if len(titulo) >= 8 and titulo in _norm_titulo(os.path.splitext(name)[0]):
+                return os.path.relpath(os.path.join(dirpath, name), root)
+    return None
+
 @app.route('/api/download', methods=['POST'])
 def download():
     body = request.get_json(force=True, silent=True) or {}
     url = body.get('url') or (f"https://www.youtube.com/watch?v={body['id']}" if body.get('id') else '')
     if not url: return jsonify({'error':'falta url o id'}), 400
     is_playlist = bool(body.get('playlist')) or ('list=' in url and 'watch' not in url) or '/playlist' in url
+    if not is_playlist and not body.get('force'):
+        m = re.search(r'[?&]v=([\w-]{6,})', url) or re.search(r'youtu\.be/([\w-]{6,})', url)
+        dup = find_duplicate(body.get('id') or (m.group(1) if m else ''),
+                             body.get('title', ''), bool(body.get('audio')))
+        if dup:
+            return jsonify({'duplicate': True, 'existing': dup,
+                            'error': f'Ya está en el disco: {dup}'}), 409
     job = queue_youtube(url, body.get('quality') or '1080', bool(body.get('audio')),
                         is_playlist, body.get('title', ''))
     return jsonify({k: v for k, v in job.items() if k != 'cola_id'})

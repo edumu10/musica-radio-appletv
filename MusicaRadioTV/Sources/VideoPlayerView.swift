@@ -143,6 +143,20 @@ struct VideoPlayerView: View {
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
             savePosition(); avPlayer?.pause(); dismiss()
         }
+        .onChange(of: musicPlayer.sleepRemaining) { _, left in
+            // Fundido de volumen del vídeo en los últimos 30 s.
+            if let left, left <= 30 { avPlayer?.volume = Float(left) / 30 }
+            else { avPlayer?.volume = 1 }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let left = musicPlayer.sleepRemaining {
+                Text("💤 Se para en \(left / 60):\(String(format: "%02d", left % 60))")
+                    .font(.headline).foregroundStyle(.white)
+                    .padding(.horizontal, 22).padding(.vertical, 10)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .padding(36)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
             savePosition(); avPlayer?.pause(); dismiss()
         }

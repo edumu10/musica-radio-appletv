@@ -458,9 +458,15 @@ struct DownloadsView: View {
     func downloadYT(_ v: YTResult, audio: Bool) async {
         let quality = UserDefaults.standard.string(forKey: "ytQuality") ?? "1080"
         ytJob[v.id] = "Enviando…"
-        let (_, obj) = await api("/api/download", method: "POST",
-                                 body: ["id": v.id, "title": v.title,
-                                        "quality": quality, "audio": audio])
+        var body: [String: Any] = ["id": v.id, "title": v.title,
+                                   "quality": quality, "audio": audio]
+        if (ytJob[v.id] ?? "").hasPrefix("Ya está en el disco") { body["force"] = true }
+        let (_, obj) = await api("/api/download", method: "POST", body: body)
+        if let o = obj as? [String: Any], o["duplicate"] as? Bool == true {
+            ytJob[v.id] = "Ya está en el disco: \(o["existing"] as? String ?? ""). "
+                + "Pulsa Descargar otra vez para bajarlo igualmente."
+            return
+        }
         guard let o = obj as? [String: Any], let jobId = o["id"] as? String else {
             ytJob[v.id] = "El descargador no responde en \(base)"; return
         }

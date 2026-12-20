@@ -457,15 +457,18 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     }
     func wake() { black = false }
     func setSleep(minutes: Int?) {
-        sleepTask?.cancel(); sleepRemaining = nil
+        sleepTask?.cancel(); sleepRemaining = nil; av.volume = 1
         guard let minutes, minutes > 0 else { return }
         sleepRemaining = minutes * 60
         sleepTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard let self, let left = self.sleepRemaining else { return }
+                // Fundido de volumen en los últimos 30 s.
+                self.av.volume = left <= 30 ? Float(left) / 30 : 1
                 if left <= 1 {
                     self.sleepRemaining = nil
+                    self.av.volume = 1
                     if self.isPlaying { self.toggle() }
                     NotificationCenter.default.post(name: .sleepTimerFired, object: nil)
                     return

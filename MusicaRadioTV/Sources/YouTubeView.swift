@@ -130,6 +130,20 @@ struct YTPlayerView: View {
             if ui.panelOpen { ui.closePanel(); ytPlayerFocused = true }
             else { player?.pause(); dismiss() }
         }
+        .onChange(of: musicPlayer.sleepRemaining) { _, left in
+            // Fundido de volumen del vídeo en los últimos 30 s.
+            if let left, left <= 30 { player?.volume = Float(left) / 30 }
+            else { player?.volume = 1 }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let left = musicPlayer.sleepRemaining {
+                Text("💤 Se para en \(left / 60):\(String(format: "%02d", left % 60))")
+                    .font(.headline).foregroundStyle(.white)
+                    .padding(.horizontal, 22).padding(.vertical, 10)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .padding(36)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .stopAllVideos)) { _ in
             player?.pause(); dismiss()
         }
@@ -599,7 +613,7 @@ struct YouTubeView: View {
             if !status.isEmpty {
                 Text(status).font(.headline).foregroundStyle(.secondary)
             }
-            Text("OK reproduce · Mantén pulsado OK: descargar, audio, ver después, comentarios")
+            Text("OK reproduce · Mantén pulsado OK: descargar, audio, ver después, comentarios · 🎤 En el buscador, mantén pulsado el micrófono del mando para dictar")
                 .font(.callout).foregroundStyle(.secondary)
         }
     }
@@ -909,8 +923,20 @@ struct YouTubeView: View {
     func download(url: String?, key: String, title: String, audio: Bool = false) async {
         var body: [String: Any] = ["title": title, "quality": quality, "audio": audio]
         if let url, !url.isEmpty { body["url"] = url } else { body["id"] = key }
-        guard let obj = await api("/api/download", method: "POST", body: body) as? [String: Any],
-              let jobId = obj["id"] as? String else {
+        // Si ya avisó de duplicado, la segunda pulsación descarga igual.
+        if (jobStatus[key] ?? "").hasPrefix("Ya está en el disco") { body["force"] = true }
+        guard let obj = await api("/api/download", method: "POST", body: body) as? [String: Any] else {
+            jobStatus[key] = "El descargador no responde en \(base)"
+            status = jobStatus[key] ?? ""
+            return
+        }
+        if obj["duplicate"] as? Bool == true {
+            jobStatus[key] = "Ya está en el disco: \(obj["existing"] as? String ?? ""). "
+                + "Pulsa Descargar otra vez para bajarlo igualmente."
+            status = jobStatus[key] ?? ""
+            return
+        }
+        guard let jobId = obj["id"] as? String else {
             jobStatus[key] = "El descargador no responde en \(base)"
             status = jobStatus[key] ?? ""
             return

@@ -110,6 +110,21 @@ struct ContentView: View {
             // Barra compacta de altura fija encima de todo; cada pestaña
             // deja libre ese hueco abajo (playerBarSpace) para que la barra
             // no tape listas ni fichas.
+            if let left = player.sleepRemaining {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Text("💤 Se para en \(left / 60):\(String(format: "%02d", left % 60))")
+                            .font(.headline)
+                            .padding(.horizontal, 22).padding(.vertical, 10)
+                            .background(Color.black.opacity(0.55), in: Capsule())
+                            .foregroundStyle(.white)
+                    }
+                    Spacer()
+                }
+                .padding(36)
+                .allowsHitTesting(false)
+            }
             if !signingWarning.isEmpty || !panelDegraded.isEmpty {
                 VStack(spacing: 10) {
                     if !signingWarning.isEmpty {
