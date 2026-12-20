@@ -1736,7 +1736,44 @@ VID_RE = re.compile(r'^[A-Za-z0-9_-]{6,20}$')
 def _play_file(vid):
     return os.path.join(CACHE, vid + '.mp4')
 
+def _hls_dir(vid):
+    return os.path.join(CACHE, vid + '.hls')
+
+def _hls_playlist(vid):
+    return os.path.join(_hls_dir(vid), 'index.m3u8')
+
+def _hls_segments(vid):
+    try:
+        return sum(1 for n in os.listdir(_hls_dir(vid))
+                   if n.startswith('seg') and n.endswith('.ts'))
+    except OSError:
+        return 0
+
+def _hls_done(vid):
+    try:
+        with open(_hls_playlist(vid), encoding='utf-8', errors='ignore') as f:
+            return '#EXT-X-ENDLIST' in f.read()
+    except OSError:
+        return False
+
+# Segmentos de 4 s: con 3 ya hay ~12 s de buffer para arrancar.
+HLS_MIN_SEGMENTS = 3
+HLS_SEGMENT_SECONDS = 4
+
 def _play_status(vid):
+    segs = _hls_segments(vid)
+    if segs >= HLS_MIN_SEGMENTS or _hls_done(vid):
+        st = PLAY_STATE.get(vid, {})
+        dur = st.get('duration') or 0
+        done = _hls_done(vid)
+        prog = 100 if done else (min(99, int(segs * HLS_SEGMENT_SECONDS * 100 / dur))
+                                 if dur else 0)
+        return {'id': vid, 'status': 'ready' if done else 'streaming',
+                'progress': prog, 'cached': done, 'segments': segs,
+                'stream_url': '/api/play/' + vid + '/index.m3u8',
+                'prepare_seconds': st.get('prepare_seconds'),
+                'elapsed_seconds': round(time.time() - st['started_at'], 1)
+                if st.get('started_at') else st.get('prepare_seconds')}
     f = _play_file(vid)
     if os.path.exists(f) and os.path.getsize(f) > 100000:
         st = PLAY_STATE.get(vid, {})
@@ -1771,6 +1808,16 @@ def _evict_play_cache(keep=None):
         now = time.time()
         for name in os.listdir(CACHE):
             fp = os.path.join(CACHE, name)
+            if os.path.isdir(fp):
+                vid = name.split('.', 1)[0]
+                if PLAY_STATE.get(vid, {}).get('status') == 'preparing':
+                    continue
+                sz = sum(os.path.getsize(os.path.join(fp, n))
+                         for n in os.listdir(fp)
+                         if os.path.isfile(os.path.join(fp, n)))
+                total += sz
+                files.append((os.path.getmtime(fp), fp, sz))
+                continue
             if not os.path.isfile(fp): continue
             sz = os.path.getsize(fp)
             vid = name.split('.', 1)[0]
@@ -1787,10 +1834,12 @@ def _evict_play_cache(keep=None):
         for _, fp, sz in sorted(files):
             if total <= PLAY_CACHE_MAX: break
             if keep and os.path.abspath(fp) == os.path.abspath(keep): continue
-            vid = os.path.splitext(os.path.basename(fp))[0]
+            vid = os.path.basename(fp).split('.', 1)[0]
             if PLAY_STATE.get(vid, {}).get('status') == 'preparing': continue
             try:
-                os.remove(fp); total -= sz
+                if os.path.isdir(fp): shutil.rmtree(fp, ignore_errors=True)
+                else: os.remove(fp)
+                total -= sz
             except OSError:
                 pass
     except OSError:
@@ -1875,6 +1924,83 @@ def _janitor_loop():
         time.sleep(600)
 threading.Thread(target=_janitor_loop, daemon=True).start()
 
+
+def _extract_formats(vid):
+    """URLs directas H.264 + AAC (sin descargar) con tv_embedded."""
+    fmt = ('bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/'
+           'best[height<=1080][vcodec^=avc1]/'
+           'bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]')
+    last = None
+    for client in (['tv_embedded'], None):
+        opts = {'quiet': True, 'no_warnings': True, 'format': fmt,
+                'skip_download': True}
+        if client:
+            opts['extractor_args'] = {'youtube': {'player_client': client}}
+        try:
+            with _ydl(opts) as y:
+                info = y.extract_info(
+                    f'https://www.youtube.com/watch?v={vid}', download=False)
+            req = info.get('requested_formats') or [info]
+            urls = [r['url'] for r in req if r.get('url')]
+            if urls:
+                return info, urls, (req[0].get('http_headers')
+                                    or info.get('http_headers') or {})
+        except Exception as ex:
+            last = ex
+    raise last or RuntimeError('sin formatos H.264')
+
+def _prepare_hls(vid):
+    """HLS al vuelo: ffmpeg copia vídeo+audio a segmentos de 4 s.
+    La app arranca con los primeros segmentos sin esperar el total."""
+    info, urls, headers = _extract_formats(vid)
+    PLAY_STATE[vid]['duration'] = info.get('duration') or 0
+    d = _hls_dir(vid)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d, exist_ok=True)
+    hdr = ''.join(f'{k}: {v}\r\n' for k, v in headers.items()
+                  if k.lower() not in ('host', 'content-length'))
+    cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y']
+    for u in urls:
+        if hdr:
+            cmd += ['-headers', hdr]
+        cmd += ['-reconnect', '1', '-reconnect_streamed', '1',
+                '-reconnect_delay_max', '5', '-i', u]
+    cmd += ['-map', '0:v:0']
+    if len(urls) > 1:
+        cmd += ['-map', '1:a:0']
+    cmd += ['-c', 'copy', '-f', 'hls', '-hls_time', str(HLS_SEGMENT_SECONDS),
+            '-hls_playlist_type', 'event', '-hls_flags', 'independent_segments',
+            '-hls_segment_filename', os.path.join(d, 'seg%05d.ts'),
+            _hls_playlist(vid)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    if r.returncode != 0 or _hls_segments(vid) == 0:
+        raise RuntimeError('HLS falló: ' + (r.stderr or '')[-200:])
+
+def _prepare_mp4(vid, hook):
+    base_opts = {'quiet': True, 'no_warnings': True,
+            'outtmpl': CACHE + '/%(id)s.%(ext)s',
+            'format': 'bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/best[height<=1080][vcodec^=avc1]/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]',
+            'merge_output_format': 'mp4', 'progress_hooks': [hook],
+            'concurrent_fragment_downloads': 8}
+    last = None
+    for client in (['tv_embedded'], None):
+        opts = dict(base_opts)
+        if client:
+            opts['extractor_args'] = {'youtube': {'player_client': client}}
+        try:
+            with _ydl(opts) as y:
+                y.extract_info(f'https://www.youtube.com/watch?v={vid}',
+                               download=True)
+            last = None
+            break
+        except Exception as ex:
+            last = ex
+    if last is not None:
+        raise last
+    if not (os.path.exists(_play_file(vid))
+            and os.path.getsize(_play_file(vid)) > 100000):
+        raise RuntimeError('la preparación no dejó archivo reproducible')
+
 def prepare_play(vid):
     """Prepara (descarga a caché H.264/AAC) un vídeo para streaming.
     Idempotente: si ya está listo o preparándose no duplica trabajo."""
@@ -1905,38 +2031,22 @@ def prepare_play(vid):
     def dl():
         started = PLAY_STATE[vid]['started_at']
         try:
-            # tv_embedded extrae en ~4 s con H.264 hasta 1080p; el
-            # cliente por defecto tarda ~18 s. Si falla, reserva normal.
-            base_opts = {'quiet': True, 'no_warnings': True,
-                    'outtmpl': CACHE + '/%(id)s.%(ext)s',
-                    'format': 'bestvideo[height<=1080][vcodec^=avc1]+bestaudio[ext=m4a]/best[height<=1080][vcodec^=avc1]/bestvideo[height<=720][vcodec^=avc1]+bestaudio[ext=m4a]',
-                    'merge_output_format': 'mp4', 'progress_hooks': [hook],
-                    'concurrent_fragment_downloads': 8}
-            last = None
-            for client in (['tv_embedded'], None):
-                opts = dict(base_opts)
-                if client:
-                    opts['extractor_args'] = {'youtube': {'player_client': client}}
-                try:
-                    with _ydl(opts) as y:
-                        y.extract_info(f'https://www.youtube.com/watch?v={vid}',
-                                       download=True)
-                    last = None
-                    break
-                except Exception as ex:
-                    last = ex
-            if last is not None:
-                raise last
-            if not (os.path.exists(_play_file(vid)) and os.path.getsize(_play_file(vid)) > 100000):
-                raise RuntimeError('la preparación no dejó archivo reproducible')
+            _prepare_hls(vid)
             PLAY_STATE[vid].update(status='ready', progress=100,
                                    prepare_seconds=round(time.time() - started, 1))
-            _evict_play_cache(keep=_play_file(vid))
         except Exception as ex:
-            PLAY_STATE[vid].update(status='error', error=str(ex)[:200],
-                                   prepare_seconds=round(time.time() - started, 1))
+            # Reserva: descarga completa a MP4 como antes.
+            try:
+                _prepare_mp4(vid, hook)
+                PLAY_STATE[vid].update(
+                    status='ready', progress=100,
+                    prepare_seconds=round(time.time() - started, 1))
+            except Exception:
+                PLAY_STATE[vid].update(
+                    status='error', error=str(ex)[:200],
+                    prepare_seconds=round(time.time() - started, 1))
         finally:
-            _evict_play_cache(keep=_play_file(vid))
+            _evict_play_cache(keep=_hls_dir(vid))
     threading.Thread(target=dl, daemon=True).start()
     return _play_status(vid)
 
@@ -1975,6 +2085,28 @@ def play_status(vid):
     if not VID_RE.match(vid or ''):
         return jsonify({'error': 'id no válido'}), 400
     return jsonify(_play_status(vid))
+
+@app.route('/api/play/<vid>/index.m3u8')
+def play_playlist(vid):
+    if not VID_RE.match(vid or ''):
+        return jsonify({'error': 'id no válido'}), 400
+    f = _hls_playlist(vid)
+    if os.path.exists(f):
+        r = send_file(f, mimetype='application/vnd.apple.mpegurl',
+                      conditional=False, max_age=0)
+        r.headers['Cache-Control'] = 'no-cache'
+        return r
+    st = prepare_play(vid)
+    return jsonify(st), 202 if st['status'] != 'error' else 502
+
+@app.route('/api/play/<vid>/<seg>')
+def play_segment(vid, seg):
+    if not VID_RE.match(vid or '') or not re.match(r'^seg\d{5}\.ts$', seg):
+        return jsonify({'error': 'no válido'}), 400
+    f = os.path.join(_hls_dir(vid), seg)
+    if os.path.exists(f):
+        return send_file(f, mimetype='video/mp2t', conditional=True)
+    return jsonify({'error': 'segmento aún no listo'}), 404
 
 @app.route('/api/play/<vid>')
 def play(vid):

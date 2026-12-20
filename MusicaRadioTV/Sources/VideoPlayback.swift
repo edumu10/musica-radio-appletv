@@ -48,8 +48,12 @@ enum VideoPlayback {
                 let (data, _) = try await URLSession.shared.data(for: req)
                 if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     switch obj["status"] as? String ?? "" {
-                    case "ready":
-                        if let play = URL(string: base + "/api/play/" + id) {
+                    case "ready", "streaming":
+                        // streaming: HLS progresivo, arranca con los
+                        // primeros segmentos sin esperar la descarga entera.
+                        let path = obj["stream_url"] as? String
+                            ?? "/api/play/" + id
+                        if let play = URL(string: base + path) {
                             return .ready(play)
                         }
                         return .failed("Dirección del descargador no válida")

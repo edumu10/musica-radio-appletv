@@ -82,3 +82,20 @@ def test_lyrics_lrclib_sincronizada(client, monkeypatch):
 
 def test_lyrics_sin_titulo_400(client):
     assert client.get('/api/lyrics').status_code == 400
+
+def test_streaming_con_segmentos(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(svc, 'CACHE', str(tmp_path))
+    d = tmp_path / 'abc123XYZ.hls'; d.mkdir()
+    (d / 'index.m3u8').write_text('#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n')
+    for i in range(3):
+        (d / f'seg{i:05d}.ts').write_bytes(b'x' * 1000)
+    svc.PLAY_STATE['abc123XYZ'] = {'status': 'preparing', 'duration': 7336}
+    r = client.get('/api/play/abc123XYZ/status')
+    j = r.get_json()
+    assert j['status'] == 'streaming'
+    assert j['stream_url'] == '/api/play/abc123XYZ/index.m3u8'
+    assert client.get('/api/play/abc123XYZ/index.m3u8').status_code == 200
+    assert client.get('/api/play/abc123XYZ/seg00000.ts').status_code == 200
+    assert client.get('/api/play/abc123XYZ/seg99999.ts').status_code == 404
+    assert client.get('/api/play/abc123XYZ/..%2fsecret').status_code in (400, 404)
+    svc.PLAY_STATE.pop('abc123XYZ', None)

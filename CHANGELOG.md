@@ -3,6 +3,14 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 0.8.5 — 20-12-2026
+
+- Reproducción progresiva de YouTube: el panel genera HLS al vuelo
+  (segmentos de 4 s, copia sin recodificar) y la app arranca con los
+  primeros segmentos sin esperar a que el vídeo se descargue entero.
+  Saltos dentro de lo ya descargado; más allá, AVPlayer espera a que
+  lleguen los segmentos. Si HLS falla, reserva a la descarga MP4.
+
 ## 0.8.4 — 20-12-2026
 
 - Una sola vía de reproducción: Inicio, Buscar, YouTube y Shorts
