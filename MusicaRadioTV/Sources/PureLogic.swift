@@ -193,7 +193,7 @@ enum PureLogic {
         }
         t = t.trimmingCharacters(in: .whitespaces)
         let original = t
-        let epPattern = #"(?i)\b[ST]\d{1,2}E\d{1,3}\b"#
+        let epPattern = #"\b[STst]\d{1,2}[Ee]\d{1,3}\b"#
         func folded(_ s: String) -> String {
             s.folding(options: [.diacriticInsensitive, .caseInsensitive],
                       locale: Locale(identifier: "es_ES"))
@@ -204,7 +204,7 @@ enum PureLogic {
         }
         func isEpisodeSegment(_ s: String) -> Bool {
             let v = s.trimmingCharacters(in: CharacterSet(charactersIn: " []()"))
-            return v.range(of: #"^(?i)([ST]\d{1,2}E\d{1,3}|E\d{2,3})$"#,
+            return v.range(of: #"^([STst]\d{1,2}[Ee]\d{1,3}|[Ee]\d{2,3})$"#,
                            options: .regularExpression) != nil
         }
         // Tramos separados por " - ", " – ", " — " o " | ".
@@ -221,7 +221,7 @@ enum PureLogic {
                 of: #"\s*[-·|:–—]\s*[-·|:–—]\s*"#, with: " - ",
                 options: .regularExpression)
             v = v.trimmingCharacters(
-                in: CharacterSet(charactersIn: " -·|:–—"))
+                in: CharacterSet(charactersIn: " -·|:–—[]()"))
             while v.contains("  ") {
                 v = v.replacingOccurrences(of: "  ", with: " ")
             }
@@ -273,7 +273,7 @@ enum PureLogic {
         }
         // Por si quedara otro código de episodio suelto.
         t = t.replacingOccurrences(
-            of: #"(?i)[\(\[]?\b[ST]\d{1,2}E\d{1,3}\b[\)\]]?"#, with: "",
+            of: #"[\(\[]?\b[STst]\d{1,2}[Ee]\d{1,3}\b[\)\]]?"#, with: "",
             options: .regularExpression)
         t = tidy(t)
         return t.isEmpty ? original : t
