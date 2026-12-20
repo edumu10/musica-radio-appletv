@@ -30,10 +30,17 @@ enum PureLogic {
     }
 
     // Base del descargador: sin barra final, con http:// si falta.
+    // Descargador de casa: desde dic-2026 está en el panel del Linux Mint.
+    static let defaultServiceBase = "http://192.168.8.113:8090"
+    // Direcciones antiguas (Docker de Proxmox, ya parado): si alguien la dejó
+    // guardada en Ajustes, se usa la nueva sin tener que teclear nada.
+    static let retiredServiceBases = ["192.168.8.165:8090"]
+
     static func serviceBase(raw: String?, fallback: String) -> String {
         var v = (raw ?? "").trimmingCharacters(in: .whitespaces)
         while v.hasSuffix("/") { v.removeLast() }
         if v.isEmpty { return fallback }
+        if retiredServiceBases.contains(where: { v.hasSuffix($0) }) { return fallback }
         if !v.contains("://") { v = "http://" + v }
         return v
     }

@@ -443,8 +443,8 @@ struct GlobalPodcastDetailView: View {
     @State var refresh = 0
     @State var selected: Set<String> = []
     var base: String {
-        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
-        return v.isEmpty ? "http://192.168.8.165:8090" : v
+        PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
+                              fallback: PureLogic.defaultServiceBase)
     }
     var body: some View {
         ScrollView {

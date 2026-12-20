@@ -50,11 +50,11 @@ struct DownloadsView: View {
     @State var kind = "youtube"
     var folderText: String {
         switch kind {
-        case "pelis": return "📁 Carpeta: //192.168.8.113/Pelis"
-        case "series": return "📁 Carpeta: //192.168.8.113/Series"
-        case "spotify": return "📁 Carpeta: //192.168.8.113/Musica/<álbum>"
+        case "pelis": return "📁 Carpeta: Mint · Pelis"
+        case "series": return "📁 Carpeta: Mint · Series"
+        case "spotify": return "📁 Carpeta: Mint · Música/<artista>/<álbum>"
         case "podcast": return "📁 Carpeta: disco del router · Musica/Podcasts/<podcast>"
-        default: return "📁 Carpeta: disco del router · Videos/Youtube/<canal>/Season 01"
+        default: return "📁 Carpeta: disco del router · Videos/Youtube/<canal>"
         }
     }
     var kindJobs: [String] {
@@ -77,8 +77,8 @@ struct DownloadsView: View {
     @State var ytJob: [String: String] = [:]
 
     var base: String {
-        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
-        return v.isEmpty ? "http://192.168.8.165:8090" : v
+        PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
+                              fallback: PureLogic.defaultServiceBase)
     }
     func human(_ n: Int64) -> String {
         if n <= 0 { return "?" }

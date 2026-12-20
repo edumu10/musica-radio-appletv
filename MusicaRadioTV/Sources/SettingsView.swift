@@ -24,7 +24,7 @@ struct SettingsView: View {
     @State var iptvList = UserDefaults.standard.string(forKey: "iptvListURL") ?? ""
     @State var updateRequested = false
     @State var updateInfo = ""
-    // El descargador deja una marca y dockge se actualiza en 1-2 min
+    // El panel del Mint busca versión nueva en GitHub y se actualiza en 1-2 min
     // (mismos pasos que la automática: tests antes de instalar).
     func requestServiceUpdate() async {
         guard let u = URL(string: CleanupAPI.base + "/api/self-update") else { return }
@@ -44,7 +44,7 @@ struct SettingsView: View {
         }
         updateRequested = false
         if updateInfo.isEmpty {
-            updateInfo = "Sin respuesta de dockge: ¿está activada la actualización automática?"
+            updateInfo = "Sin respuesta del panel del Mint: ¿está encendido?"
         }
     }
     var versionText: String {
@@ -153,8 +153,8 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Section("Descargador YouTube") {
-                    TextField("http://192.168.8.165:8090", text: $ytdlBase)
+                Section("Descargador (panel del Mint)") {
+                    TextField(PureLogic.defaultServiceBase, text: $ytdlBase)
                     Button("Guardar descargador") {
                         UserDefaults.standard.set(ytdlBase, forKey: "ytdlBase")
                     }
@@ -200,8 +200,8 @@ struct SettingsView: View {
         healthLoading = false
     }
     var ytdl: String {
-        let v = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
-        return v.isEmpty ? "http://192.168.8.165:8090" : v
+        PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
+                              fallback: PureLogic.defaultServiceBase)
     }
     func gb(_ bytes: Double) -> String {
         String(format: "%.1f GB", bytes / 1_000_000_000).replacingOccurrences(of: ".", with: ",")
