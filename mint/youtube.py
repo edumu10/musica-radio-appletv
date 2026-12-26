@@ -143,6 +143,23 @@ def _es_intermedio(nombre: str) -> bool:
     return bool(_INTERMEDIOS.search(nombre))
 
 
+# El disco del router rechaza los nombres con emojis ("Invalid argument"): se quitan al copiar.
+# Los emojis están casi todos por encima de U+FFFF; acentos, eñes, «：» y «｜» se conservan.
+_EMOJIS = re.compile("[\U00010000-\U0010FFFF]")
+_RESTOS_EMOJI = re.compile("[\u200d\ufe0e\ufe0f]")  # uniones y variantes que acompañan a un emoji
+
+
+def nombre_destino(rel: Path) -> Path:
+    """La misma ruta relativa, sin emojis. Los nombres que no los llevan no se tocan."""
+    def limpiar(parte: str) -> str:
+        if not _EMOJIS.search(parte):
+            return parte
+        parte = _RESTOS_EMOJI.sub("", _EMOJIS.sub(" ", parte))
+        parte = re.sub(r"\s+", " ", parte)
+        return re.sub(r" (?=\.)", "", parte).strip() or "_"
+    return Path(*(limpiar(x) for x in rel.parts))
+
+
 BLOQUE = 4 * 1024 * 1024          # se escribe en trozos de 4 MB
 GUARDAR_CADA = 64 * 1024 * 1024   # y se obliga al disco de red a guardarlo cada 64 MB
 
@@ -240,8 +257,9 @@ def _mover_hermanos(principal: Path, dest: Path, t: Trabajo) -> None:
     base = principal.stem
     for f in sorted(principal.parent.glob("*")):
         if f.is_file() and f.name.startswith(base) and not _es_intermedio(f.name):
-            if mover_seguro(f, dest / rel_dir / f.name, t):
-                t.log(f"✔ Guardado: {dest / rel_dir / f.name}")
+            final = dest / nombre_destino(rel_dir / f.name)
+            if mover_seguro(f, final, t):
+                t.log(f"✔ Guardado: {final}")
 
 
 def recuperar_pendientes(t: Trabajo, dest: Path) -> tuple[int, int]:
@@ -257,7 +275,7 @@ def recuperar_pendientes(t: Trabajo, dest: Path) -> tuple[int, int]:
     t.log(f"Copiando al destino {len(pendientes)} archivo(s) que se quedaron en el Mint en una descarga anterior…")
     bien = mal = 0
     for raiz, f in pendientes:
-        if mover_seguro(f, dest / f.relative_to(raiz), t, intentos=2):
+        if mover_seguro(f, dest / nombre_destino(f.relative_to(raiz)), t, intentos=2):
             bien += 1
         else:
             mal += 1
@@ -331,14 +349,6 @@ def _build_opts(t: Trabajo, dest: Path, height: int | None, whole_list: bool, su
         # Nombres válidos también en Windows / Samba (el NAS se ve desde los dos sitios)
         "windowsfilenames": True,
         "writethumbnail": has_ffmpeg,
-        # Limpia emojis y s?mbolos raros de los nombres (los acentos y e?es se conservan).
-        "parse_metadata": {
-            "pre_process": [
-                ("title,playlist_title,channel,uploader", r"[^\w\s\-\.\,\(\)\[\]']", " "),
-                ("title,playlist_title,channel,uploader", r"\s+", " "),
-                ("title,playlist_title,channel,uploader", r"^\s+|\s+$", ""),
-            ],
-        },
         "postprocessors": subs_pps + [
             {"key": "FFmpegThumbnailsConvertor", "format": "jpg", "when": "before_dl"},
             {"key": "FFmpegMetadata", "add_metadata": True, "add_chapters": True},

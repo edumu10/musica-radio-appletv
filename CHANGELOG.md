@@ -3,6 +3,15 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## Panel del Mint — 26-12-2026
+
+- Vídeos con emojis en el título: el disco del router los rechazaba
+  («Invalid argument») y se quedaban en el Mint. Ahora los emojis se
+  quitan del nombre al copiar, también en los pendientes; el resto de
+  nombres no cambia. Se retira `parse_metadata` de las opciones de
+  yt-dlp: solo existe en la línea de comandos y aquí no hacía nada.
+  Solo panel: la app no cambia.
+
 ## Documentación — 20-12-2026
 
 - RESCATE.md reescrito y al día (app v1.0.8): qué se pierde y qué no
