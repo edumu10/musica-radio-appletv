@@ -88,10 +88,12 @@ def test_health_degraded_si_falla_un_componente(client, monkeypatch):
 
 
 def test_health_atvloadly_solo_lee_caducidad(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    exp = (datetime.now(timezone.utc) + timedelta(days=6)).isoformat()
     payload = {'data': [{
         'ipa_name': 'Música y Radio',
         'bundle_identifier': 'es.edumu.musicaradiotv',
-        'expiration_date': '2026-12-26T17:01:48Z',
+        'expiration_date': exp,
         'password': 'NO-DEBE-SALIR', 'account': 'secreto@example.com'}]}
 
     def fake_urlopen(url, timeout=None):
@@ -100,7 +102,7 @@ def test_health_atvloadly_solo_lee_caducidad(monkeypatch):
     monkeypatch.setattr(svc.urllib.request, 'urlopen', fake_urlopen)
     out = svc._health_atvloadly()
     assert out['ok'] is True
-    assert out['signing_expires_at'] == '2026-12-26T17:01:48Z'
+    assert out['signing_expires_at'] == exp
     assert out['days_remaining'] is not None
     assert 'NO-DEBE-SALIR' not in json.dumps(out)
     assert 'secreto@example.com' not in json.dumps(out)
