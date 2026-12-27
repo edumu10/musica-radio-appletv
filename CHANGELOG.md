@@ -3,6 +3,12 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## Panel del Mint — 27-12-2026
+
+- Ajustes › «Unidades del NAS» ya no sale vacío (error 500) cuando el disco
+  del router está sin montar: cada carpeta dice su problema y las demás se
+  siguen viendo. Descargas y copia espejo dan ese mismo aviso claro.
+
 ## 1.1.2 — 27-12-2026
 
 - TV: buscar un canal ya no deja la pantalla vacía. El buscador queda fijo

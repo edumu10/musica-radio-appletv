@@ -558,7 +558,10 @@ async function cargarInfo() {
       ? ((ap.ok ? "✔ " : "✖ ") + ap.detail) : "";
     const u = i.mantenimiento.ultima_actualizacion;
     $("#mt-ultima").textContent = u ? "Última actualización: " + u.replace("T", " ") : "Aún no se ha actualizado desde el panel.";
-  } catch (e) { aviso(e.message); }
+  } catch (e) {
+    aviso(e.message);
+    $("#info-carpetas").innerHTML = `<li><span class="mal">✖</span> No se pudieron comprobar las carpetas.<br><span class="sub">${esc(e.message)}</span></li>`;
+  }
 }
 $("#mt-recargar").addEventListener("click", cargarInfo);
 $("#mt-actualizar").addEventListener("click", () => accion("/api/mantenimiento/actualizar", {}));

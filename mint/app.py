@@ -25,7 +25,7 @@ import ajustes
 import espejo
 import historial
 import youtube
-from carpetas import nas_sin_montar
+from carpetas import problema_lectura
 from realdebrid import GestorRD, RDError
 from spotify import Spotify
 from trabajos import Trabajo
@@ -166,15 +166,9 @@ def info():
         nombre = copia.get("nombre") or "Copia"
         carpetas[f"Copia «{nombre}» · origen"] = copia.get("origen") or ""
         carpetas[f"Copia «{nombre}» · destino"] = copia.get("destino") or ""
-    estado_carpetas = []
-    for nombre, ruta in carpetas.items():
-        if not ruta:
-            estado_carpetas.append({"nombre": nombre, "ruta": "", "problema": "sin elegir"})
-            continue
-        problema = nas_sin_montar(Path(ruta))
-        if not problema and not Path(ruta).exists():
-            problema = "la carpeta no existe (se creará al usarla)"
-        estado_carpetas.append({"nombre": nombre, "ruta": ruta, "problema": problema})
+    # Una carpeta caída no puede tirar la página: cada una dice su problema.
+    estado_carpetas = [{"nombre": nombre, "ruta": ruta or "", "problema": problema_lectura(ruta)}
+                       for nombre, ruta in carpetas.items()]
     herramientas = {h: bool(shutil.which(h)) for h in ("ffmpeg", "deno", "node", "rsync", "mkvpropedit")}
     try:
         import yt_dlp.version
