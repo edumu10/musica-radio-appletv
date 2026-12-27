@@ -9,10 +9,11 @@ import copy
 import json
 import os
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-ARCHIVO = ROOT / "ajustes.json"
+ARCHIVO = ROOT / "ajustes.json"   # al lado queda ajustes.json.bak, por si este se daña
 
 # Puntos de montaje que crea instalar.sh:
 #   //192.168.8.1/disk1_part1  -> /mnt/nas/router
@@ -82,12 +83,56 @@ def _mezclar(base: dict, extra: dict) -> dict:
     return out
 
 
+def _respaldo() -> Path:
+    return ARCHIVO.with_name(ARCHIVO.name + ".bak")
+
+
+def _leer(archivo: Path) -> dict:
+    """Contenido del archivo. ValueError si está dañado (vacío, cortado o no es un objeto)."""
+    datos = json.loads(archivo.read_text(encoding="utf-8"))
+    if not isinstance(datos, dict):
+        raise ValueError("no es un objeto JSON")
+    return datos
+
+
+def _escribir(archivo: Path, datos: dict) -> None:
+    """Escritura entera o nada, también si se va la luz. Lleva claves: solo la lee el dueño."""
+    tmp = archivo.with_name(archivo.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(datos, f, indent=2, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(archivo)
+
+
+def _leer_respaldo() -> dict:
+    try:
+        return _leer(_respaldo())
+    except (OSError, ValueError):
+        return {}
+
+
+def _respaldar(datos: dict, siempre: bool = False) -> None:
+    """Deja copia de unos ajustes buenos si la que hay es más vieja (o no hay)."""
+    try:
+        bak = _respaldo()
+        if siempre or not bak.exists() or bak.stat().st_mtime_ns < ARCHIVO.stat().st_mtime_ns:
+            _escribir(bak, datos)
+    except OSError:
+        pass  # sin copia se sigue funcionando
+
+
 def cargar() -> dict:
     with _lock:
         try:
-            guardado = json.loads(ARCHIVO.read_text(encoding="utf-8"))
+            guardado = _leer(ARCHIVO)
+            _respaldar(guardado)
+        except FileNotFoundError:
+            guardado = {}  # panel recién instalado
         except (OSError, ValueError):
-            guardado = {}
+            guardado = _leer_respaldo()
         conf = _mezclar(POR_DEFECTO, guardado)
     # Versión anterior: una sola copia con "origen" y "destino" sueltos.
     espejo = conf["espejo"]
@@ -102,15 +147,22 @@ def cargar() -> dict:
 
 
 def guardar_seccion(seccion: str, valores: dict) -> dict:
-    """Actualiza solo las claves dadas de una sección y devuelve todos los ajustes."""
+    """Actualiza solo las claves dadas de una sección y devuelve todos los ajustes.
+
+    Si ajustes.json está dañado se parte de la copia .bak, y el dañado se aparta en vez
+    de pisarlo. Si no se puede leer (disco, permisos) da error y no toca nada."""
     with _lock:
         try:
-            guardado = json.loads(ARCHIVO.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            guardado = _leer(ARCHIVO)
+        except FileNotFoundError:
             guardado = {}
+        except ValueError:
+            guardado = _leer_respaldo()
+            danado = ARCHIVO.with_name(f"{ARCHIVO.name}.danado-{time.strftime('%Y%m%d-%H%M%S')}")
+            os.replace(ARCHIVO, danado)
+            print(f"ajustes.json estaba dañado: apartado en {danado.name} y "
+                  + ("recuperado de la copia." if guardado else "sin copia que recuperar."), flush=True)
         guardado.setdefault(seccion, {}).update(valores)
-        tmp = ARCHIVO.with_suffix(".tmp")
-        tmp.write_text(json.dumps(guardado, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.chmod(tmp, 0o600)  # lleva el token de Real-Debrid: solo lo lee el usuario del panel
-        tmp.replace(ARCHIVO)
+        _escribir(ARCHIVO, guardado)
+        _respaldar(guardado, siempre=True)
     return cargar()

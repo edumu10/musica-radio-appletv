@@ -265,6 +265,8 @@ con la tele en la versión anterior.
 
 - Panel 8080 y API 8090 solo atienden IPs de casa (red local,
   loopback y Tailscale): fuera de ahí, 403 (`mint/red_local.py`).
+  También se rechaza lo que lance otra página web o entrar por un
+  nombre que no sea de casa; si usas uno propio, `PANEL_HOSTS`.
   atvloadly no tiene clave: que siga solo en la red de casa.
 - No abrir puertos en el router ni publicar estos servicios por
   Cloudflare Tunnel. Emergencia puntual: `PANEL_ALLOW_REMOTE=1` en

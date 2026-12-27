@@ -152,6 +152,13 @@ enum CleanupAPI {
         var req = URLRequest(url: URL(string: base + path)!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // Borrar vídeos pide la clave del panel, si tiene una puesta.
+        let user = UserDefaults.standard.string(forKey: "panelUser") ?? ""
+        let pass = UserDefaults.standard.string(forKey: "panelPass") ?? ""
+        if !user.isEmpty || !pass.isEmpty {
+            req.setValue("Basic " + Data("\(user):\(pass)".utf8).base64EncodedString(),
+                         forHTTPHeaderField: "Authorization")
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
         guard let (data, _) = try? await URLSession.shared.data(for: req)
         else { return nil }

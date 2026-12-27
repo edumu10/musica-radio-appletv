@@ -3,6 +3,25 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.0.9 — 27-12-2026
+
+- Copia espejo: el límite de borrados ahora sí frena. Antes de copiar se
+  simula y se cuenta; si se pasa del límite no se copia ni se borra nada
+  (antes rsync borraba hasta el límite y seguía).
+- Copia espejo: nunca borra las carpetas donde guarda la app (YouTube,
+  podcasts, Real-Debrid…) aunque estén dentro del destino, también si el
+  disco no distingue `MUSICA` de `Musica`. Si el destino es una de esas
+  carpetas, la copia no se hace.
+- Panel (8080 y 8090): se rechazan las peticiones lanzadas por otras
+  páginas web. Si entras por un dominio propio, ponlo en `PANEL_HOSTS`.
+- Puerto 8090: borrar vídeos y cambiar las claves de Real-Debrid o Spotify
+  pide el usuario y la clave del panel, si los tiene. En la tele se ponen
+  en Ajustes → Descargador.
+- App: recién reinstalada y con el panel apagado, ya no sube ajustes vacíos
+  encima de la copia buena; la restaura cuando el panel responde.
+- `ajustes.json` tiene copia (`ajustes.json.bak`): si se daña se recupera
+  de ella y el dañado se aparta en vez de perderse el token y las carpetas.
+
 ## Panel del Mint — 26-12-2026
 
 - Vídeos con emojis en el título: el disco del router los rechazaba

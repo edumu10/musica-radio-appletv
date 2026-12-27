@@ -116,10 +116,19 @@ enum PureLogic {
     // - Con ajustes locales más nuevos que la copia: subir.
     // - Copia más nueva que lo local: no tocar nada (ni pisar lo local
     //   con la copia ni la copia con lo local); queda la manual.
-    enum BackupAction: Equatable { case restore, upload, none }
+    // - Sin ajustes locales y sin respuesta del panel: esperar. Puede haber
+    //   una copia buena, así que no se sube nada hasta poder mirarlo.
+    enum BackupAction: Equatable { case restore, upload, none, wait }
     static func backupAction(hasLocalSettings: Bool,
                              localUpdatedAt: Double?,
-                             remoteSavedAt: Double?) -> BackupAction {
+                             remoteSavedAt: Double?,
+                             remoteReachable: Bool = true,
+                             pendingRestore: Bool = false) -> BackupAction {
+        if !remoteReachable {
+            return hasLocalSettings && !pendingRestore ? .none : .wait
+        }
+        // Restauración pendiente: lo local es de después de reinstalar.
+        if pendingRestore, remoteSavedAt != nil { return .restore }
         if !hasLocalSettings {
             return remoteSavedAt != nil ? .restore : .none
         }

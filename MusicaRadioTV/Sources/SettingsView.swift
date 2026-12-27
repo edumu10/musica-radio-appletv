@@ -29,6 +29,8 @@ struct SettingsView: View {
     @State var server = ""
     @State var token = ""
     @State var ytdlBase = UserDefaults.standard.string(forKey: "ytdlBase") ?? ""
+    @State var panelUser = UserDefaults.standard.string(forKey: "panelUser") ?? ""
+    @State var panelPass = UserDefaults.standard.string(forKey: "panelPass") ?? ""
     @State var davBase = UserDefaults.standard.string(forKey: "davBase") ?? ""
     @State var davUser = UserDefaults.standard.string(forKey: "davUser") ?? ""
     @State var davPass = UserDefaults.standard.string(forKey: "davPass") ?? ""
@@ -260,9 +262,15 @@ struct SettingsView: View {
                 }
                 Section("Descargador (panel del Mint)") {
                     TextField(PureLogic.defaultServiceBase, text: $ytdlBase)
+                    TextField("Usuario del panel (si tiene)", text: $panelUser)
+                    SecureField("Clave del panel (si tiene)", text: $panelPass)
                     Button("Guardar descargador") {
                         UserDefaults.standard.set(ytdlBase, forKey: "ytdlBase")
+                        UserDefaults.standard.set(panelUser, forKey: "panelUser")
+                        UserDefaults.standard.set(panelPass, forKey: "panelPass")
                     }
+                    Text("El usuario y la clave solo hacen falta para borrar vídeos, si el panel tiene clave puesta.")
+                        .foregroundStyle(.secondary)
                 }
                 Section("Vídeos WebDAV (disco del router)") {
                     TextField("http://192.168.8.1:6008/disk1_part1/Videos/Youtube/", text: $davBase)

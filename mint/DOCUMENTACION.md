@@ -8,7 +8,7 @@ el PC de Windows. Las colas se guardan en disco, así que también siguen tras u
 
 Desde el 20/12/2026 el panel también atiende a la app **«Música y Radio» del Apple TV** en
 **http://192.168.8.113:8090** (antes lo hacía el Docker «ytdl» de Proxmox, hoy parado sin
-borrar, ver [sección 1b](#1b-app-del-apple-tv-puerto-8090)). La app va por la **v1.0.8**.
+borrar, ver [sección 1b](#1b-app-del-apple-tv-puerto-8090)). La app va por la **v1.0.9**.
 
 **Si se rompe este ordenador, Proxmox o hay que reinstalar la app en el Apple TV,
 la guía completa es [../RESCATE.md](../RESCATE.md)** (también viaja una copia con la
@@ -93,7 +93,10 @@ Frenos de seguridad (la copia no se hace si…):
 - el origen o el destino es una unidad que no está conectada o montada;
 - el origen está vacío (si no, vaciaría el destino);
 - el destino está vacío, o una carpeta está dentro de la otra;
-- iba a borrar más de **1000** archivos del destino (el límite se cambia en la misma pestaña).
+- iba a borrar más de **1000** archivos del destino (el límite se cambia en la misma pestaña):
+  antes de empezar se simula y se cuenta, y si se pasa no se copia ni se borra nada;
+- el destino es una carpeta donde guarda el panel (YouTube, podcasts, Real-Debrid…). Si esas
+  carpetas están *dentro* del destino, la copia se hace pero no borra nada de ellas.
 
 No se copian `Thumbs.db`, `.DS_Store`, `._.DS_Store`, `desktop.ini` ni `.Trash-*` (editable).
 
@@ -142,6 +145,8 @@ de ajustes de la app y el registro de errores de la app.
 
 - La app solo puede leer y escribir dentro de esas tres carpetas, y **solo puede borrar dentro de
   la de vídeos** (Ajustes → Limpiar vistos / duplicados, siempre con lista y confirmación).
+- Si el panel tiene usuario y clave, borrar vídeos y cambiar las claves de Real-Debrid o Spotify
+  también los pide aquí. En la tele: Ajustes → Descargador. Ver y descargar no los pide.
 - Sin contraseñas: el disco del router ya está montado en el Mint y los discos Pelis/Series son
   del propio Mint.
 - **Actualización sola desde GitHub**: cada vez que se abre la app en la tele (o con «Buscar

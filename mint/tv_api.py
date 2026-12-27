@@ -31,6 +31,20 @@ CONF = os.path.join(DATA, 'config.json')
 JOBS = {}
 LOCK = threading.Lock()
 
+# Lo que borra o cambia claves pide el usuario y la clave del panel, si están puestos.
+# El resto (ver vídeos, buscar, descargar) sigue abierto dentro de casa.
+RUTAS_CON_CLAVE = {'/api/videos/delete', '/api/rd/config', '/api/spotify/config'}
+
+@app.before_request
+def _pedir_clave():
+    if request.method != 'POST' or request.path not in RUTAS_CON_CLAVE:
+        return None
+    from red_local import clave_correcta
+    if clave_correcta(request.authorization, _ajustes()):
+        return None
+    return jsonify({'ok': False, 'error': 'Hace falta la clave del panel. En la tele: Ajustes → '
+                    'Descargador → usuario y clave.'}), 401
+
 # --- Enlace con el panel ----------------------------------------------------
 # app.py llama a conectar() con: ajustes, historial, cola_yt (ColaYouTube),
 # yt (Trabajo de YouTube), rd (GestorRD), actualizar() y ocupado().

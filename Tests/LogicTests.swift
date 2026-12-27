@@ -100,6 +100,25 @@ final class LogicTests: XCTestCase {
                                               remoteSavedAt: nil), .upload)
     }
 
+    func testBackupActionPanelSinRespuesta() {
+        // Recién reinstalada y el panel no responde: esperar, no subir.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: false, localUpdatedAt: nil,
+                                              remoteSavedAt: nil, remoteReachable: false), .wait)
+        // Sigue pendiente aunque ya se haya cambiado algún ajuste.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: true, localUpdatedAt: 300,
+                                              remoteSavedAt: nil, remoteReachable: false,
+                                              pendingRestore: true), .wait)
+        // Vuelve el panel y hay copia: restaurarla aunque lo local sea más nuevo.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: true, localUpdatedAt: 300,
+                                              remoteSavedAt: 100, pendingRestore: true), .restore)
+        // Vuelve el panel y no había copia: subir lo local.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: true, localUpdatedAt: 300,
+                                              remoteSavedAt: nil, pendingRestore: true), .upload)
+        // Uso normal con el panel apagado: no hacer nada.
+        XCTAssertEqual(PureLogic.backupAction(hasLocalSettings: true, localUpdatedAt: 300,
+                                              remoteSavedAt: nil, remoteReachable: false), .none)
+    }
+
     func testSanitizeLogMessage() {
         let dirty = "fallo token=abc123 en http://casa:8090/api/x?clave=secreta&y=1"
         let clean = PureLogic.sanitizeLogMessage(dirty)

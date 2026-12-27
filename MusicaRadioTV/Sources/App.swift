@@ -16,6 +16,7 @@ struct ContentView: View {
     @State var showQueue = false
     @State var showNowPlaying = false
     @State var backupSynced = false
+    @State var wasInBackground = false
     @State var newVersion = ""   // Release nueva esperando a que se cierre la app
     @State var selectedTab = "Inicio"
     @State var signingWarning = ""
@@ -68,6 +69,23 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background { wasInBackground = true }
+            if phase == .active, wasInBackground {
+                wasInBackground = false
+                // Al volver a la app: si al instalarla el panel no respondía,
+                // se restaura ahora la copia y se rehacen las pestañas.
+                if SettingsBackup.pendingRestore, backupSynced {
+                    Task {
+                        if case .restored = await SettingsBackup.syncOnLaunch() {
+                            backupSynced = false
+                            player.reloadPreferences()
+                            PodcastLibrary.shared.reload()
+                            try? await Task.sleep(nanoseconds: 100_000_000)
+                            backupSynced = true
+                        }
+                    }
+                }
+            }
             if phase == .background || phase == .inactive {
                 Task { await SettingsBackup.uploadIfChanged() }
                 // Al cerrarse, el panel reintenta instalar la versión

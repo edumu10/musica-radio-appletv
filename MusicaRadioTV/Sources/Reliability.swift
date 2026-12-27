@@ -143,6 +143,10 @@ enum SettingsBackup {
     static let lastUploadedKey = "settingsBackupLastUploadedAt"
     static let lastRestoredKey = "settingsBackupLastRestoredAt"
     static let hashKey = "settingsBackupHash"
+    // App recién instalada que aún no ha podido mirar si hay copia: mientras
+    // esté puesta no se sube nada solo, para no pisar una copia buena.
+    static let pendingRestoreKey = "settingsBackupPendingRestore"
+    static var pendingRestore: Bool { UserDefaults.standard.bool(forKey: pendingRestoreKey) }
 
     static var hasLocalSettings: Bool {
         (dataKeys + scalarKeys).contains {
@@ -190,16 +194,28 @@ enum SettingsBackup {
         for k in scalarKeys {
             if let v = o[k] { UserDefaults.standard.set(v, forKey: k) }
         }
+        UserDefaults.standard.removeObject(forKey: pendingRestoreKey)
+    }
+
+    // «No hay copia» (404) y «el panel no responde» no son lo mismo: con lo
+    // segundo no se sabe si hay una copia buena.
+    enum RemoteCopy { case found([String: Any]), missing, unreachable }
+
+    static func checkRemote() async -> RemoteCopy {
+        guard let u = URL(string: CleanupAPI.base + "/api/app-backup") else { return .unreachable }
+        var req = URLRequest(url: u); req.timeoutInterval = 4
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let code = (resp as? HTTPURLResponse)?.statusCode else { return .unreachable }
+        if code == 404 { return .missing }
+        guard code == 200,
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return .unreachable }
+        return .found(o)
     }
 
     static func fetchRemote() async -> [String: Any]? {
-        guard let u = URL(string: CleanupAPI.base + "/api/app-backup") else { return nil }
-        var req = URLRequest(url: u); req.timeoutInterval = 4
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        return o
+        if case .found(let o) = await checkRemote() { return o }
+        return nil
     }
 
     // Sube la copia; devuelve la fecha guardada por el servicio.
@@ -218,6 +234,7 @@ enum SettingsBackup {
         let defaults = UserDefaults.standard
         defaults.set(ts, forKey: lastUploadedKey)
         defaults.set(payloadHash(body), forKey: hashKey)
+        defaults.removeObject(forKey: pendingRestoreKey)
         if defaults.double(forKey: localUpdatedKey) < ts {
             defaults.set(ts, forKey: localUpdatedKey)
         }
@@ -231,12 +248,24 @@ enum SettingsBackup {
     // Nunca pisa ajustes más nuevos con una copia vieja (marca de tiempo).
     static func syncOnLaunch() async -> SyncResult {
         let defaults = UserDefaults.standard
-        let remote = await fetchRemote()
+        let copy = await checkRemote()
+        var remote: [String: Any]?
+        var reachable = true
+        switch copy {
+        case .found(let o): remote = o
+        case .missing: break
+        case .unreachable: reachable = false
+        }
         let remoteSavedAt = remote?["saved_at"] as? Double
         let localUpdated = defaults.object(forKey: localUpdatedKey) as? Double
         switch PureLogic.backupAction(hasLocalSettings: hasLocalSettings,
                                       localUpdatedAt: localUpdated,
-                                      remoteSavedAt: remoteSavedAt) {
+                                      remoteSavedAt: remoteSavedAt,
+                                      remoteReachable: reachable,
+                                      pendingRestore: pendingRestore) {
+        case .wait:
+            defaults.set(true, forKey: pendingRestoreKey)
+            return .none
         case .restore:
             guard let remote, let remoteSavedAt else { return .none }
             apply(remote)
@@ -253,6 +282,8 @@ enum SettingsBackup {
             if let ts = await upload() { return .uploaded(ts) }
             return .none
         case .none:
+            guard reachable else { return .none }
+            defaults.removeObject(forKey: pendingRestoreKey)
             // Primera vez con ajustes y copia al día: fijar huella.
             if defaults.string(forKey: hashKey) == nil {
                 defaults.set(payloadHash(payload()), forKey: hashKey)
@@ -264,15 +295,21 @@ enum SettingsBackup {
     // Vigilancia de cambios mientras la app está abierta: si la huella
     // cambia, marca la hora local y sube (sin pisar una copia más nueva).
     static func uploadIfChanged() async {
+        guard !pendingRestore else { return }
         let defaults = UserDefaults.standard
         let current = payloadHash(payload())
         guard defaults.string(forKey: hashKey) != current else { return }
         let now = Date().timeIntervalSince1970
         defaults.set(now, forKey: localUpdatedKey)
-        if let remote = await fetchRemote(),
-           let remoteSavedAt = remote["saved_at"] as? Double,
-           remoteSavedAt > now + 1 {
-            return  // la copia del servicio es más nueva: no pisarla
+        switch await checkRemote() {
+        case .unreachable:
+            return  // no se sabe qué copia hay: se intentará en el siguiente aviso
+        case .found(let remote):
+            if let remoteSavedAt = remote["saved_at"] as? Double, remoteSavedAt > now + 1 {
+                return  // la copia del servicio es más nueva: no pisarla
+            }
+        case .missing:
+            break
         }
         _ = await upload()
     }
