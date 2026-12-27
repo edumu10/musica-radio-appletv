@@ -614,4 +614,27 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(PureLogic.plainSummary("<p>Hola</p>"), "Hola")
         XCTAssertEqual(PureLogic.plainSummary(String(repeating: "a", count: 500)).count, 400)
     }
+
+    func testBuscarCanalesTDT() {
+        let names = ["La 1", "La 2", "La 2 Canarias", "La 2Cat", "Antena 3", "Canal 24 horas",
+                     "Télé Málaga", "TV Mediterráneo"]
+        let channels = names.map {
+            TVChannel(name: $0, group: "", logo: "", tvgId: "", streams: [])
+        }
+        func find(_ q: String) -> [String] {
+            PureLogic.filterChannels(channels, query: q).map { $0.name }
+        }
+        let la2 = ["La 2", "La 2 Canarias", "La 2Cat"]
+        for q in ["la 2", "LA 2", "la2", "  La   2 ", "la\u{00A0}2", "la 2\u{200B}"] {
+            XCTAssertEqual(find(q), la2, q)
+        }
+        XCTAssertEqual(find("antena"), ["Antena 3"])
+        XCTAssertEqual(find("tena"), ["Antena 3"])
+        XCTAssertEqual(find("tele malaga"), ["Télé Málaga"])
+        XCTAssertEqual(find("MEDITERRÁNEO"), ["TV Mediterráneo"])
+        XCTAssertEqual(find("canarias 2"), ["La 2 Canarias"])
+        XCTAssertEqual(find("zzz"), [])
+        XCTAssertEqual(find(""), names)
+        XCTAssertEqual(find("   "), names)
+    }
 }

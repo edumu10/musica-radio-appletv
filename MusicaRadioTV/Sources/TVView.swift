@@ -160,11 +160,10 @@ struct TVView: View {
                               fallback: PureLogic.defaultServiceBase)
     }
     var visible: [TVChannel] {
-        let q = VideosView.fold(query.trimmingCharacters(in: .whitespaces))
-        guard !q.isEmpty else { return channels }
-        return channels.filter { VideosView.fold($0.name).contains(q) }
+        PureLogic.filterChannels(channels, query: focusMode ? "" : query)
     }
-    var groups: [(String, [TVChannel])] {
+    var filtering: Bool { !focusMode && !PureLogic.searchWords(query).isEmpty }
+    func groups(_ visible: [TVChannel]) -> [(String, [TVChannel])] {
         var order: [String] = []
         var map: [String: [TVChannel]] = [:]
         for ch in visible {
@@ -176,26 +175,15 @@ struct TVView: View {
     }
     var body: some View {
         NavigationStack {
-            List {
+            // El buscador va fuera de la lista: dentro, al filtrar desde el
+            // teclado los resultados podían no llegar a dibujarse.
+            VStack(alignment: .leading, spacing: 16) {
                 if loading { WaitingView(label: "Cargando canales TDT…") }
                 if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
-                if !focusMode {
-                    Section("Buscar canal") {
-                        TextField("Nombre del canal", text: $query)
-                    }
-                }
-                let favs = visible.filter { favorites.contains($0.id) }
-                if !favs.isEmpty {
-                    Section("★ Favoritos") {
-                        ForEach(favs) { ch in channelRow(ch) }
-                    }
-                }
-                ForEach(groups, id: \.0) { group, list in
-                    Section(group) {
-                        ForEach(list) { ch in channelRow(ch) }
-                    }
-                }
+                if !focusMode { searchBar }
+                channelList
             }
+            .padding(.horizontal, 80)
             .tabHeader("TV TDT") { Task { await load() } }
             .task { await load() }
             .fullScreenCover(isPresented: Binding(
@@ -206,6 +194,45 @@ struct TVView: View {
                 }
             }
         }
+    }
+    var searchBar: some View {
+        let shown = visible
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 24) {
+                TextField("Buscar canal", text: $query).frame(maxWidth: 700)
+                if !query.isEmpty { Button("Borrar búsqueda") { query = "" } }
+            }
+            if filtering && !channels.isEmpty {
+                Text(shown.isEmpty ? "Sin canales para «\(query)»"
+                     : (shown.count == 1 ? "1 canal" : "\(shown.count) canales") + " para «\(query)»")
+                    .font(.headline)
+            }
+        }
+        .focusSection()
+    }
+    var channelList: some View {
+        let shown = visible
+        let favs = shown.filter { favorites.contains($0.id) }
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if !favs.isEmpty {
+                    sectionTitle("★ Favoritos")
+                    ForEach(favs) { ch in channelRow(ch) }
+                }
+                ForEach(groups(shown), id: \.0) { group, list in
+                    sectionTitle(group)
+                    ForEach(list) { ch in channelRow(ch) }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 20)
+        }
+        .focusSection()
+        // Cada búsqueda empieza con una lista nueva, arriba del todo.
+        .id(query)
+    }
+    func sectionTitle(_ t: String) -> some View {
+        Text(t).font(.headline).foregroundStyle(.secondary).padding(.top, 16)
     }
     @ViewBuilder func channelRow(_ ch: TVChannel) -> some View {
         let now = epg[ch.tvgId]?["now"] ?? ""
@@ -222,21 +249,20 @@ struct TVView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text((last ? "▶ " : "") + ch.name).font(.headline)
                     if !now.isEmpty {
-                        Text("Ahora: \(now)").foregroundStyle(.secondary).lineLimit(1)
+                        Text("Ahora: \(now)").opacity(0.7).lineLimit(1)
                     }
                     if !next.isEmpty {
-                        Text("Después: \(next)").foregroundStyle(.secondary).lineLimit(1)
+                        Text("Después: \(next)").opacity(0.7).lineLimit(1)
                     }
                 }
             }
-            Spacer()
+            .buttonStyle(FocusRowStyle())
             Button(favorites.contains(ch.id) ? "★" : "☆") {
                 if favorites.contains(ch.id) { favorites.remove(ch.id) }
                 else { favorites.insert(ch.id) }
                 IPTV.saveFavorites(favorites)
             }
         }
-        .listRowBackground(Color.primary.opacity(0.07))
     }
     func load() async {
         loading = true

@@ -3,6 +3,12 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.1.2 — 27-12-2026
+
+- TV: buscar un canal ya no deja la pantalla vacía. El buscador queda fijo
+  arriba, dice cuántos canales encuentra y, si no hay ninguno, lo avisa con
+  un botón para borrar la búsqueda. «la 2» y «la2» encuentran lo mismo.
+
 ## 1.1.1 — 27-12-2026
 
 - El aviso rojo de que el ordenador de casa no responde se quita solo a los

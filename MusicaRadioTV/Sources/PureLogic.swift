@@ -256,6 +256,33 @@ enum PureLogic {
         return channels
     }
 
+    // Palabras para comparar: minúsculas, sin tildes, y cualquier cosa que no
+    // sea letra o número (también espacios raros o invisibles) separa.
+    static func searchWords(_ text: String) -> [String] {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive],
+                     locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+    }
+    // Canales que responden a la búsqueda, en su orden. «la 2» y «la2»
+    // encuentran lo mismo. Si el texto seguido no aparece, valen los que
+    // tengan todas las palabras en cualquier orden. Vacía: todos.
+    static func filterChannels(_ channels: [TVChannel], query: String) -> [TVChannel] {
+        let wanted = searchWords(query)
+        guard !wanted.isEmpty else { return channels }
+        let phrase = wanted.joined(separator: " "), compact = wanted.joined()
+        let direct = channels.filter { channel in
+            let words = searchWords(channel.name)
+            return words.joined(separator: " ").contains(phrase)
+                || words.indices.contains { words[$0...].joined().hasPrefix(compact) }
+        }
+        if !direct.isEmpty { return direct }
+        return channels.filter { channel in
+            let words = searchWords(channel.name)
+            return wanted.allSatisfy { w in words.contains { $0.hasPrefix(w) } }
+        }
+    }
+
     // Copia automática de ajustes: qué hacer al arrancar.
     // - Sin ajustes locales (reinstalación): restaurar si hay copia.
     // - Con ajustes locales más nuevos que la copia: subir.
