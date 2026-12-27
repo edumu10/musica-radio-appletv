@@ -139,6 +139,7 @@ enum SettingsBackup {
                              "scrubSensitivity", "groupTabs"]
     static let stringArrayKeys = ["knownVideoIDs", "iptvFavorites", "podcastKnown"]
 
+    static let progressKey = "progress"
     static let localUpdatedKey = "settingsBackupLocalUpdatedAt"
     static let lastUploadedKey = "settingsBackupLastUploadedAt"
     static let lastRestoredKey = "settingsBackupLastRestoredAt"
@@ -167,6 +168,19 @@ enum SettingsBackup {
         for k in scalarKeys {
             if let v = UserDefaults.standard.object(forKey: k) { payload[k] = v }
         }
+        // El historial antiguo guardó direcciones de Plex con su token.
+        if let history = payload["historyItems"] as? [[String: Any]] {
+            payload["historyItems"] = history.map { item -> [String: Any] in
+                var clean = item
+                if let url = item["url"] as? String {
+                    clean["url"] = PureLogic.withoutPlexToken(url)
+                }
+                return clean
+            }
+        }
+        // Por dónde iba cada vídeo y podcast, y lo ya visto o escuchado.
+        let progress = PureLogic.progressPayload(UserDefaults.standard.dictionaryRepresentation())
+        if !progress.isEmpty { payload[progressKey] = progress }
         return payload
     }
 
@@ -193,6 +207,12 @@ enum SettingsBackup {
         }
         for k in scalarKeys {
             if let v = o[k] { UserDefaults.standard.set(v, forKey: k) }
+        }
+        let progress = PureLogic.progressToRestore(
+            o[progressKey], local: UserDefaults.standard.dictionaryRepresentation())
+        for key in progress.marks { UserDefaults.standard.set(true, forKey: key) }
+        for (key, seconds) in progress.positions {
+            UserDefaults.standard.set(seconds, forKey: key)
         }
         UserDefaults.standard.removeObject(forKey: pendingRestoreKey)
     }
@@ -343,6 +363,10 @@ enum AppCache {
               let wrapper = try? JSONDecoder().decode(Wrapper<T>.self, from: data)
         else { return nil }
         return (wrapper.value, wrapper.savedAt)
+    }
+    static func remove(key: String) {
+        guard let dir else { return }
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(key + ".json"))
     }
     static func staleNote(savedAt: Double) -> String {
         let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short

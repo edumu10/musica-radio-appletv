@@ -19,7 +19,128 @@ struct TVChannel: Identifiable, Hashable, Codable {
     var streams: [String]
 }
 
+// Cola de audio guardada para «Seguir con…» al reabrir la app. Las
+// direcciones de Plex van sin servidor ni token: se ponen los de ahora.
+struct SavedQueue: Codable, Equatable {
+    struct Item: Codable, Equatable {
+        var title: String
+        var subtitle: String
+        var url: String
+        var fromPlex: Bool
+        var ratingKey: String?
+        var durationMs: Int
+        var podcastKey: String?
+        var artwork: String?
+        var artist: String
+        var album: String
+        var key: String { ratingKey ?? podcastKey ?? url }
+    }
+    var items: [Item]
+    var index: Int
+}
+
+// Por qué no se pudo leer Plex: no es lo mismo que una biblioteca vacía.
+enum PlexFailure: Error, Equatable {
+    case unreachable
+    case unauthorized
+    case http(Int)
+    case badReply
+
+    static func from(status: Int) -> PlexFailure? {
+        switch status {
+        case 200..<300: return nil
+        case 401, 403: return .unauthorized
+        default: return .http(status)
+        }
+    }
+    var message: String {
+        switch self {
+        case .unreachable:
+            return "Plex no responde. Comprueba que el servidor está encendido."
+        case .unauthorized:
+            return "Plex ya no acepta esta conexión. Vuelve a enlazarlo."
+        case .http(let code):
+            return "Plex ha dado un error (\(code)). Inténtalo otra vez."
+        case .badReply:
+            return "Plex ha contestado algo que no se entiende. Inténtalo otra vez."
+        }
+    }
+}
+
 enum PureLogic {
+    // MARK: Progreso en la copia de ajustes
+
+    // Marca (visto / escuchado) que corresponde a cada posición guardada.
+    static let progressKinds = [(position: "pos:", mark: "watched:"),
+                                (position: "podpos:", mark: "podheard:")]
+
+    // Va como lista {id, v} y no como diccionario: la copia diaria del panel
+    // vacía las claves que parecen secretos («…la clave del éxito.mp4»).
+    static func progressPayload(_ values: [String: Any]) -> [[String: Any]] {
+        values.keys.sorted().compactMap { key in
+            guard let number = values[key] as? NSNumber else { return nil }
+            if progressKinds.contains(where: { key.hasPrefix($0.mark) }) {
+                return number.boolValue ? ["id": key, "v": 1] : nil
+            }
+            guard progressKinds.contains(where: { key.hasPrefix($0.position) }),
+                  number.doubleValue > 5 else { return nil }
+            return ["id": key, "v": Int(number.doubleValue)]
+        }
+    }
+
+    // Qué poner al restaurar. Lo que ya hay en la tele es más reciente que
+    // la copia: no se pisa, ni se reabre algo que aquí ya está visto.
+    static func progressToRestore(_ raw: Any?, local: [String: Any])
+        -> (marks: [String], positions: [String: Double]) {
+        var marks: [String] = []
+        var positions: [String: Double] = [:]
+        for entry in (raw as? [[String: Any]]) ?? [] {
+            guard let key = entry["id"] as? String, local[key] == nil,
+                  let value = (entry["v"] as? NSNumber)?.doubleValue else { continue }
+            if progressKinds.contains(where: { key.hasPrefix($0.mark) }) {
+                if value > 0 { marks.append(key) }
+            } else if let kind = progressKinds.first(where: { key.hasPrefix($0.position) }) {
+                let mark = kind.mark + String(key.dropFirst(kind.position.count))
+                if value > 5, (local[mark] as? NSNumber)?.boolValue != true {
+                    positions[key] = value
+                }
+            }
+        }
+        return (marks, positions)
+    }
+
+    // MARK: Cola guardada
+
+    static func withoutPlexToken(_ url: String) -> String {
+        guard let mark = url.firstIndex(of: "?") else { return url }
+        let query = url[url.index(after: mark)...].split(separator: "&")
+            .filter { !$0.lowercased().hasPrefix("x-plex-token=") }
+        return String(url[..<mark]) + (query.isEmpty ? "" : "?" + query.joined(separator: "&"))
+    }
+    // «http://servidor:32400/a?X-Plex-Token=…» -> «/a»; nil si no es de Plex.
+    static func plexRelative(_ url: String, server: String) -> String? {
+        guard !server.isEmpty, url.hasPrefix(server + "/") else { return nil }
+        return withoutPlexToken(String(url.dropFirst(server.count)))
+    }
+    static func plexAbsolute(_ path: String, server: String, token: String) -> String {
+        server + path + (path.contains("?") ? "&" : "?") + "X-Plex-Token=" + token
+    }
+    // Parte de la cola que se guarda (la biblioteca entera no hace falta).
+    static func queueWindow(count: Int, index: Int, limit: Int = 500) -> Range<Int> {
+        let lower = max(0, min(index - 50, count - limit))
+        return lower..<min(count, lower + limit)
+    }
+    // Por dónde seguir. La posición se guarda más a menudo que la cola, así
+    // que manda la canción a la que pertenece, no el índice.
+    static func queueStart(keys: [String], index: Int, positionKey: String?,
+                           seconds: Double) -> (index: Int, seconds: Double) {
+        let safe = min(max(0, index), max(0, keys.count - 1))
+        guard let positionKey else { return (safe, 0) }
+        if keys.indices.contains(safe), keys[safe] == positionKey { return (safe, seconds) }
+        if let found = keys.firstIndex(of: positionKey) { return (found, seconds) }
+        return (safe, 0)
+    }
+
     // Búsqueda sin tildes ni mayúsculas (Vídeos, TV, Descargas).
     static func fold(_ text: String) -> String {
         text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)

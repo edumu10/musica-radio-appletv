@@ -523,4 +523,74 @@ final class LogicTests: XCTestCase {
         XCTAssertTrue(PureLogic.groupedTabs(
             all: all, counts: ["Vídeos": 3], enabled: true).grouped.isEmpty)
     }
+
+    // MARK: 1.1.0
+
+    func testProgresoIdaYVuelta() throws {
+        let local: [String: Any] = [
+            "pos:Canal/La clave del éxito.mp4": 754.6, "watched:b.mp4": true,
+            "watched:c.mp4": false, "podpos:https://x/ep1": 90.0, "podheard:ep2": true,
+            "pos:corto.mp4": 3.0, "position": 99.0, "ytQuality": "1080"]
+        let payload = PureLogic.progressPayload(local)
+        XCTAssertEqual(payload.compactMap { $0["id"] as? String },
+                       ["podheard:ep2", "podpos:https://x/ep1",
+                        "pos:Canal/La clave del éxito.mp4", "watched:b.mp4"])
+        // Pasa por JSON, como en la copia de verdad.
+        let json = try JSONSerialization.jsonObject(
+            with: JSONSerialization.data(withJSONObject: payload))
+        let back = PureLogic.progressToRestore(json, local: [:])
+        XCTAssertEqual(back.marks, ["podheard:ep2", "watched:b.mp4"])
+        XCTAssertEqual(back.positions, ["podpos:https://x/ep1": 90,
+                                        "pos:Canal/La clave del éxito.mp4": 754])
+    }
+
+    func testProgresoNoPisaLoDeLaTele() {
+        let copy: [[String: Any]] = [["id": "pos:a", "v": 100], ["id": "pos:b", "v": 100],
+                                     ["id": "watched:c", "v": 1], ["id": "ytdlBase", "v": 7],
+                                     ["id": "pos:d", "v": ""]]
+        let r = PureLogic.progressToRestore(
+            copy, local: ["pos:a": 300.0, "watched:b": true, "watched:c": false])
+        XCTAssertTrue(r.marks.isEmpty)
+        XCTAssertTrue(r.positions.isEmpty)
+        // Copias antiguas, sin progreso.
+        XCTAssertTrue(PureLogic.progressToRestore(nil, local: [:]).marks.isEmpty)
+    }
+
+    func testDireccionesDePlexSinToken() {
+        let server = "http://10.0.0.5:32400"
+        let url = server + "/library/parts/1/f.flac?X-Plex-Token=ficticio"
+        XCTAssertEqual(PureLogic.plexRelative(url, server: server), "/library/parts/1/f.flac")
+        XCTAssertNil(PureLogic.plexRelative("https://podcast/ep.mp3", server: server))
+        XCTAssertNil(PureLogic.plexRelative(url, server: ""))
+        XCTAssertEqual(PureLogic.withoutPlexToken("http://a/b?x=1&X-Plex-Token=t&y=2"), "http://a/b?x=1&y=2")
+        XCTAssertEqual(PureLogic.withoutPlexToken("http://a/b"), "http://a/b")
+        // Al recuperar la cola valen el servidor y el token de ahora.
+        XCTAssertEqual(PureLogic.plexAbsolute("/a", server: "http://nuevo", token: "t2"),
+                       "http://nuevo/a?X-Plex-Token=t2")
+        XCTAssertEqual(PureLogic.plexAbsolute("/a?x=1", server: "http://nuevo", token: "t2"),
+                       "http://nuevo/a?x=1&X-Plex-Token=t2")
+    }
+
+    func testColaGuardada() {
+        XCTAssertEqual(PureLogic.queueWindow(count: 10, index: 3), 0..<10)
+        XCTAssertEqual(PureLogic.queueWindow(count: 2000, index: 0), 0..<500)
+        XCTAssertEqual(PureLogic.queueWindow(count: 2000, index: 1000), 950..<1450)
+        XCTAssertEqual(PureLogic.queueWindow(count: 2000, index: 1999), 1500..<2000)
+        func start(_ index: Int, _ key: String?) -> [Double] {
+            let r = PureLogic.queueStart(keys: ["a", "b", "a"], index: index,
+                                         positionKey: key, seconds: 42)
+            return [Double(r.index), r.seconds]
+        }
+        XCTAssertEqual(start(2, "a"), [2, 42])   // repetida: la del índice
+        XCTAssertEqual(start(0, "b"), [1, 42])   // la posición es más reciente
+        XCTAssertEqual(start(1, "z"), [1, 0])
+        XCTAssertEqual(start(9, nil), [2, 0])
+    }
+
+    func testFallosDePlex() {
+        XCTAssertNil(PlexFailure.from(status: 200))
+        XCTAssertEqual(PlexFailure.from(status: 401), .unauthorized)
+        XCTAssertEqual(PlexFailure.from(status: 503), .http(503))
+        XCTAssertTrue(PlexFailure.unreachable.message.contains("no responde"))
+    }
 }

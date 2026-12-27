@@ -245,7 +245,7 @@ struct SettingsView: View {
                         Text("Restaurada automáticamente: " + Self.dateText(ts))
                             .foregroundStyle(.secondary)
                     }
-                    Text("La copia se sube sola al abrir y al cambiar ajustes, y se restaura sola tras reinstalar. Guarda favoritas, ver después, historial y ajustes. No incluye contraseñas ni el token de Plex.")
+                    Text("La copia se sube sola al abrir y al cambiar ajustes, y se restaura sola tras reinstalar. Guarda favoritas, ver después, historial, por dónde ibas en cada vídeo y podcast, y ajustes. No incluye contraseñas ni el token de Plex.")
                         .foregroundStyle(.secondary)
                 }
                 Section("Temporizador de apagado") {

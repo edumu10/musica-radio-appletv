@@ -69,7 +69,10 @@ struct ContentView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { wasInBackground = true }
+            if phase == .background {
+                wasInBackground = true
+                player.saveQueueNow()
+            }
             if phase == .active, wasInBackground {
                 wasInBackground = false
                 // Al volver a la app: si al instalarla el panel no respondía,

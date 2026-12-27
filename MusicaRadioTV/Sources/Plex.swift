@@ -78,12 +78,28 @@ final class Plex: ObservableObject {
         }
         status = "Cuenta enlazada, pero no veo el servidor"
     }
-    func get(_ path: String) async -> [PlexItem] {
+    // Olvida la conexión para volver a la pantalla del código.
+    func unlink() {
+        token = ""; pinCode = ""; status = ""
+        UserDefaults.standard.removeObject(forKey: "plexToken")
+    }
+    // Lanza PlexFailure si Plex no contesta bien: una lista vacía significa
+    // que de verdad no hay nada.
+    func fetch(_ path: String) async throws -> [PlexItem] {
         guard connected, let url = URL(string: serverURL + path) else { return [] }
         var req = URLRequest(url: url); headers(&req)
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let mc = root["MediaContainer"] as? [String: Any] else { return [] }
+        req.timeoutInterval = 20
+        let reply: (Data, URLResponse)
+        do {
+            reply = try await URLSession.shared.data(for: req)
+        } catch {
+            if Task.isCancelled { throw CancellationError() }  // se cambió de pantalla
+            throw PlexFailure.unreachable
+        }
+        if let code = (reply.1 as? HTTPURLResponse)?.statusCode,
+           let failure = PlexFailure.from(status: code) { throw failure }
+        guard let root = try? JSONSerialization.jsonObject(with: reply.0) as? [String: Any],
+              let mc = root["MediaContainer"] as? [String: Any] else { throw PlexFailure.badReply }
         var rows = (mc["Metadata"] as? [[String: Any]]) ?? (mc["Directory"] as? [[String: Any]]) ?? []
         // /hubs/search devuelve Hub con Metadata dentro.
         if rows.isEmpty, let hubs = mc["Hub"] as? [[String: Any]] {
@@ -104,15 +120,15 @@ final class Plex: ObservableObject {
                 index: (r["index"] as? Int) ?? 0)
         }
     }
-    func sections() async -> [PlexItem] {
-        await get("/library/sections").filter { $0.type == "artist" }
+    func sections() async throws -> [PlexItem] {
+        try await fetch("/library/sections").filter { $0.type == "artist" }
     }
-    func search(_ query: String) async -> [PlexItem] {
+    func search(_ query: String) async throws -> [PlexItem] {
         // «Simon & Garfunkel», «AC/DC»: & / + ? # deben ir codificados.
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "&+=?#/")
         let q = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
-        let items = await get("/hubs/search?query=\(q)&limit=50")
+        let items = try await fetch("/hubs/search?query=\(q)&limit=50")
         return items.filter { ["artist", "album", "track", "playlist"].contains($0.type) }
     }
     func timeline(ratingKey: String, state: String, timeMs: Int, durationMs: Int) {

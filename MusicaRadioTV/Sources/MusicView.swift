@@ -67,6 +67,26 @@ struct ArtworkCard: View {
     }
 }
 
+// Plex no ha contestado: se dice por qué y se puede reintentar.
+struct PlexFailureView: View {
+    let failure: PlexFailure
+    let retry: () -> Void
+    @EnvironmentObject var plex: Plex
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Label(failure.message, systemImage: "exclamationmark.triangle")
+                .font(.headline)
+            HStack(spacing: 20) {
+                Button("Reintentar") { retry() }
+                if failure == .unauthorized {
+                    Button("Volver a enlazar") { plex.unlink() }
+                }
+            }
+        }
+        .focusSection()
+    }
+}
+
 // Navegación de la pestaña Música por valores (atrás con Menu).
 enum MusicRoute: Hashable {
     case artist(PlexItem)
@@ -87,6 +107,7 @@ struct PlexView: View {
     @State var searchTitle = ""
     @State var navPath = NavigationPath()
     @State var sectionID: String?
+    @State var failure: PlexFailure?
     var filter: Filter { Filter(rawValue: filterRaw) ?? .recent }
     let columns = [GridItem(.adaptive(minimum: 250, maximum: 260), spacing: 48)]
 
@@ -128,6 +149,10 @@ struct PlexView: View {
                 if loading && items.isEmpty {
                     WaitingView(label: "Cargando tu música…")
                         .foregroundStyle(.secondary)
+                } else if let failure {
+                    PlexFailureView(failure: failure) {
+                        Task { if searchTitle.isEmpty { await load() } else { await doSearch() } }
+                    }
                 } else if items.isEmpty {
                     Text(searchTitle.isEmpty ? "No hay nada aquí todavía." : "Sin resultados.")
                         .foregroundStyle(.secondary)
@@ -219,7 +244,11 @@ struct PlexView: View {
     func playContainer(_ item: PlexItem, shuffle: Bool, mode: PlayMode) async {
         let path = item.type == "playlist" ? "/playlists/\(item.id)/items"
                                            : "/library/metadata/\(item.id)/children"
-        var tracks = await plex.get(path).filter { $0.partKey != nil }
+        failure = nil
+        var tracks: [PlexItem]
+        do {
+            tracks = try await plex.fetch(path).filter { $0.partKey != nil }
+        } catch { failure = error as? PlexFailure; return }
         if shuffle { tracks.shuffle() }
         let queue = tracks.compactMap { plex.queueItem($0, fallbackSubtitle: item.title) }
         switch mode {
@@ -229,49 +258,63 @@ struct PlexView: View {
         }
     }
 
-    func section() async -> String? {
+    func section() async throws -> String? {
         if let sectionID { return sectionID }
-        let id = await plex.sections().first?.id
+        let id = try await plex.sections().first?.id
         sectionID = id
         return id
     }
 
     func load() async {
-        guard plex.connected else { return }
-        loading = true
+        // Al volver a enlazar puede ser otro servidor, con otra biblioteca.
+        guard plex.connected else { sectionID = nil; return }
+        loading = true; failure = nil
         defer { loading = false }
-        guard let s = await section() else { items = []; return }
-        switch filter {
-        case .recent:
-            items = await plex.get("/library/sections/\(s)/recentlyAdded?type=9"
-                + "&X-Plex-Container-Start=0&X-Plex-Container-Size=60")
-        case .albums:
-            items = await plex.get("/library/sections/\(s)/all?type=9&sort=titleSort")
-        case .artists:
-            items = await plex.get("/library/sections/\(s)/all?type=8&sort=titleSort")
-        case .playlists:
-            items = await plex.get("/playlists?playlistType=audio")
-        }
+        do {
+            guard let s = try await section() else { items = []; return }
+            switch filter {
+            case .recent:
+                items = try await plex.fetch("/library/sections/\(s)/recentlyAdded?type=9"
+                    + "&X-Plex-Container-Start=0&X-Plex-Container-Size=60")
+            case .albums:
+                items = try await plex.fetch("/library/sections/\(s)/all?type=9&sort=titleSort")
+            case .artists:
+                items = try await plex.fetch("/library/sections/\(s)/all?type=8&sort=titleSort")
+            case .playlists:
+                items = try await plex.fetch("/playlists?playlistType=audio")
+            }
+        } catch let error as PlexFailure {
+            items = []; failure = error
+        } catch {}  // cancelada al cambiar de pantalla
     }
 
     func doSearch() async {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return }
-        loading = true
+        loading = true; failure = nil
         defer { loading = false }
-        let found = await plex.search(q)
+        searchTitle = "Resultados: \(q)"
+        let found: [PlexItem]
+        do {
+            found = try await plex.search(q)
+        } catch let error as PlexFailure {
+            items = []; failure = error; return
+        } catch { return }
         // Primero artistas, luego álbumes y listas, luego canciones.
         let order = ["artist": 0, "album": 1, "playlist": 2, "track": 3]
         items = found.sorted { (order[$0.type] ?? 9) < (order[$1.type] ?? 9) }
-        searchTitle = "Resultados: \(q)"
     }
 
     // Mezcla aleatoria de toda la biblioteca: el servidor elige 100 al azar
     // (Container-Size; «limit» lo ignora Plex en /all y bajaba todo).
     func shuffleAll() async {
-        guard let s = await section() else { return }
-        let tracks = await plex.get("/library/sections/\(s)/all?type=10&sort=random"
-            + "&X-Plex-Container-Start=0&X-Plex-Container-Size=100")
+        failure = nil
+        let tracks: [PlexItem]
+        do {
+            guard let s = try await section() else { return }
+            tracks = try await plex.fetch("/library/sections/\(s)/all?type=10&sort=random"
+                + "&X-Plex-Container-Start=0&X-Plex-Container-Size=100")
+        } catch { failure = error as? PlexFailure; return }
         let queue = tracks.compactMap { plex.queueItem($0, fallbackSubtitle: "Aleatorio") }
         if !queue.isEmpty { player.playQueue(queue) }
     }
@@ -284,6 +327,7 @@ struct ArtistView: View {
     @EnvironmentObject var player: Player
     @State var albums: [PlexItem] = []
     @State var loading = true
+    @State var failure: PlexFailure?
     let columns = [GridItem(.adaptive(minimum: 250, maximum: 260), spacing: 48)]
     var body: some View {
         ScrollView {
@@ -319,6 +363,8 @@ struct ArtistView: View {
                 if loading {
                     WaitingView(label: "Cargando álbumes…")
                         .foregroundStyle(.secondary)
+                } else if let failure {
+                    PlexFailureView(failure: failure) { Task { await load() } }
                 }
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 50) {
                     ForEach(albums) { album in
@@ -350,15 +396,23 @@ struct ArtistView: View {
             .padding(.horizontal, 80).padding(.vertical, 50)
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task {
-            albums = await plex.get("/library/metadata/\(artist.id)/children")
+        .task { await load() }
+    }
+    func load() async {
+        loading = true; failure = nil
+        defer { loading = false }
+        do {
+            albums = try await plex.fetch("/library/metadata/\(artist.id)/children")
                 .sorted { $0.year > $1.year }
-            loading = false
-        }
+        } catch { failure = error as? PlexFailure }
     }
     func playAll(shuffle: Bool) async {
-        var tracks = await plex.get("/library/metadata/\(artist.id)/allLeaves")
-            .filter { $0.partKey != nil }
+        failure = nil
+        var tracks: [PlexItem]
+        do {
+            tracks = try await plex.fetch("/library/metadata/\(artist.id)/allLeaves")
+                .filter { $0.partKey != nil }
+        } catch { failure = error as? PlexFailure; return }
         if shuffle { tracks.shuffle() }
         let queue = tracks.compactMap { plex.queueItem($0, fallbackSubtitle: artist.title) }
         if !queue.isEmpty { player.playQueue(queue) }
@@ -372,6 +426,7 @@ struct AlbumTracksView: View {
     @EnvironmentObject var player: Player
     @State var tracks: [PlexItem] = []
     @State var loading = true
+    @State var failure: PlexFailure?
     @FocusState var firstFocused: Bool
     var body: some View {
         HStack(alignment: .top, spacing: 60) {
@@ -426,8 +481,10 @@ struct AlbumTracksView: View {
                                 Button("Añadir a la cola") { enqueue(track, next: false) }
                             }
                     }
-                    if tracks.isEmpty && !loading {
-                        Text("Este álbum no tiene canciones o no se pudo cargar.")
+                    if let failure {
+                        PlexFailureView(failure: failure) { Task { await load() } }
+                    } else if tracks.isEmpty && !loading {
+                        Text("Aquí no hay canciones.")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -439,13 +496,16 @@ struct AlbumTracksView: View {
         .padding(.horizontal, 80)
         .padding(.top, 50)
         .toolbar(.hidden, for: .navigationBar)
-        .task {
-            tracks = album.type == "playlist"
-                ? await plex.get("/playlists/\(album.id)/items")
-                : await plex.get("/library/metadata/\(album.id)/children")
-            loading = false
+        .task { await load() }
+    }
+    func load() async {
+        loading = true; failure = nil
+        defer { loading = false }
+        do {
+            tracks = try await plex.fetch(album.type == "playlist"
+                ? "/playlists/\(album.id)/items" : "/library/metadata/\(album.id)/children")
             firstFocused = true
-        }
+        } catch { failure = error as? PlexFailure }
     }
     @ViewBuilder func trackRow(_ i: Int, _ track: PlexItem) -> some View {
         let isCurrent = player.currentRatingKey == track.id

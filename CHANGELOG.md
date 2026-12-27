@@ -3,6 +3,18 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.1.0 — 27-12-2026
+
+- La copia de ajustes guarda también por dónde ibas en cada vídeo y podcast
+  y lo ya visto o escuchado: reinstalar la app ya no lo pierde.
+- Inicio › «Lo de siempre»: «Seguir en…» recupera la última cola de música
+  o podcasts, en la misma canción y segundo. Poner la radio no la borra;
+  pararla o terminarla, sí.
+- Si Plex no responde se dice, con botón de reintentar, en vez de parecer
+  una biblioteca vacía. Si ha caducado el enlace, botón para rehacerlo.
+- La copia de ajustes ya no lleva el token de Plex: iba dentro de las
+  direcciones del historial de canciones.
+
 ## 1.0.9 — 27-12-2026
 
 - Copia espejo: el límite de borrados ahora sí frena. Antes de copiar se

@@ -52,6 +52,7 @@ struct HomeView: View {
     }
     var isEmpty: Bool {
         homeSections.isEmpty && quickRadio == nil && quickVideo == nil
+            && !player.canResumeQueue
     }
 
     var body: some View {
@@ -134,7 +135,7 @@ struct HomeView: View {
         return latestVideos.first
     }
     @ViewBuilder var quickRow: some View {
-        if quickRadio != nil || quickVideo != nil {
+        if quickRadio != nil || quickVideo != nil || player.canResumeQueue {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Lo de siempre").font(.title.bold())
                 HStack(spacing: 32) {
@@ -150,6 +151,21 @@ struct HomeView: View {
                         }
                         .buttonStyle(.card)
                         .focused($focusedCard, equals: "quick-radio")
+                    }
+                    if player.canResumeQueue, let start = player.savedStart {
+                        Button {
+                            Task { ytStatus = await player.resumeSavedQueue() ?? "" }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(start.item.podcastKey == nil ? "🎵" : "🎙").font(.system(size: 54))
+                                Text(start.item.title).font(.title3.bold()).lineLimit(2)
+                                Text("▶ Seguir en " + PureLogic.clock(start.seconds))
+                                    .font(.headline).foregroundStyle(.secondary)
+                            }
+                            .frame(width: 400, height: 220, alignment: .topLeading)
+                        }
+                        .buttonStyle(.card)
+                        .focused($focusedCard, equals: "quick-music")
                     }
                     if let e = quickVideo {
                         Button {

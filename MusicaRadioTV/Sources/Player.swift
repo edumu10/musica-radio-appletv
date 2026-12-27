@@ -53,6 +53,13 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     // Precarga del siguiente de la cola: su AVPlayerItem se prepara
     // mientras suena el actual para que el cambio sea casi instantáneo.
     private var preloaded: (url: URL, item: AVPlayerItem)?
+    // Última cola de música o podcasts, para «Seguir con…» al reabrir la
+    // app. La radio no la pisa; pararla o terminarla la borra.
+    @Published private(set) var savedQueue: SavedQueue?
+    private var queueSaveTask: Task<Void, Never>?
+    private var queueFinished = false
+    private static let savedQueueKey = "audioQueue"
+    private static let savedPositionKey = "audioQueuePosition"
     var plex: Plex?
 
     override init() {
@@ -67,6 +74,101 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
             }
         }
         setupRemoteCommands()
+        savedQueue = AppCache.load(SavedQueue.self, key: Self.savedQueueKey)?.value
+    }
+
+    // MARK: - Cola guardada
+
+    // Se puede ofrecer: hay cola guardada y no hay otra puesta (salvo radio).
+    var canResumeQueue: Bool { savedStart != nil && (queueItems.isEmpty || isRadio) }
+    var savedStart: (item: SavedQueue.Item, index: Int, seconds: Double)? {
+        guard let savedQueue, !savedQueue.items.isEmpty else { return nil }
+        let position = UserDefaults.standard.dictionary(forKey: Self.savedPositionKey)
+        let start = PureLogic.queueStart(
+            keys: savedQueue.items.map { $0.key }, index: savedQueue.index,
+            positionKey: position?["key"] as? String,
+            seconds: (position?["seconds"] as? NSNumber)?.doubleValue ?? 0)
+        return (savedQueue.items[start.index], start.index, start.seconds)
+    }
+    // Devuelve un mensaje si no se puede seguir (Plex apagado, sin enlazar).
+    func resumeSavedQueue() async -> String? {
+        guard let saved = savedQueue, let start = savedStart else { return nil }
+        if saved.items.contains(where: { $0.fromPlex }) {
+            guard let plex, plex.connected else { return "Enlaza Plex en la pestaña Música para seguir." }
+            let health = await plex.healthCheck()
+            guard health.ok else { return PlexFailure.unreachable.message }
+        }
+        let items = saved.items.compactMap { queueItem(from: $0) }
+        guard items.count == saved.items.count else { return "No se pudo recuperar la cola." }
+        // Sin playQueue: volvería a barajar lo que quedaba por sonar.
+        queue = items
+        index = start.index
+        originalOrder = items.map { $0.id }
+        consecutiveFailures = 0
+        playCurrent(resumeAt: start.seconds)
+        return nil
+    }
+    private func queueItem(from saved: SavedQueue.Item) -> QueueItem? {
+        func address(_ text: String) -> URL? {
+            guard saved.fromPlex, text.hasPrefix("/") else { return URL(string: text) }
+            guard let plex else { return nil }
+            return URL(string: PureLogic.plexAbsolute(text, server: plex.serverURL, token: plex.token))
+        }
+        guard let url = address(saved.url) else { return nil }
+        return QueueItem(title: saved.title, subtitle: saved.subtitle, url: url,
+                         ratingKey: saved.ratingKey, durationMs: saved.durationMs,
+                         podcastKey: saved.podcastKey,
+                         artworkURL: saved.artwork.flatMap { address($0) },
+                         artist: saved.artist, album: saved.album)
+    }
+    // Agrupa cambios seguidos: un solo guardado al segundo de parar.
+    private func scheduleQueueSave() {
+        queueSaveTask?.cancel()
+        queueSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveQueue()
+        }
+    }
+    private func saveQueue() {
+        guard !queue.isEmpty, !isRadio, !queueFinished, let plex else { return }
+        let window = PureLogic.queueWindow(count: queue.count, index: index)
+        let server = plex.serverURL
+        let items = queue[window].map { item -> SavedQueue.Item in
+            let url = item.url.absoluteString
+            let relative = PureLogic.plexRelative(url, server: server)
+            let artwork = item.artworkURL?.absoluteString
+            return SavedQueue.Item(
+                title: item.title, subtitle: item.subtitle, url: relative ?? url,
+                fromPlex: relative != nil, ratingKey: item.ratingKey,
+                durationMs: item.durationMs, podcastKey: item.podcastKey,
+                artwork: artwork.map { PureLogic.plexRelative($0, server: server) ?? $0 },
+                artist: item.artist, album: item.album)
+        }
+        let saved = SavedQueue(items: items, index: index - window.lowerBound)
+        guard saved != savedQueue else { return }
+        savedQueue = saved
+        AppCache.save(saved, key: Self.savedQueueKey)
+    }
+    private func saveQueuePosition(_ seconds: Double) {
+        // Con pistas fallando (Plex caído) se conserva la última que sonó.
+        guard let item = queue[safe: index], !item.isRadio, !queueFinished,
+              consecutiveFailures == 0 else { return }
+        let key = item.ratingKey ?? item.podcastKey ?? item.url.absoluteString
+        let position: [String: Any] = ["key": key, "seconds": seconds]
+        UserDefaults.standard.set(position, forKey: Self.savedPositionKey)
+    }
+    // Al salir de la app: sin esperar al guardado agrupado.
+    func saveQueueNow() {
+        queueSaveTask?.cancel()
+        saveQueue()
+        saveQueuePosition(elapsedSeconds())
+    }
+    private func clearSavedQueue() {
+        queueSaveTask?.cancel()
+        savedQueue = nil
+        AppCache.remove(key: Self.savedQueueKey)
+        UserDefaults.standard.removeObject(forKey: Self.savedPositionKey)
     }
 
     // Tras restaurar la copia automática de ajustes al arrancar.
@@ -100,7 +202,10 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         preloadNext()
         flashError(playNext ? "Sonará a continuación" : "Añadido a la cola")
     }
-    private func syncQueue() { queueItems = queue; currentIndex = index }
+    private func syncQueue() {
+        queueItems = queue; currentIndex = index
+        scheduleQueueSave()
+    }
     private func shuffleUpcoming() {
         guard queue.indices.contains(index), index + 1 < queue.count else { return }
         let head = Array(queue[...index])
@@ -168,6 +273,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         wasPlayingBeforeVideo = false
         NotificationCenter.default.post(name: .stopAllVideos, object: nil)
         reportTimeline(state: "stopped")
+        queueFinished = false
         let item = queue[index]
         title = item.title; subtitle = item.subtitle; nowPlaying = ""
         if currentArtworkURL != item.artworkURL { nowPlayingArtwork = nil }
@@ -176,7 +282,8 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         syncQueue()
         if let key = item.ratingKey {
             History.record(HistoryItem(id: key, kind: "track", title: item.title,
-                                       subtitle: item.subtitle, url: item.url.absoluteString,
+                                       subtitle: item.subtitle,
+                                       url: PureLogic.withoutPlexToken(item.url.absoluteString),
                                        date: Date().timeIntervalSince1970))
         }
         if let key = item.podcastKey {
@@ -206,6 +313,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         av.replaceCurrentItem(with: avItem)
         av.defaultRate = item.podcastKey != nil ? rate : 1
         let start = resumeAt ?? item.startAt
+        saveQueuePosition(start)
         if start > 5 {
             av.seek(to: CMTime(seconds: start, preferredTimescale: 600))
         }
@@ -339,6 +447,8 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     }
     // Parada clara: detiene el audio y vacía la cola (la barra desaparece).
     func stop() {
+        // Parar la radio no borra la música que quedó a medias.
+        if !isRadio { clearSavedQueue() }
         reportTimeline(state: "stopped")
         savePodcastPosition()
         radioRetryTask?.cancel()
@@ -396,7 +506,10 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         if repeatMode == .one { playCurrent(resumeAt: 0); return }
         if index + 1 < queue.count { index += 1; playCurrent(resumeAt: 0) }
         else if repeatMode == .all && !queue.isEmpty { index = 0; playCurrent(resumeAt: 0) }
-        else { isPlaying = false; black = false; updateIdleTimer(); updateNowPlaying() }
+        else {
+            isPlaying = false; black = false; updateIdleTimer(); updateNowPlaying()
+            if !isRadio { queueFinished = true; clearSavedQueue() }
+        }
     }
     // Sin reposo de pantalla mientras suena música/radio/podcast;
     // al parar o pausar se devuelve el comportamiento normal de tvOS.
@@ -419,6 +532,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         guard !queue.isEmpty else { return }
         if isPlaying {
             savePodcastPosition()
+            saveQueuePosition(elapsedSeconds())
             av.pause(); isPlaying = false; black = false
             radioRetryTask?.cancel()
             updateIdleTimer()
@@ -490,6 +604,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
                 guard self.isPlaying else { continue }
                 self.reportTimeline(state: "playing")
                 self.savePodcastPosition()
+                self.saveQueuePosition(self.elapsedSeconds())
             }
         }
     }

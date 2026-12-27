@@ -286,8 +286,12 @@ struct GlobalSearchView: View {
 
     func searchPlex(_ q: String) async -> ([PlexItem], String) {
         guard plex.connected else { return ([], "Plex sin enlazar (pestaña Música).") }
-        let items = await plex.search(q)
-        return (Array(items.prefix(20)), items.isEmpty ? "Sin resultados en Plex." : "")
+        do {
+            let items = try await plex.search(q)
+            return (Array(items.prefix(20)), items.isEmpty ? "Sin resultados en Plex." : "")
+        } catch {
+            return ([], ((error as? PlexFailure) ?? .unreachable).message)
+        }
     }
 
     func searchVideos(_ q: String) async -> ([DavEntry], String, [DavEntry]) {
@@ -402,6 +406,7 @@ struct PlexChildrenView: View {
     @EnvironmentObject var player: Player
     @State var children: [PlexItem] = []
     @State var loading = true
+    @State var failure: PlexFailure?
     var body: some View {
         List {
             if loading { WaitingView(label: "Cargando…") }
@@ -421,15 +426,21 @@ struct PlexChildrenView: View {
                     .listRowBackground(Color.primary.opacity(0.07))
                 }
             }
-            if children.isEmpty && !loading {
-                Text("Sin contenido o no se pudo cargar.").foregroundStyle(.secondary)
+            if let failure {
+                PlexFailureView(failure: failure) { Task { await load() } }
+            } else if children.isEmpty && !loading {
+                Text("No hay nada aquí todavía.").foregroundStyle(.secondary)
             }
         }
         .navigationTitle(item.title)
-        .task {
-            children = await plex.get("/library/metadata/\(item.id)/children")
-            loading = false
-        }
+        .task { await load() }
+    }
+    func load() async {
+        loading = true; failure = nil
+        defer { loading = false }
+        do {
+            children = try await plex.fetch("/library/metadata/\(item.id)/children")
+        } catch { failure = error as? PlexFailure }
     }
     @ViewBuilder func label(_ child: PlexItem) -> some View {
         HStack(spacing: 16) {
