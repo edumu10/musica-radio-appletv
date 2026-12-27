@@ -14,6 +14,11 @@ es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
   una biblioteca vacía. Si ha caducado el enlace, botón para rehacerlo.
 - La copia de ajustes ya no lleva el token de Plex: iba dentro de las
   direcciones del historial de canciones.
+- Con el Mint apagado se pueden buscar emisoras y podcasts, y escucharlos.
+  Las emisoras se buscan directamente en radio-browser (el Mint queda de
+  repuesto) y los episodios se leen del propio podcast sin esperas largas.
+- Buscar: cada grupo sale en cuanto contesta. Antes radio y podcasts
+  esperaban a los vídeos y a YouTube, que necesitan el Mint.
 
 ## 1.0.9 — 27-12-2026
 

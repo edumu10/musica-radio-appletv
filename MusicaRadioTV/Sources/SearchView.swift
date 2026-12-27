@@ -4,10 +4,10 @@ import AVKit
 import UIKit
 
 // Buscador global estilo Spotify (§5.1): una consulta busca en Plex,
-// vídeos del disco, radio (vía servicio), podcasts (iTunes) y YouTube
+// vídeos del disco, radio (directorio público), podcasts (iTunes) y YouTube
 // (vía servicio). Resultados agrupados por tipo, cada uno accionable
-// como en su pestaña. Si una fuente falla, su grupo lo dice y el resto
-// sigue. La pestaña se oculta con el modo sin distracciones.
+// como en su pestaña. Cada grupo sale en cuanto contesta; si una fuente
+// falla (p. ej. con el Mint apagado), su grupo lo dice y el resto sigue. La pestaña se oculta con el modo sin distracciones.
 struct GlobalSearchView: View {
     @AppStorage("focusMode") var focusMode = false
     @EnvironmentObject var plex: Plex
@@ -50,7 +50,6 @@ struct GlobalSearchView: View {
                         Button(searching ? "Buscando…" : "🔍 Buscar") {
                             Task { await search() }
                         }
-                        .disabled(searching)
                         if searching {
                             WaitingView(label: "Buscando en Plex, vídeos, radio, podcasts y YouTube…")
                                 .foregroundStyle(.secondary)
@@ -59,7 +58,7 @@ struct GlobalSearchView: View {
                             Text(actionStatus).foregroundStyle(.secondary)
                         }
                     }
-                    if !searched.isEmpty && !searching {
+                    if !searched.isEmpty {
                         Section("Música (Plex)") {
                             statusText(plexStatus, empty: plexResults.isEmpty)
                             ForEach(plexResults) { plexRow($0) }
@@ -261,27 +260,50 @@ struct GlobalSearchView: View {
 
     func search() async {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, !searching else { return }
+        guard !q.isEmpty, !(searching && searched == q) else { return }
         searching = true
         searched = q
         actionStatus = ""
-        async let plexPart = searchPlex(q)
-        async let videoPart = searchVideos(q)
-        async let radioPart = searchRadio(q)
-        async let podcastPart = searchPodcasts(q)
-        async let ytPart = searchYouTube(q)
-        let p = await plexPart, v = await videoPart, r = await radioPart
-        let pod = await podcastPart, yt = await ytPart
-        plexResults = p.0; plexStatus = p.1
-        videoResults = v.0; videoStatus = v.1; allVideos = v.2
-        radioResults = r.0; radioStatus = r.1
-        podcastResults = pod.0; podcastStatus = pod.1
-        ytResults = yt.0; ytStatus = yt.1
+        let waiting = "Buscando…"
+        plexResults = []; plexStatus = waiting
+        videoResults = []; videoStatus = waiting
+        radioResults = []; radioStatus = waiting
+        podcastResults = []; podcastStatus = waiting
+        ytResults = []; ytStatus = waiting
+        async let plexPart: Void = showPlex(q)
+        async let videoPart: Void = showVideos(q)
+        async let radioPart: Void = showRadio(q)
+        async let podcastPart: Void = showPodcasts(q)
+        async let ytPart: Void = showYouTube(q)
+        _ = await (plexPart, videoPart, radioPart, podcastPart, ytPart)
+        if searched == q { searching = false }
+    }
+
+    // Lo que llega de una búsqueda anterior no pisa la actual.
+    @MainActor func showPlex(_ q: String) async {
+        let r = await searchPlex(q)
+        if searched == q { plexResults = r.0; plexStatus = r.1 }
+    }
+    @MainActor func showVideos(_ q: String) async {
+        let r = await searchVideos(q)
+        if searched == q { videoResults = r.0; videoStatus = r.1; allVideos = r.2 }
+    }
+    @MainActor func showRadio(_ q: String) async {
+        let r = await searchRadio(q)
+        if searched == q { radioResults = r.0; radioStatus = r.1 }
+    }
+    @MainActor func showPodcasts(_ q: String) async {
+        let r = await searchPodcasts(q)
+        if searched == q { podcastResults = r.0; podcastStatus = r.1 }
+    }
+    @MainActor func showYouTube(_ q: String) async {
+        let r = await searchYouTube(q)
+        guard searched == q else { return }
+        ytResults = r.0; ytStatus = r.1
         // Precarga solo el arranque del primer resultado de YouTube.
-        if let first = ytResults.first {
+        if let first = r.0.first {
             VideoPlayback.preloadFirst(id: first.id, base: CleanupAPI.base)
         }
-        searching = false
     }
 
     func searchPlex(_ q: String) async -> ([PlexItem], String) {
@@ -312,21 +334,8 @@ struct GlobalSearchView: View {
     }
 
     func searchRadio(_ q: String) async -> ([Station], String) {
-        guard var comps = URLComponents(string: CleanupAPI.base + "/api/radio/search")
-        else { return ([], "Dirección del descargador no válida.") }
-        comps.queryItems = [URLQueryItem(name: "q", value: q)]
-        guard let url = comps.url else { return ([], "Dirección no válida.") }
-        var req = URLRequest(url: url); req.timeoutInterval = 20
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
-        else {
+        guard let stations = await RadioDirectory.search(q) else {
             return ([], "La radio no respondió. Inténtalo otra vez.")
-        }
-        let stations = arr.compactMap { r -> Station? in
-            guard let name = r["name"] as? String, let url = r["url"] as? String,
-                  !name.isEmpty, !url.isEmpty else { return nil }
-            return Station(name: name, url: url)
         }
         return (Array(stations.prefix(20)),
                 stations.isEmpty ? "Sin emisoras con ese nombre." : "")

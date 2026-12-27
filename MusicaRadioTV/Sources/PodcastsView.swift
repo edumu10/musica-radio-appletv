@@ -102,7 +102,7 @@ final class RSSParser: NSObject, XMLParserDelegate {
             case "guid": cur.guid = t
             case "itunes:duration": cur.duration = t
             case "description", "itunes:summary":
-                if cur.summary.isEmpty { cur.summary = String(t.prefix(400)) }
+                if cur.summary.isEmpty { cur.summary = PureLogic.plainSummary(t) }
             case "pubDate":
                 let f = DateFormatter()
                 f.locale = Locale(identifier: "en_US_POSIX")
@@ -114,10 +114,13 @@ final class RSSParser: NSObject, XMLParserDelegate {
             case "item":
                 if !cur.audio.isEmpty && !cur.title.isEmpty { episodes.append(cur) }
                 inItem = false
+                if episodes.count >= 200 { parser.abortParsing() }  // igual que el panel
             default: break
             }
         } else if name == "title" && channelTitle.isEmpty {
             channelTitle = t
+        } else if name == "url" && channelImage.isEmpty {
+            channelImage = t  // <image><url>, si no hay itunes:image
         }
         text = ""
     }
@@ -125,9 +128,10 @@ final class RSSParser: NSObject, XMLParserDelegate {
 
 enum Podcasts {
     // Primero por el servicio de casa (/api/podcast/episodes, parseo y
-    // caché allí); si no responde, directo al RSS desde la tele.
+    // caché allí); si está apagado o falla, directo al RSS desde la tele.
     static func fetchFeed(_ feed: String) async -> (String, String, [PodcastEpisode])? {
-        if var comps = URLComponents(string: CleanupAPI.base + "/api/podcast/episodes") {
+        if await PanelStatus.shared.reachable(),
+           var comps = URLComponents(string: CleanupAPI.base + "/api/podcast/episodes") {
             comps.queryItems = [URLQueryItem(name: "url", value: feed)]
             if let u = comps.url {
                 var req = URLRequest(url: u); req.timeoutInterval = 30
@@ -170,18 +174,16 @@ enum Podcasts {
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return RSSParser().parse(data)
     }
-    static func search(_ query: String) async -> [PodcastSub] {
-        await searchWithStatus(query).0
-    }
-    // Como search, pero dice si iTunes respondió (para el buscador global).
+    // Directo a iTunes, sin el Mint; dice también si respondió.
     static func searchWithStatus(_ query: String) async -> ([PodcastSub], Bool) {
         var comps = URLComponents(string: "https://itunes.apple.com/search")!
         comps.queryItems = [URLQueryItem(name: "term", value: query),
                             URLQueryItem(name: "media", value: "podcast"),
                             URLQueryItem(name: "country", value: "ES"),
                             URLQueryItem(name: "limit", value: "30")]
-        guard let u = comps.url,
-              let (data, resp) = try? await URLSession.shared.data(from: u),
+        guard let u = comps.url else { return ([], false) }
+        var req = URLRequest(url: u); req.timeoutInterval = 15
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = root["results"] as? [[String: Any]] else { return ([], false) }
@@ -385,7 +387,9 @@ struct PodcastsView: View {
         guard !q.isEmpty else { results = []; return }
         searching = true; defer { searching = false }
         status = ""
-        results = await Podcasts.search(q)
-        if results.isEmpty { status = "Sin resultados" }
+        let (found, answered) = await Podcasts.searchWithStatus(q)
+        results = found
+        if !answered { status = "No se pudo buscar: revisa la conexión e inténtalo otra vez." }
+        else if found.isEmpty { status = "Sin resultados" }
     }
 }

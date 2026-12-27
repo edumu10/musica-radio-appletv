@@ -3,6 +3,40 @@ import AVFoundation
 import AVKit
 import UIKit
 
+// Buscador de emisoras de la app (Radio y Buscar): directo al directorio
+// público, sin pasar por el Mint. El Mint queda de repuesto.
+enum RadioDirectory {
+    static let hosts = ["de1", "de2", "fi1", "all"].map { "https://\($0).api.radio-browser.info" }
+
+    // nil: no ha contestado nadie. Lista vacía: no hay emisoras con ese nombre.
+    static func search(_ query: String) async -> [Station]? {
+        for host in hosts {
+            if Task.isCancelled { return nil }
+            if let found = await fetch(host + "/json/stations/search", [
+                URLQueryItem(name: "name", value: query),
+                URLQueryItem(name: "limit", value: "30"),
+                URLQueryItem(name: "hidebroken", value: "true"),
+                URLQueryItem(name: "order", value: "clickcount"),
+                URLQueryItem(name: "reverse", value: "true"),
+            ], timeout: 8) { return found }
+        }
+        guard !Task.isCancelled, await PanelStatus.shared.reachable() else { return nil }
+        return await fetch(CleanupAPI.base + "/api/radio/search",
+                           [URLQueryItem(name: "q", value: query)], timeout: 20)
+    }
+    private static func fetch(_ address: String, _ items: [URLQueryItem],
+                              timeout: TimeInterval) async -> [Station]? {
+        guard var comps = URLComponents(string: address) else { return nil }
+        comps.queryItems = items
+        guard let url = comps.url else { return nil }
+        var req = URLRequest(url: url); req.timeoutInterval = timeout
+        req.setValue("MusicaRadioTV/1.0", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return PureLogic.parseStations(data)?.map { Station(name: $0.name, url: $0.url) }
+    }
+}
+
 struct RadioView: View {
     @AppStorage("focusMode") var focusMode = false
     @EnvironmentObject var player: Player
@@ -37,67 +71,18 @@ struct RadioView: View {
         guard !q.isEmpty else { searchStatus = "Escribe el nombre de la emisora"; return }
         searching = true; searchStatus = "Buscando «\(q)»…"
         defer { searching = false }
-        // Primero por el servicio de casa, que consulta radio-browser.
-        let base = CleanupAPI.base
-        if var comps = URLComponents(string: base + "/api/radio/search") {
-            comps.queryItems = [URLQueryItem(name: "q", value: q)]
-            if let url = comps.url {
-                var req = URLRequest(url: url); req.timeoutInterval = 20
-                do {
-                    let (data, resp) = try await URLSession.shared.data(for: req)
-                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                    if code == 200,
-                       let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                    results = arr.compactMap { r in
-                        guard let name = r["name"] as? String, let url = r["url"] as? String,
-                              !name.isEmpty, !url.isEmpty else { return nil }
-                        return Station(name: name, url: url)
-                    }
-                    searchStatus = results.isEmpty
-                        ? "Sin resultados para «\(q)» en el servicio de casa."
-                        : "\(results.count) emisoras encontradas para «\(q)»"
-                    return
-                    }
-                    searchStatus = "Buscando de otra manera…"
-                } catch {
-                    searchStatus = "Buscando de otra manera…"
-                }
-            }
+        let found = await RadioDirectory.search(q)
+        if Task.isCancelled { return }  // se siguió escribiendo
+        results = found ?? []
+        guard let found else {
+            searchStatus = "No se pudo buscar: revisa la conexión e inténtalo otra vez."
+            ClientLog.report(tab: "Radio", category: "busqueda",
+                             message: "Búsqueda de emisoras sin respuesta (radio-browser y servicio)")
+            return
         }
-        for host in ["de1.api.radio-browser.info", "de2.api.radio-browser.info",
-                     "all.api.radio-browser.info"] {
-        var comps = URLComponents(string: "https://\(host)/json/stations/search")!
-        comps.queryItems = [
-            URLQueryItem(name: "name", value: q),
-            URLQueryItem(name: "limit", value: "30"),
-            URLQueryItem(name: "hidebroken", value: "true"),
-            URLQueryItem(name: "order", value: "clickcount"),
-            URLQueryItem(name: "reverse", value: "true"),
-        ]
-        var req = URLRequest(url: comps.url!)
-        req.timeoutInterval = 15
-        req.setValue("MusicaRadioTV/0.3", forHTTPHeaderField: "User-Agent")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            continue
-        }
-        results = arr.compactMap { r in
-            guard let name = r["name"] as? String, !name.isEmpty else { return nil }
-            let url = (r["url_resolved"] as? String) ?? (r["url"] as? String) ?? ""
-            guard !url.isEmpty else { return nil }
-            let country = r["country"] as? String ?? ""
-            return Station(name: country.isEmpty ? name : "\(name) (\(country))", url: url)
-        }
-        searchStatus = results.isEmpty
+        searchStatus = found.isEmpty
             ? "Sin resultados para «\(q)». Prueba con menos palabras."
-            : "\(results.count) emisoras encontradas"
-        return
-        }
-        results = []
-        searchStatus = "No se pudo buscar: revisa la conexión e inténtalo otra vez."
-        ClientLog.report(tab: "Radio", category: "busqueda",
-                         message: "Búsqueda de emisoras sin respuesta (servicio y radio-browser)")
+            : "\(found.count) emisoras encontradas"
     }
     @ViewBuilder func stationRow(_ s: Station) -> some View {
         Button {

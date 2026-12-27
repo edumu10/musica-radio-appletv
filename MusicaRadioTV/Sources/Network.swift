@@ -133,6 +133,23 @@ enum WebDAV {
 
 // MARK: - Limpiar vistos y duplicados (borrado solo tras lista y confirmación)
 
+// ¿Está encendido el Mint? Se pregunta una vez por minuto como mucho, para
+// no esperar medio minuto en cada cosa que también se puede hacer sin él.
+actor PanelStatus {
+    static let shared = PanelStatus()
+    private var checkedAt: Date?
+    private var isUp = false
+    func reachable() async -> Bool {
+        if let checkedAt, Date().timeIntervalSince(checkedAt) < 60 { return isUp }
+        // Sin texto que buscar, esta ruta contesta al momento.
+        guard let u = URL(string: CleanupAPI.base + "/api/radio/search") else { return false }
+        var req = URLRequest(url: u); req.timeoutInterval = 3
+        let up = (try? await URLSession.shared.data(for: req)) != nil
+        if !Task.isCancelled { isUp = up; checkedAt = Date() }
+        return up
+    }
+}
+
 enum CleanupAPI {
     static var base: String {
         PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),

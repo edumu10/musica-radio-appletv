@@ -384,7 +384,7 @@ final class LogicTests: XCTestCase {
     func testPanelDegradedMessageEnLlano() {
         let msg = PureLogic.panelDegradedMessage(error: "HTTP 500 en /api/health")
         XCTAssertFalse(msg.contains("HTTP"))
-        XCTAssertTrue(msg.contains("Radio y TV siguen"))
+        XCTAssertTrue(msg.contains("Radio, podcasts y TV siguen"))
     }
 
     func testPlainMessageQuitaTecnicismos() {
@@ -592,5 +592,26 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(PlexFailure.from(status: 401), .unauthorized)
         XCTAssertEqual(PlexFailure.from(status: 503), .http(503))
         XCTAssertTrue(PlexFailure.unreachable.message.contains("no responde"))
+    }
+
+    func testEmisorasDelDirectorioYDelPanel() {
+        func parse(_ json: String) -> [String]? {
+            PureLogic.parseStations(Data(json.utf8))?.map { $0.name + "|" + $0.url }
+        }
+        XCTAssertEqual(parse(#"""
+            [{"name":" SER ","url":"http://a","url_resolved":"http://b","country":"Spain"},
+             {"name":"Sin resolver","url":"http://c","url_resolved":"","country":""},
+             {"name":"Repetida","url":"http://b"}, {"name":"","url":"http://d"}, {"name":"Sin url"}]
+            """#), ["SER (Spain)|http://b", "Sin resolver|http://c"])
+        XCTAssertEqual(parse(#"[{"name":"SER (Spain)","url":"http://b"}]"#), ["SER (Spain)|http://b"])
+        // Vacío es «no hay»; un error no lo es.
+        XCTAssertEqual(parse("[]"), [])
+        XCTAssertNil(parse(#"{"error":"caído"}"#))
+        XCTAssertNil(parse("<html>"))
+    }
+
+    func testResumenDeEpisodioSinEtiquetas() {
+        XCTAssertEqual(PureLogic.plainSummary("<p>Hola</p>"), "Hola")
+        XCTAssertEqual(PureLogic.plainSummary(String(repeating: "a", count: 500)).count, 400)
     }
 }

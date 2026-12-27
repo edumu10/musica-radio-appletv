@@ -68,6 +68,30 @@ enum PlexFailure: Error, Equatable {
 }
 
 enum PureLogic {
+    // MARK: Radio y podcasts sin el Mint
+
+    // Emisoras de radio-browser (país aparte) o del panel (ya en el nombre).
+    // nil si la respuesta no es una lista de emisoras.
+    static func parseStations(_ data: Data) -> [(name: String, url: String)]? {
+        guard let rows = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]]
+        else { return nil }
+        var seen = Set<String>()
+        return rows.compactMap { row in
+            let name = (row["name"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let url = [row["url_resolved"], row["url"]]
+                .compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+            guard !name.isEmpty, !url.isEmpty, seen.insert(url).inserted else { return nil }
+            let country = row["country"] as? String ?? ""
+            return (country.isEmpty ? name : "\(name) (\(country))", url)
+        }
+    }
+    // Descripción de un episodio sin etiquetas, como la da el panel.
+    static func plainSummary(_ html: String) -> String {
+        String(html.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+            .prefix(400)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // MARK: Progreso en la copia de ajustes
 
     // Marca (visto / escuchado) que corresponde a cada posición guardada.
@@ -688,7 +712,7 @@ enum PureLogic {
     // El detalle técnico queda en Últimos errores, no en pantalla.
     static func panelDegradedMessage(error: String) -> String {
         _ = error
-        return "⚠️ El ordenador de casa no responde. Radio y TV siguen; descargas y YouTube, más tarde."
+        return "⚠️ El ordenador de casa no responde. Radio, podcasts y TV siguen; descargas y YouTube, más tarde."
     }
 
     // Textos cortos y claros (auditoría UX): cualquier mensaje técnico
