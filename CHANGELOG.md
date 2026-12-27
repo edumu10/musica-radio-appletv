@@ -3,6 +3,12 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.1.1 — 27-12-2026
+
+- El aviso rojo de que el ordenador de casa no responde se quita solo a los
+  8 segundos y no se repite hasta que vuelva y se caiga otra vez. El estado
+  sigue en Ajustes › Estado de servicios.
+
 ## 1.1.0 — 27-12-2026
 
 - La copia de ajustes guarda también por dónde ibas en cada vídeo y podcast

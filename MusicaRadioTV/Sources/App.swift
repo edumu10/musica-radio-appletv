@@ -21,6 +21,7 @@ struct ContentView: View {
     @State var selectedTab = "Inicio"
     @State var signingWarning = ""
     @State var panelDegraded = ""
+    @State var panelWasDown = false   // ya se avisó de esta caída
     @Environment(\.scenePhase) var scenePhase
     var body: some View {
         Group {
@@ -286,9 +287,19 @@ struct ContentView: View {
         signingWarning = HealthAPI.signingWarning(
             expiresAt: report.signingExpiresAt,
             autoRenew: report.signingAutoRenew) ?? ""
-        panelDegraded = report.panelError.map {
-            PureLogic.panelDegradedMessage(error: $0)
-        } ?? ""
+        guard let error = report.panelError else {
+            panelWasDown = false; panelDegraded = ""
+            return
+        }
+        // Un aviso breve por caída: fijo en pantalla molestaba. El estado
+        // se puede mirar siempre en Ajustes › Estado de servicios.
+        guard !panelWasDown else { return }
+        panelWasDown = true
+        panelDegraded = PureLogic.panelDegradedMessage(error: error)
+        Task {
+            try? await Task.sleep(nanoseconds: 8_000_000_000)
+            panelDegraded = ""
+        }
     }
 
     // Pregunta al panel si atvloadly ve una Release más nueva que la

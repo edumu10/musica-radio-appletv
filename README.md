@@ -1,4 +1,4 @@
-# Música y Radio para Apple TV (v1.1.0)
+# Música y Radio para Apple TV (v1.1.1)
 
 App tvOS (SwiftUI, tvOS 17+) que reúne Música de Plex, Radio, Vídeos del
 disco, YouTube, TV TDT, Podcasts y Descargas, con Inicio reducido a lo
