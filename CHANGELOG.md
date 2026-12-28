@@ -3,6 +3,12 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.1.3 — 28-12-2026
+
+- TV: Telemadrid añadido. No viene en la lista de TDTChannels, así que
+  se toma de la lista pública de iptv-org y sale en Autonómicas, también
+  al buscarlo.
+
 ## Panel del Mint — 27-12-2026
 
 - Ajustes › «Unidades del NAS» ya no sale vacío (error 500) cuando el disco
