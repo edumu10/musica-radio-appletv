@@ -48,9 +48,23 @@ enum IPTV {
                                                         wanted: tematicas, group: "Temáticas")
         // CNN en Español no está en la lista de España: va en la de EE. UU.
         let extraUS = await fetch("https://iptv-org.github.io/iptv/countries/us.m3u")
-        return PureLogic.mergeExtraChannels(conTematicas, extra: extraUS,
-                                            wanted: ["cnn en espanol", "cnn originals"],
-                                            group: "Temáticas")
+        let conCNN = PureLogic.mergeExtraChannels(conTematicas, extra: extraUS,
+                                                  wanted: ["cnn en espanol", "cnn originals"],
+                                                  group: "Temáticas")
+        let uk = ["bbc one", "bbc two", "bbc three", "bbc four", "bbc news",
+                  "itv", "channel 4", "u dave", "u eden", "gb news", "talktv",
+                  "cnbc", "nbc news", "talksport", "discovery", "animal planet",
+                  "dmax", "autentic", "adventure earth", "naturetime", "pbs america",
+                  "top gear", "mythbusters", "great movies", "moviesphere",
+                  "pluto tv movies", "pluto tv sherlock", "pluto tv sci",
+                  "pluto tv sitcoms", "pluto tv classic", "comedy central",
+                  "the graham norton", "mr bean", "eurosport", "mutv", "rugbypass",
+                  "dazn combat", "fifa", "now 70s", "now 80s", "now rock",
+                  "mtv", "qwest", "cartoon network", "nickelodeon", "boomerang",
+                  "tlc", "hell s kitchen", "anthony bourdain", "tastemade",
+                  "horse country", "red bull"]
+        let extraUK = await fetch("https://iptv-org.github.io/iptv/countries/uk.m3u")
+        return PureLogic.mergeExtraChannels(conCNN, extra: extraUK, wanted: uk, group: "UK")
     }
     static func favorites() -> Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: "iptvFavorites") ?? [])
