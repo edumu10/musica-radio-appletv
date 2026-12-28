@@ -287,15 +287,16 @@ enum PureLogic {
     // TDTChannels): se toman de la lista extra y se añaden sin duplicar
     // los que ya estén, comparando por palabras del nombre.
     static func mergeExtraChannels(_ main: [TVChannel], extra: [TVChannel],
-                                   wanted: [String]) -> [TVChannel] {
+                                   wanted: [String], group: String = "Autonómicas") -> [TVChannel] {
         var result = main
-        let have = Set(main.map { searchWords($0.name).joined(separator: " ") })
+        var have = Set(main.map { searchWords($0.name).joined(separator: " ") })
         for ch in extra {
-            let words = searchWords(ch.name)
-            guard wanted.contains(where: { w in words.contains { $0.hasPrefix(w) } }),
-                  !have.contains(words.joined(separator: " ")) else { continue }
+            let name = searchWords(ch.name).joined(separator: " ")
+            guard wanted.contains(where: { name.hasPrefix($0) }),
+                  !have.contains(name) else { continue }
+            have.insert(name)
             var c = ch
-            if c.group.isEmpty || c.group.contains(";") { c.group = "Autonómicas" }
+            c.group = group
             result.append(c)
         }
         return result
