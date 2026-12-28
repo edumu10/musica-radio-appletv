@@ -5,9 +5,11 @@ es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
 ## 1.1.3 — 28-12-2026
 
-- TV: Telemadrid añadido. No viene en la lista de TDTChannels, así que
-  se toma de la lista pública de iptv-org y sale en Autonómicas, también
-  al buscarlo.
+- TV: Telemadrid y más canales añadidos. Los que no vienen en la lista
+  de TDTChannels se toman de la lista pública de iptv-org: autonómicas
+  que faltaban (ETB, TV3, TVG, Canal Sur 2…) en «Autonómicas» y
+  temáticas gratis (Pluto TV, cine, historia, anime…) en «Temáticas».
+  También salen al buscarlos.
 
 ## Panel del Mint — 27-12-2026
 
