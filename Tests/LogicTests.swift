@@ -637,4 +637,18 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(find(""), names)
         XCTAssertEqual(find("   "), names)
     }
+
+    func testTelemadridDesdeListaExtra() {
+        func ch(_ n: String, _ g: String = "") -> TVChannel {
+            TVChannel(name: n, group: g, logo: "", tvgId: "", streams: ["https://x"])
+        }
+        let main = [ch("La 1"), ch("LaOtra")]
+        let extra = [ch("Telemadrid HD (1080p)", "General;Public"),
+                     ch("Telemadrid INT (720p)"), ch("La 1"), ch("Otro canal")]
+        let merged = PureLogic.mergeExtraChannels(main, extra: extra, wanted: ["telemadrid"])
+        XCTAssertEqual(merged.map { $0.name },
+                       ["La 1", "LaOtra", "Telemadrid HD (1080p)", "Telemadrid INT (720p)"])
+        XCTAssertEqual(merged[2].group, "Autonómicas")
+        XCTAssertEqual(PureLogic.filterChannels(merged, query: "telemadrid").count, 2)
+    }
 }
