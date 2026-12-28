@@ -13,6 +13,9 @@ es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 - TV: si un canal se corta y se queda parado, reconecta solo a los
   10 segundos; a la tercera prueba la otra señal si la hay. Si lo
   pausas tú con el mando, no reconecta.
+- TV: grupo «UK» con BBC, ITV, Channel 4, documentales, deporte y
+  música de la lista británica de iptv-org. Algunos pueden estar
+  geo-bloqueados fuera de Reino Unido.
 
 ## Panel del Mint — 27-12-2026
 
