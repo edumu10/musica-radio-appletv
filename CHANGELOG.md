@@ -10,6 +10,9 @@ es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
   que faltaban (ETB, TV3, TVG, Canal Sur 2…) en «Autonómicas» y
   temáticas gratis (Pluto TV, cine, historia, anime…) en «Temáticas».
   También salen al buscarlos.
+- TV: si un canal se corta y se queda parado, reconecta solo a los
+  10 segundos; a la tercera prueba la otra señal si la hay. Si lo
+  pausas tú con el mando, no reconecta.
 
 ## Panel del Mint — 27-12-2026
 
