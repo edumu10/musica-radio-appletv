@@ -292,7 +292,8 @@ enum PureLogic {
         var have = Set(main.map { searchWords($0.name).joined(separator: " ") })
         for ch in extra {
             let name = searchWords(ch.name).joined(separator: " ")
-            guard wanted.contains(where: { name.hasPrefix($0) }),
+            guard !ch.name.contains("Geo-blocked"),
+                  wanted.contains(where: { name.hasPrefix($0) }),
                   !have.contains(name) else { continue }
             have.insert(name)
             var c = ch
