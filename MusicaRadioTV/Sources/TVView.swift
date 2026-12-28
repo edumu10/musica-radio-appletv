@@ -16,14 +16,22 @@ enum IPTV {
     static func parse(_ text: String) -> [TVChannel] {
         PureLogic.parseM3U(text)
     }
-    static func load() async -> [TVChannel] {
-        guard let u = URL(string: listURL) else { return [] }
+    static func fetch(_ url: String) async -> [TVChannel] {
+        guard let u = URL(string: url) else { return [] }
         var req = URLRequest(url: u)
         req.setValue("MusicaRadioTV/1.0", forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let text = String(data: data, encoding: .utf8) else { return [] }
         return parse(text)
+    }
+    static func load() async -> [TVChannel] {
+        let main = await fetch(listURL)
+        // Telemadrid no viene en la lista de TDTChannels: se añade desde
+        // la lista pública de iptv-org. Si esa lista falla, la principal
+        // sigue saliendo igual.
+        let extra = await fetch("https://iptv-org.github.io/iptv/countries/es.m3u")
+        return PureLogic.mergeExtraChannels(main, extra: extra, wanted: ["telemadrid"])
     }
     static func favorites() -> Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: "iptvFavorites") ?? [])
