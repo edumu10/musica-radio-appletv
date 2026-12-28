@@ -283,6 +283,24 @@ enum PureLogic {
         }
     }
 
+    // Canales que la lista principal no trae (Telemadrid no está en
+    // TDTChannels): se toman de la lista extra y se añaden sin duplicar
+    // los que ya estén, comparando por palabras del nombre.
+    static func mergeExtraChannels(_ main: [TVChannel], extra: [TVChannel],
+                                   wanted: [String]) -> [TVChannel] {
+        var result = main
+        let have = Set(main.map { searchWords($0.name).joined(separator: " ") })
+        for ch in extra {
+            let words = searchWords(ch.name)
+            guard wanted.contains(where: { w in words.contains { $0.hasPrefix(w) } }),
+                  !have.contains(words.joined(separator: " ")) else { continue }
+            var c = ch
+            if c.group.isEmpty || c.group.contains(";") { c.group = "Autonómicas" }
+            result.append(c)
+        }
+        return result
+    }
+
     // Copia automática de ajustes: qué hacer al arrancar.
     // - Sin ajustes locales (reinstalación): restaurar si hay copia.
     // - Con ajustes locales más nuevos que la copia: subir.
