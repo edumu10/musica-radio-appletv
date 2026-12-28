@@ -31,7 +31,21 @@ enum IPTV {
         // la lista pública de iptv-org. Si esa lista falla, la principal
         // sigue saliendo igual.
         let extra = await fetch("https://iptv-org.github.io/iptv/countries/es.m3u")
-        return PureLogic.mergeExtraChannels(main, extra: extra, wanted: ["telemadrid"])
+        let autonomicas = ["telemadrid", "onda madrid", "etb", "tv3", "el 33",
+                           "esport3", "sx3", "tvg", "canal sur", "television canaria",
+                           "la 1 canarias", "la 1 catalunya", "la 2 catalunya",
+                           "24 horas", "3cat"]
+        let tematicas = ["pluto", "antena 3 internacional", "atrescine", "atreseries",
+                         "tve internacional", "tve star", "dmax", "teledeporte",
+                         "real madrid", "betis", "france 24", "el pais",
+                         "el confidencial", "fifa", "red bull", "sol musica",
+                         "historia", "anime", "bob esponja", "mr bean", "south park",
+                         "detective conan", "one piece", "cine", "comedia", "crimen",
+                         "todo novelas", "love the planet", "naturetime", "waterbear",
+                         "mtv", "sensacine", "az corazon", "canal parlamento", "congreso"]
+        let conAutonomicas = PureLogic.mergeExtraChannels(main, extra: extra, wanted: autonomicas)
+        return PureLogic.mergeExtraChannels(conAutonomicas, extra: extra,
+                                            wanted: tematicas, group: "Temáticas")
     }
     static func favorites() -> Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: "iptvFavorites") ?? [])
