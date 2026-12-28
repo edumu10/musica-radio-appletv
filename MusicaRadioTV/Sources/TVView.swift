@@ -68,6 +68,10 @@ struct TVPlayerView: View {
     @State var notice = ""
     @State var overlayVisible = true
     @State var hideTask: Task<Void, Never>?
+    @State var watchdogTask: Task<Void, Never>?
+    @State var userPaused = false
+    @State var lastPlaying = Date()
+    @State var reconnects = 0
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var musicPlayer: Player
     var channel: TVChannel? { channels[safe: index] }
@@ -87,7 +91,11 @@ struct TVPlayerView: View {
                     }
                     .onPlayPauseCommand {
                         showOverlay()
-                        if avPlayer.timeControlStatus == .playing { avPlayer.pause() } else { avPlayer.play() }
+                        if avPlayer.timeControlStatus == .playing {
+                            userPaused = true; avPlayer.pause()
+                        } else {
+                            userPaused = false; lastPlaying = Date(); avPlayer.play()
+                        }
                     }
             }
             VStack {
@@ -120,8 +128,11 @@ struct TVPlayerView: View {
             .opacity(overlayVisible ? 1 : 0)
             .allowsHitTesting(overlayVisible)
         }
-        .onAppear { musicPlayer.pauseForVideo(); start(); showOverlay() }
-        .onDisappear { hideTask?.cancel(); avPlayer?.pause(); musicPlayer.resumeAfterVideo() }
+        .onAppear { musicPlayer.pauseForVideo(); start(); showOverlay(); startWatchdog() }
+        .onDisappear {
+            hideTask?.cancel(); watchdogTask?.cancel()
+            avPlayer?.pause(); musicPlayer.resumeAfterVideo()
+        }
         .onExitCommand { dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in
             avPlayer?.pause(); dismiss()
@@ -143,14 +154,42 @@ struct TVPlayerView: View {
         guard !channels.isEmpty else { return }
         index = (index + delta + channels.count) % channels.count
         streamIndex = 0
+        reconnects = 0
         start()
+    }
+    // Si el canal se queda parado sin que lo pauses tú (corte de la
+    // señal), reconecta solo; a la tercera, prueba la otra señal si hay.
+    func startWatchdog() {
+        watchdogTask?.cancel()
+        watchdogTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled, let p = avPlayer, !userPaused else { continue }
+                if p.timeControlStatus == .playing {
+                    lastPlaying = Date(); reconnects = 0
+                } else if Date().timeIntervalSince(lastPlaying) > 10 {
+                    reconnects += 1
+                    lastPlaying = Date()
+                    if reconnects >= 3, let ch = channel, streamIndex + 1 < ch.streams.count {
+                        streamIndex += 1
+                        reconnects = 0
+                        notice = "Probando otra señal…"
+                    } else {
+                        notice = "Se cortó, reconectando…"
+                    }
+                    showOverlay()
+                    start()
+                }
+            }
+        }
     }
     func start() {
         guard let ch = channel, let s = ch.streams[safe: streamIndex],
               let u = URL(string: s) else { return }
         UsageReporter.record(tab: "TV", channel: ch.name)
         UserDefaults.standard.set(ch.id, forKey: "lastTVChannel")
-        notice = ""
+        notice = notice.isEmpty ? "" : notice
+        lastPlaying = Date()
         let p = AVPlayer(url: u)
         avPlayer = p
         p.play()
