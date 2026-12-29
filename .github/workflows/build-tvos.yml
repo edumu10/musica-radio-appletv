@@ -30,24 +30,9 @@ jobs:
         run: |
           python -m pip install flask yt-dlp pytest
           cd mint && python -m pytest tests -q
-  logic-tests:
-    name: Tests Swift de lógica pura (macOS)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Instalar XcodeGen
-        run: brew install xcodegen
-      - name: Generar proyecto Xcode
-        run: xcodegen generate
-      - name: Ejecutar tests de lógica sin firma
-        run: |
-          xcodebuild -project MusicaRadioTV.xcodeproj -scheme LogicTests \
-            -destination 'platform=macOS' \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" test
   build:
-    needs: [service-tests, logic-tests]
-    runs-on: macos-latest
+    needs: [service-tests]
+    runs-on: macos-15-intel
     permissions:
       contents: write   # publicar la Release (solo desde main)
     steps:
@@ -56,6 +41,12 @@ jobs:
         run: brew install xcodegen
       - name: Generar proyecto Xcode
         run: xcodegen generate
+      - name: Tests Swift de lógica pura
+        run: |
+          xcodebuild -project MusicaRadioTV.xcodeproj -scheme LogicTests \
+            -destination 'platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" test
       - name: Asegurar SDK de tvOS
         run: |
           xcodebuild -version
