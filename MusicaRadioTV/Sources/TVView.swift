@@ -64,7 +64,42 @@ enum IPTV {
                   "tlc", "hell s kitchen", "anthony bourdain", "tastemade",
                   "horse country", "red bull"]
         let extraUK = await fetch("https://iptv-org.github.io/iptv/countries/uk.m3u")
-        return PureLogic.mergeExtraChannels(conCNN, extra: extraUK, wanted: uk, group: "UK")
+        let conUK = PureLogic.mergeExtraChannels(conCNN, extra: extraUK, wanted: uk, group: "UK")
+        // CNN Internacional de la lista principal se corta: señales
+        // alternativas de la categoría noticias de iptv-org.
+        let noticias = await fetch("https://iptv-org.github.io/iptv/categories/news.m3u")
+        let conCNNAlt = PureLogic.mergeExtraChannels(conUK, extra: noticias,
+                                                     wanted: ["cnn international"],
+                                                     group: "Temáticas")
+        // Música TV: solo canales comprobados respondiendo el 29-12-2026.
+        let musica = ["sol musica", "mtv biggest pop", "mtv classic",
+                      "mtv flow latino", "mtv live", "mtv spankin",
+                      "trace urban", "trace brazuca hd", "clubbing tv",
+                      "deluxe music", "deluxe dance", "deluxe rap",
+                      "now 70s", "now 80s", "now rock", "that s 70s",
+                      "that s 80s", "70 80 tv", "dancehits80",
+                      "dancetv house", "dancetv techno", "dancetv deep",
+                      "best of dance", "bandamax", "claro musica",
+                      "pluto tv gasolina", "qwest", "bridge rock",
+                      "360tunebox", "afrobeat", "molahits", "pop world",
+                      "spektra", "activa tv"]
+        let extraMusica = await fetch("https://iptv-org.github.io/iptv/categories/music.m3u")
+        let conMusica = PureLogic.mergeExtraChannels(conCNNAlt, extra: extraMusica,
+                                                     wanted: musica, group: "Música TV")
+        // Canales comprobados muertos el 29-12-2026 (404/401/400 en
+        // todas sus señales): fuera de la lista.
+        let muertos: Set<String> = ["7tv granada", "7tv malaga", "telemotril",
+                                    "este canal tv", "imas tv", "teletoledo",
+                                    "tv rioja", "popular tv melilla", "hamaika tv",
+                                    "durangaldeko tv",
+                                    "junta general del principado de asturias",
+                                    "consejo de gobierno de la region de murcia",
+                                    "int table soccer federation",
+                                    "venus media paraguay", "retro plus tv chile",
+                                    "betis tv 1080p", "pluto tv comedias romanticas"]
+        return conMusica.filter {
+            !muertos.contains(PureLogic.searchWords($0.name).joined(separator: " "))
+        }
     }
     static func favorites() -> Set<String> {
         Set(UserDefaults.standard.stringArray(forKey: "iptvFavorites") ?? [])
