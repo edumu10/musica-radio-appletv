@@ -3,6 +3,15 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.1.4 — 29-12-2026
+
+- TV: grupo «Música TV» con videoclips (MTV Biggest Pop/Classic,
+  Sol Música, Now 70s/80s/Rock, Deluxe, DanceTV, Trace Urban…),
+  solo canales comprobados respondiendo antes de añadirlos.
+- TV: CNN Internacional con señales alternativas, porque la de la
+  lista principal se corta.
+- TV: fuera 17 canales comprobados muertos (404/401/400).
+
 ## 1.1.3 — 28-12-2026
 
 - TV: Telemadrid y más canales añadidos. Los que no vienen en la lista
