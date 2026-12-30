@@ -651,4 +651,37 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(merged[2].group, "Autonómicas")
         XCTAssertEqual(PureLogic.filterChannels(merged, query: "telemadrid").count, 2)
     }
+
+    func testCancionQueFallaSeReintentaAntesDeSaltarla() {
+        func step(_ attempts: Int, convert: Bool = true, converted: Bool = false)
+            -> PureLogic.TrackRecovery {
+            PureLogic.trackRecovery(attempts: attempts, canConvert: convert, converted: converted)
+        }
+        XCTAssertEqual(step(0), .retry(after: 0.8))
+        XCTAssertEqual(step(1), .retry(after: 2))
+        XCTAssertEqual(step(2), .convert)
+        XCTAssertEqual(step(2, convert: false), .skip)   // podcasts
+        XCTAssertEqual(step(0, converted: true), .skip)
+    }
+
+    func testCancionConvertidaPorPlex() throws {
+        XCTAssertTrue(PureLogic.needsConversion(fileExtension: "OGG"))
+        XCTAssertTrue(PureLogic.needsConversion(fileExtension: "wma"))
+        for ok in ["mp3", "flac", "m4a", "wav", ""] {
+            XCTAssertFalse(PureLogic.needsConversion(fileExtension: ok), ok)
+        }
+        let path = PureLogic.plexConversionPath(ratingKey: "42", session: "s1", clientID: "app")
+        let url = PureLogic.plexAbsolute(path, server: "http://10.0.0.5:32400", token: "ficticio")
+        let comps = try XCTUnwrap(URLComponents(string: url))
+        XCTAssertEqual(comps.path, "/music/:/transcode/universal/start.m3u8")
+        var query: [String: String] = [:]
+        for item in comps.queryItems ?? [] { query[item.name] = item.value }
+        XCTAssertEqual(query["path"], "/library/metadata/42")
+        XCTAssertEqual(query["directPlay"], "0")
+        XCTAssertEqual(query["X-Plex-Token"], "ficticio")
+        // El perfil lleva «&» y «=» dentro: no pueden partir la dirección.
+        XCTAssertEqual(query["X-Plex-Client-Profile-Extra"],
+                       "add-transcode-target(type=musicProfile&context=streaming"
+                       + "&protocol=hls&container=mpegts&audioCodec=aac)")
+    }
 }

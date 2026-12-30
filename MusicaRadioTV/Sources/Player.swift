@@ -48,6 +48,10 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     private var radioRetryTask: Task<Void, Never>?
     private var errorTask: Task<Void, Never>?
     private var consecutiveFailures = 0
+    private var convertedID: UUID?          // pista que suena convertida por Plex
+    private var lastStart: Double = 0
+    private var attempts = 0                // reintentos de la pista actual
+    private var trackRetryTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var nowPlayingArtwork: MPMediaItemArtwork?
     // Precarga del siguiente de la cola: su AVPlayerItem se prepara
@@ -264,11 +268,14 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
                                    date: Date().timeIntervalSince1970))
         playCurrent()
     }
-    private func playCurrent(resumeAt: Double? = nil) {
+    private func playCurrent(resumeAt: Double? = nil, converted: Bool = false,
+                             retrying: Bool = false) {
         guard queue.indices.contains(index) else { return }
         // Coordinador único: una sola fuente de sonido en toda la app.
         resumeTask?.cancel()
         radioRetryTask?.cancel()
+        trackRetryTask?.cancel()
+        if !retrying { attempts = 0 }
         pausedByVideo = false
         wasPlayingBeforeVideo = false
         NotificationCenter.default.post(name: .stopAllVideos, object: nil)
@@ -297,7 +304,12 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         let avItem: AVPlayerItem
-        if let preloaded, preloaded.url == item.url, preloaded.item.status != .failed {
+        convertedID = nil
+        if let key = item.ratingKey, let url = plex?.convertedURL(ratingKey: key),
+           converted || PureLogic.needsConversion(fileExtension: item.url.pathExtension) {
+            convertedID = item.id
+            avItem = AVPlayerItem(url: url)
+        } else if let preloaded, preloaded.url == item.url, preloaded.item.status != .failed {
             avItem = preloaded.item
         } else {
             avItem = AVPlayerItem(url: item.url)
@@ -313,6 +325,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         av.replaceCurrentItem(with: avItem)
         av.defaultRate = item.podcastKey != nil ? rate : 1
         let start = resumeAt ?? item.startAt
+        lastStart = start
         saveQueuePosition(start)
         if start > 5 {
             av.seek(to: CMTime(seconds: start, preferredTimescale: 600))
@@ -329,12 +342,14 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     private func observe(_ avItem: AVPlayerItem, isRadio: Bool) {
         for o in itemObservers { NotificationCenter.default.removeObserver(o) }
         itemObservers = []
+        // Los avisos de una pista ya cambiada no cuentan contra la nueva.
+        let observed = ObjectIdentifier(avItem)
         statusObservation = avItem.observe(\.status, options: [.new]) { [weak self] it, _ in
             let failed = it.status == .failed
             let ready = it.status == .readyToPlay
             let message = it.error?.localizedDescription ?? ""
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.isCurrent(observed) else { return }
                 if ready { self.consecutiveFailures = 0; self.updateNowPlaying() }
                 if failed { self.handleFailure(message) }
             }
@@ -347,7 +362,10 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
             forName: .AVPlayerItemFailedToPlayToEndTime, object: avItem, queue: .main) { [weak self] n in
             let err = (n.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?
                 .localizedDescription ?? ""
-            Task { @MainActor in self?.handleFailure(err) }
+            Task { @MainActor in
+                guard let self, self.isCurrent(observed) else { return }
+                self.handleFailure(err)
+            }
         })
         if isRadio {
             // Radio cortada (WiFi, servidor): se reconecta sola si en 6 s
@@ -358,10 +376,40 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
             })
         }
     }
+    private func isCurrent(_ observed: ObjectIdentifier) -> Bool {
+        av.currentItem.map { ObjectIdentifier($0) } == observed
+    }
     private func handleFailure(_ detail: String) {
         guard let item = queue[safe: index] else { return }
+        let converted = convertedID == item.id
+        let format = item.ratingKey == nil ? ""
+            : " (" + item.url.pathExtension + (converted ? ", convertida" : "") + ")"
         ClientLog.report(tab: "Reproductor", category: "reproduccion",
-                         message: "Fallo al reproducir: " + item.title + " " + detail)
+                         message: "Fallo al reproducir: " + item.title + format + " " + detail)
+        if !item.isRadio {
+            let position = max(elapsedSeconds(), lastStart)
+            // Si había sonado un buen rato, es otro fallo distinto.
+            if position - lastStart > 30 { attempts = 0 }
+            let canConvert = item.ratingKey.flatMap { plex?.convertedURL(ratingKey: $0) } != nil
+            switch PureLogic.trackRecovery(attempts: attempts, canConvert: canConvert,
+                                           converted: converted) {
+            case .retry(let seconds):
+                attempts += 1
+                trackRetryTask?.cancel()
+                trackRetryTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                    // En pausa no se arranca: al seguir ya se pide de nuevo.
+                    guard let self, !Task.isCancelled, self.isPlaying,
+                          self.queue[safe: self.index]?.id == item.id else { return }
+                    self.playCurrent(resumeAt: position, retrying: true)
+                }
+                return
+            case .convert:
+                playCurrent(resumeAt: position, converted: true, retrying: true)
+                return
+            case .skip: break
+            }
+        }
         if item.isRadio {
             scheduleRadioReconnect(after: 2)
             return
@@ -414,12 +462,19 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         let nextIndex = index + 1 < queue.count ? index + 1
             : (repeatMode == .all && !queue.isEmpty ? 0 : -1)
         guard nextIndex >= 0, nextIndex != index, let next = queue[safe: nextIndex],
-              !next.isRadio else { return }
+              !next.isRadio,
+              next.ratingKey == nil
+                || !PureLogic.needsConversion(fileExtension: next.url.pathExtension)
+        else { return }
         if preloaded?.url == next.url { return }
         let item = AVPlayerItem(url: next.url)
         item.preferredForwardBufferDuration = 30
-        Task { _ = try? await item.asset.load(.isPlayable) }
         preloaded = (next.url, item)
+        // Si la precarga falla se tira: usarla después haría saltar la canción.
+        Task { [weak self] in
+            let playable = (try? await item.asset.load(.isPlayable)) ?? false
+            if !playable, self?.preloaded?.item === item { self?.preloaded = nil }
+        }
     }
     // Un solo audio a la vez: al empezar un vídeo se pausa la
     // música/radio/podcast; al salir se reanuda solo si estaba sonando.
@@ -452,6 +507,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         reportTimeline(state: "stopped")
         savePodcastPosition()
         radioRetryTask?.cancel()
+        trackRetryTask?.cancel()
         av.pause()
         av.replaceCurrentItem(with: nil)
         for o in itemObservers { NotificationCenter.default.removeObserver(o) }

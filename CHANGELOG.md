@@ -3,6 +3,16 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.1.5 — 30-12-2026
+
+- Reproductor: la carátula ya no sale cortada por arriba ni quedan fuera de
+  la pantalla «Cerrar» y «Parar». Ahora va la carátula a la izquierda y el
+  título y los botones a la derecha.
+- Música y podcasts: si una canción falla al empezar se vuelve a pedir sola
+  (dos veces) en vez de pasar a la siguiente, y una precarga fallida ya no
+  se usa. Si sigue sin sonar, se le pide a Plex convertida; solo se salta
+  si tampoco así funciona.
+
 ## 1.1.4 — 29-12-2026
 
 - TV: grupo «Música TV» con videoclips (MTV Biggest Pop/Classic,

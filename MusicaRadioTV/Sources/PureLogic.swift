@@ -133,6 +133,43 @@ enum PureLogic {
         return (marks, positions)
     }
 
+    // MARK: Canciones que fallan
+
+    enum TrackRecovery: Equatable {
+        case retry(after: Double)   // la misma, pedida de nuevo
+        case convert                // la misma, convertida por Plex
+        case skip
+    }
+    // Casi siempre es un fallo pasajero al pedirla y al insistir suena:
+    // dos reintentos, luego convertida, y solo entonces la siguiente.
+    static func trackRecovery(attempts: Int, canConvert: Bool, converted: Bool) -> TrackRecovery {
+        if converted { return .skip }
+        let waits = [0.8, 2.0]
+        if waits.indices.contains(attempts) { return .retry(after: waits[attempts]) }
+        return canConvert ? .convert : .skip
+    }
+
+    // Formatos que no abre: se piden ya convertidos, sin probar antes.
+    static func needsConversion(fileExtension: String) -> Bool {
+        ["ogg", "oga", "opus", "wma", "ape", "wv", "mpc", "tta", "dsf", "dff", "mka"]
+            .contains(fileExtension.lowercased())
+    }
+    // Ruta para que Plex mande la canción convertida a AAC (sin token).
+    static func plexConversionPath(ratingKey: String, session: String, clientID: String) -> String {
+        var comps = URLComponents()
+        comps.path = "/music/:/transcode/universal/start.m3u8"
+        comps.queryItems = [
+            ("path", "/library/metadata/" + ratingKey), ("mediaIndex", "0"), ("partIndex", "0"),
+            ("protocol", "hls"), ("directPlay", "0"), ("directStream", "1"),
+            ("directStreamAudio", "1"), ("musicBitrate", "320"), ("session", session),
+            ("X-Plex-Client-Identifier", clientID), ("X-Plex-Product", "MusicaRadioTV"),
+            ("X-Plex-Platform", "tvOS"), ("X-Plex-Device", "Apple TV"),
+            ("X-Plex-Client-Profile-Extra", "add-transcode-target(type=musicProfile"
+                + "&context=streaming&protocol=hls&container=mpegts&audioCodec=aac)"),
+        ].map { URLQueryItem(name: $0.0, value: $0.1) }
+        return comps.string ?? ""
+    }
+
     // MARK: Cola guardada
 
     static func withoutPlexToken(_ url: String) -> String {

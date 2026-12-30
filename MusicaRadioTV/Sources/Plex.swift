@@ -150,6 +150,14 @@ final class Plex: ObservableObject {
         guard let key = item.partKey else { return nil }
         return URL(string: "\(serverURL)\(key)?X-Plex-Token=\(token)")
     }
+    // La misma canción, convertida por Plex a algo que la Apple TV entiende.
+    func convertedURL(ratingKey: String) -> URL? {
+        guard connected else { return nil }
+        let path = PureLogic.plexConversionPath(
+            ratingKey: ratingKey, session: UUID().uuidString, clientID: clientID)
+        return path.isEmpty ? nil
+            : URL(string: PureLogic.plexAbsolute(path, server: serverURL, token: token))
+    }
     func thumbURL(_ item: PlexItem) -> URL? {
         guard let t = item.thumb else { return nil }
         return URL(string: "\(serverURL)\(t)?X-Plex-Token=\(token)")

@@ -272,109 +272,31 @@ struct NowPlayingView: View {
     @State var showQueue = false
     @State var showLyrics = false
     var body: some View {
-        ZStack {
-            // Fondo difuminado de la carátula SOLO en el reproductor.
-            if let url = player.currentArtworkURL {
-                CachedAsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else { Color.black }
-                }
-                .ignoresSafeArea()
-                .blur(radius: 60)
-                .overlay(Color.black.opacity(0.55).ignoresSafeArea())
-            } else {
-                Color.black.ignoresSafeArea()
-            }
-            VStack(spacing: 30) {
-                if player.title.isEmpty {
+        Group {
+            if player.title.isEmpty {
+                VStack(spacing: 30) {
                     Text("Nada sonando").font(.largeTitle.bold()).foregroundStyle(.white)
                     Text("Elige música, radio o un podcast y vuelve aquí.")
                         .foregroundStyle(.white.opacity(0.8))
-                } else {
-                    artwork
-                    VStack(spacing: 8) {
-                        Text(player.title).font(.largeTitle.bold())
-                            .foregroundStyle(.white).lineLimit(2)
-                            .multilineTextAlignment(.center)
-                        Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
-                            .font(.title2).foregroundStyle(.white.opacity(0.85))
-                            .lineLimit(2).multilineTextAlignment(.center)
-                        if player.isRadio {
-                            Text("📻 Radio en directo").foregroundStyle(.white.opacity(0.8))
-                        }
-                    }
-                    if !player.isRadio {
-                        TimelineView(.periodic(from: .now, by: 1)) { _ in
-                            let elapsed = player.elapsedSeconds()
-                            let duration = player.durationSeconds()
-                            VStack(spacing: 8) {
-                                if duration > 0 {
-                                    ProgressView(value: min(elapsed / duration, 1))
-                                        .tint(.white)
-                                }
-                                HStack {
-                                    Text(timeLabel(elapsed))
-                                    Spacer()
-                                    if duration > 0 { Text("-" + timeLabel(max(duration - elapsed, 0))) }
-                                }
-                                .foregroundStyle(.white.opacity(0.85))
-                            }
-                            .frame(maxWidth: 900)
-                        }
-                    }
-                    HStack(spacing: 36) {
-                        if !player.isRadio {
-                            Button { player.toggleShuffle() } label: {
-                                Image(systemName: "shuffle")
-                            }
-                            .font(.title).opacity(player.shuffleOn ? 1 : 0.5)
-                            Button { player.previous() } label: { Image(systemName: "backward.fill") }
-                                .font(.largeTitle)
-                        }
-                        Button { player.toggle() } label: {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        }
-                        .font(.system(size: 60))
-                        if !player.isRadio {
-                            Button { player.next() } label: { Image(systemName: "forward.fill") }
-                                .font(.largeTitle)
-                            Button { player.cycleRepeat() } label: {
-                                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                            }
-                            .font(.title).opacity(player.repeatMode == .off ? 0.5 : 1)
-                        }
-                    }
-                    if !player.errorMessage.isEmpty {
-                        Text(player.errorMessage).foregroundStyle(.white.opacity(0.85))
-                    } else if player.buffering && player.isPlaying {
-                        Text("Cargando…").foregroundStyle(.white.opacity(0.85))
-                    }
-                    HStack(spacing: 20) {
-                        RoutePickerView().frame(width: 72, height: 72)
-                        if !player.isRadio { Button("Cola") { showQueue = true } }
-                        if player.currentRatingKey != nil || !player.currentArtist.isEmpty {
-                            Button("Letra") { showLyrics = true }
-                        }
-                        if player.isPodcast {
-                            Button("−30 s") { player.seekBy(-30) }
-                            Button("+30 s") { player.seekBy(30) }
-                            Button("Velocidad \(player.rate == 1 ? "1×" : String(format: "%g×", player.rate))") {
-                                player.cycleRate()
-                            }
-                        }
-                    }
-                    EqualizerView(playing: player.isPlaying)
-                }
-                HStack(spacing: 20) {
                     Button("Cerrar") { dismiss() }
-                    if !player.title.isEmpty {
-                        Button("⏹ Parar") { player.stop(); dismiss() }
+                }
+            } else {
+                // En dos columnas: apilado no cabía en la tele y se cortaban
+                // la carátula por arriba y los botones por abajo.
+                HStack(spacing: 80) {
+                    VStack(spacing: 30) {
+                        artwork
+                        EqualizerView(playing: player.isPlaying)
                     }
+                    controls.frame(maxWidth: 1000)
                 }
             }
-            .padding(60)
         }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Con la letra «muy grande» los controles volverían a no caber.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .background { backdrop }
         .onPlayPauseCommand { player.toggle() }
         .onExitCommand { dismiss() }
         .fullScreenCover(isPresented: $showQueue) {
@@ -383,6 +305,101 @@ struct NowPlayingView: View {
         .fullScreenCover(isPresented: $showLyrics) {
             LyricsView { showLyrics = false }
         }
+    }
+    var controls: some View {
+        VStack(alignment: .leading, spacing: 30) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(player.title).font(.largeTitle.bold())
+                    .foregroundStyle(.white).lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
+                    .font(.title2).foregroundStyle(.white.opacity(0.85))
+                    .lineLimit(2).minimumScaleFactor(0.7)
+                if player.isRadio {
+                    Text("📻 Radio en directo").foregroundStyle(.white.opacity(0.8))
+                }
+            }
+            if !player.isRadio {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let elapsed = player.elapsedSeconds()
+                    let duration = player.durationSeconds()
+                    VStack(spacing: 8) {
+                        if duration > 0 {
+                            ProgressView(value: min(elapsed / duration, 1))
+                                .tint(.white)
+                        }
+                        HStack {
+                            Text(timeLabel(elapsed))
+                            Spacer()
+                            if duration > 0 { Text("-" + timeLabel(max(duration - elapsed, 0))) }
+                        }
+                        .foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+            }
+            HStack(spacing: 36) {
+                if !player.isRadio {
+                    Button { player.toggleShuffle() } label: {
+                        Image(systemName: "shuffle")
+                    }
+                    .font(.title).opacity(player.shuffleOn ? 1 : 0.5)
+                    Button { player.previous() } label: { Image(systemName: "backward.fill") }
+                        .font(.largeTitle)
+                }
+                Button { player.toggle() } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                }
+                .font(.system(size: 60))
+                if !player.isRadio {
+                    Button { player.next() } label: { Image(systemName: "forward.fill") }
+                        .font(.largeTitle)
+                    Button { player.cycleRepeat() } label: {
+                        Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
+                    }
+                    .font(.title).opacity(player.repeatMode == .off ? 0.5 : 1)
+                }
+            }
+            if !player.errorMessage.isEmpty {
+                Text(player.errorMessage).foregroundStyle(.white.opacity(0.85))
+            } else if player.buffering && player.isPlaying {
+                Text("Cargando…").foregroundStyle(.white.opacity(0.85))
+            }
+            HStack(spacing: 20) {
+                RoutePickerView().frame(width: 72, height: 72)
+                if !player.isRadio { Button("Cola") { showQueue = true } }
+                if player.currentRatingKey != nil || !player.currentArtist.isEmpty {
+                    Button("Letra") { showLyrics = true }
+                }
+                if player.isPodcast {
+                    Button("−30 s") { player.seekBy(-30) }
+                    Button("+30 s") { player.seekBy(30) }
+                    Button("Velocidad \(player.rate == 1 ? "1×" : String(format: "%g×", player.rate))") {
+                        player.cycleRate()
+                    }
+                }
+            }
+            HStack(spacing: 20) {
+                Button("Cerrar") { dismiss() }
+                Button("⏹ Parar") { player.stop(); dismiss() }
+            }
+        }
+    }
+    // Fondo difuminado de la carátula SOLO en el reproductor.
+    var backdrop: some View {
+        Color.black
+            .overlay {
+                if let url = player.currentArtworkURL {
+                    CachedAsyncImage(url: url) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else { Color.black }
+                    }
+                    .blur(radius: 60)
+                    .overlay(Color.black.opacity(0.55))
+                }
+            }
+            .clipped()
+            .ignoresSafeArea()
     }
     @ViewBuilder var artwork: some View {
         if let url = player.currentArtworkURL {
