@@ -12,6 +12,11 @@ struct GlobalSearchView: View {
     @AppStorage("focusMode") var focusMode = false
     @EnvironmentObject var plex: Plex
     @EnvironmentObject var player: Player
+    @AppStorage("pinnedTabs") var pinnedTabs = ""
+    @AppStorage("hiddenTabs") var hiddenTabs = ""
+    var youtubeHidden: Bool {
+        PureLogic.tabMode("YouTube", pinned: pinnedTabs, hidden: hiddenTabs) == .hidden
+    }
     @State var query = ""
     @State var searching = false
     @State var searched = ""
@@ -43,7 +48,8 @@ struct GlobalSearchView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     Section("Buscar en todo") {
-                        TextField("Música, vídeo, radio, podcast o YouTube", text: $query)
+                        TextField(youtubeHidden ? "Música, vídeo, radio o podcast"
+                                  : "Música, vídeo, radio, podcast o YouTube", text: $query)
                             .onSubmit { Task { await search() } }
                         Text("🎤 Por voz: entra en el campo y mantén pulsado el micrófono del mando para dictar.")
                             .font(.callout).foregroundStyle(.secondary)
@@ -51,7 +57,9 @@ struct GlobalSearchView: View {
                             Task { await search() }
                         }
                         if searching {
-                            WaitingView(label: "Buscando en Plex, vídeos, radio, podcasts y YouTube…")
+                            WaitingView(label: youtubeHidden
+                                        ? "Buscando en Plex, vídeos, radio y podcasts…"
+                                        : "Buscando en Plex, vídeos, radio, podcasts y YouTube…")
                                 .foregroundStyle(.secondary)
                         }
                         if !actionStatus.isEmpty {
@@ -75,9 +83,11 @@ struct GlobalSearchView: View {
                             statusText(podcastStatus, empty: podcastResults.isEmpty)
                             ForEach(podcastResults) { podcastRow($0) }
                         }
-                        Section("YouTube") {
-                            statusText(ytStatus, empty: ytResults.isEmpty)
-                            ForEach(ytResults) { ytRow($0) }
+                        if !youtubeHidden {
+                            Section("YouTube") {
+                                statusText(ytStatus, empty: ytResults.isEmpty)
+                                ForEach(ytResults) { ytRow($0) }
+                            }
                         }
                     }
                 }
@@ -297,6 +307,8 @@ struct GlobalSearchView: View {
         if searched == q { podcastResults = r.0; podcastStatus = r.1 }
     }
     @MainActor func showYouTube(_ q: String) async {
+        // Oculta: ni se pregunta. El texto es por si se vuelve a mostrar.
+        if youtubeHidden { ytStatus = "Vuelve a buscar para ver YouTube."; return }
         let r = await searchYouTube(q)
         guard searched == q else { return }
         ytResults = r.0; ytStatus = r.1

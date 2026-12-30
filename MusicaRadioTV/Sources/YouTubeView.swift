@@ -524,7 +524,6 @@ struct ShortsPlayerView: View {
 struct YouTubeView: View {
     @AppStorage("focusMode") var focusMode = false
     @State var query = ""
-    @State var link = ""
     @State var channelLink = ""
     @State var results: [YTResult] = []
     @State var channels: [YTChannel] = []
@@ -538,7 +537,7 @@ struct YouTubeView: View {
     @State var shortsStatus = ""
     @State var showShorts = false
     @State var shortsIndex = 0
-    @State var quality = UserDefaults.standard.string(forKey: "ytQuality") ?? "1080"
+    @AppStorage("ytQuality") var quality = "1080"
     var base: String {
         PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
                               fallback: PureLogic.defaultServiceBase)
@@ -602,7 +601,7 @@ struct YouTubeView: View {
             .fullScreenCover(isPresented: $showShorts) {
                 ShortsPlayerView(items: shorts, index: shortsIndex, base: base,
                                  onDownload: { r in
-                                     Task { await download(url: nil, key: r.id, title: r.title) }
+                                     Task { await download(key: r.id, title: r.title) }
                                  },
                                  onRemove: { r in
                                      let wasLater = watchLater.contains { $0.id == r.id }
@@ -712,9 +711,9 @@ struct YouTubeView: View {
 
     @ViewBuilder func actions(_ r: YTResult) -> some View {
         Button("▶ Ver") { Task { await play(r) } }
-        Button("⬇ Descargar vídeo") { jobStatus[r.id] = PureLogic.actionConfirmation("descargar"); Task { await download(url: nil, key: r.id, title: r.title) } }
+        Button("⬇ Descargar vídeo") { jobStatus[r.id] = PureLogic.actionConfirmation("descargar"); Task { await download(key: r.id, title: r.title) } }
         Button("🎵 Descargar audio") {
-            Task { await download(url: nil, key: r.id, title: r.title, audio: true) }
+            Task { await download(key: r.id, title: r.title, audio: true) }
         }
         if watchLater.contains(where: { $0.id == r.id }) {
             Button("Quitar de Ver después") {
@@ -783,23 +782,16 @@ struct YouTubeView: View {
         .focusSection()
     }
 
-    // Lo menos usado, abajo del todo: enlace directo, calidad y canales.
+    // Lo menos usado, abajo del todo: calidad y canales. Los enlaces
+    // sueltos se pegan en Descargas.
     @ViewBuilder var manageSection: some View {
         VStack(alignment: .leading, spacing: 18) {
             Text("Descargas y canales").font(.headline)
-            if !focusMode {
-                TextField("Pegar enlace de vídeo o playlist (máx. 100)", text: $link)
-                    .onSubmit { Task { await download(url: link, key: link, title: link) } }
-                if let s = jobStatus[link], !link.isEmpty {
-                    Text(s).foregroundStyle(.secondary)
-                }
-            }
             HStack(spacing: 20) {
                 Text("Calidad al descargar")
                 ForEach(["720", "1080", "best"], id: \.self) { q in
                     Button((quality == q ? "✓ " : "") + (q == "best" ? "Mejor" : q + "p")) {
                         quality = q
-                        UserDefaults.standard.set(q, forKey: "ytQuality")
                     }
                 }
             }
@@ -966,9 +958,9 @@ struct YouTubeView: View {
             status = message
         }
     }
-    func download(url: String?, key: String, title: String, audio: Bool = false) async {
-        var body: [String: Any] = ["title": title, "quality": quality, "audio": audio]
-        if let url, !url.isEmpty { body["url"] = url } else { body["id"] = key }
+    func download(key: String, title: String, audio: Bool = false) async {
+        var body: [String: Any] = ["id": key, "title": title, "quality": quality,
+                                   "audio": audio]
         // Si ya avisó de duplicado, la segunda pulsación descarga igual.
         if (jobStatus[key] ?? "").hasPrefix("Ya está en el disco") { body["force"] = true }
         guard let obj = await api("/api/download", method: "POST", body: body) as? [String: Any] else {
@@ -988,7 +980,6 @@ struct YouTubeView: View {
             return
         }
         jobStatus[key] = "En cola…"
-        status = (obj["type"] as? String) == "playlist" ? "Descargando playlist…" : status
         for _ in 0..<900 {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard let jobs = await api("/api/jobs") as? [[String: Any]],
@@ -1001,7 +992,6 @@ struct YouTubeView: View {
             if total > 0 { text += " · \(done) de \(total)" }
             if let w = j["warning"] as? String, !w.isEmpty { text += " · \(w)" }
             jobStatus[key] = text
-            if key == link { status = text }
             if ["hecho", "error", "ya existe"].contains(st) { break }
         }
     }

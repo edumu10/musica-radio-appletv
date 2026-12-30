@@ -136,7 +136,7 @@ enum SettingsBackup {
                              "ytQuality", "videoRate", "ytdlBase", "davBase",
                              "lastStationURL", "focusMode", "themeMode", "fontScale",
                              "iptvListURL", "lastTVChannel", "podcastRate", "homeOrderByUsage",
-                             "scrubSensitivity", "groupTabs"]
+                             "scrubSensitivity", "groupTabs", "pinnedTabs", "hiddenTabs"]
     static let stringArrayKeys = ["knownVideoIDs", "iptvFavorites", "podcastKnown"]
 
     static let progressKey = "progress"

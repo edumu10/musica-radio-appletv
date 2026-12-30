@@ -75,6 +75,8 @@ struct DownloadsView: View {
     @State var podJob: [String: String] = [:]
     @ObservedObject var podLib = PodcastLibrary.shared
     @State var ytJob: [String: String] = [:]
+    @State var link = ""
+    @AppStorage("ytQuality") var quality = "1080"
 
     var base: String {
         PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
@@ -214,6 +216,23 @@ struct DownloadsView: View {
                         }
                     }
                 }
+                }
+                if kind == "youtube" {
+                    Section("Descargar de YouTube") {
+                        if !focusMode {
+                            TextField("Pegar enlace de vídeo o playlist (máx. 100)", text: $link)
+                                .onSubmit { Task { await downloadLink() } }
+                            Button("⬇ Descargar enlace") { Task { await downloadLink() } }
+                            if let s = ytJob[linkKey] {
+                                Text(s).foregroundStyle(.secondary)
+                            }
+                        }
+                        Picker("Calidad al descargar", selection: $quality) {
+                            Text("720p").tag("720")
+                            Text("1080p").tag("1080")
+                            Text("Mejor").tag("best")
+                        }
+                    }
                 }
                 if kind == "youtube" && !ytWatched.isEmpty {
                     // Lo visto en la app, lo último primero. OK descarga el
@@ -456,21 +475,32 @@ struct DownloadsView: View {
         }
     }
     func downloadYT(_ v: YTResult, audio: Bool) async {
-        let quality = UserDefaults.standard.string(forKey: "ytQuality") ?? "1080"
-        ytJob[v.id] = "Enviando…"
-        var body: [String: Any] = ["id": v.id, "title": v.title,
-                                   "quality": quality, "audio": audio]
-        if (ytJob[v.id] ?? "").hasPrefix("Ya está en el disco") { body["force"] = true }
+        await sendYT(["id": v.id, "title": v.title, "audio": audio], key: v.id)
+    }
+    var linkKey: String { link.trimmingCharacters(in: .whitespacesAndNewlines) }
+    func downloadLink() async {
+        let url = linkKey
+        guard !url.isEmpty else { return }
+        await sendYT(["url": url, "title": url, "audio": false], key: url)
+    }
+    func sendYT(_ request: [String: Any], key: String) async {
+        let before = ytJob[key] ?? ""
+        guard before != "Enviando…", before != "En cola…" else { return }
+        var body = request
+        body["quality"] = quality
+        // Si ya avisó de duplicado, la segunda pulsación descarga igual.
+        if before.hasPrefix("Ya está en el disco") { body["force"] = true }
+        ytJob[key] = "Enviando…"
         let (_, obj) = await api("/api/download", method: "POST", body: body)
         if let o = obj as? [String: Any], o["duplicate"] as? Bool == true {
-            ytJob[v.id] = "Ya está en el disco: \(o["existing"] as? String ?? ""). "
+            ytJob[key] = "Ya está en el disco: \(o["existing"] as? String ?? ""). "
                 + "Pulsa Descargar otra vez para bajarlo igualmente."
             return
         }
         guard let o = obj as? [String: Any], let jobId = o["id"] as? String else {
-            ytJob[v.id] = "El ordenador de casa no responde. Inténtalo otra vez."; return
+            ytJob[key] = "El ordenador de casa no responde. Inténtalo otra vez."; return
         }
-        ytJob[v.id] = "En cola…"
+        ytJob[key] = "En cola…"
         for _ in 0..<900 {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             let (_, jo) = await api("/api/jobs")
@@ -478,8 +508,13 @@ struct DownloadsView: View {
                   let j = jobs.first(where: { ($0["id"] as? String) == jobId }) else { continue }
             let st = j["status"] as? String ?? ""
             let pr = j["progress"] as? Int ?? 0
-            ytJob[v.id] = st == "error" ? "Error: \(j["error"] as? String ?? "")"
+            ytJob[key] = st == "error" ? "Error: \(j["error"] as? String ?? "")"
                 : (st == "hecho" ? "✓ Descargado" : "\(st) \(pr)%")
+            // Las playlists cuentan vídeos.
+            if let total = j["total"] as? Int, total > 0 {
+                ytJob[key, default: ""] += " · \(j["done"] as? Int ?? 0) de \(total)"
+            }
+            if let w = j["warning"] as? String, !w.isEmpty { ytJob[key, default: ""] += " · \(w)" }
             if ["hecho", "error", "ya existe"].contains(st) { break }
         }
     }

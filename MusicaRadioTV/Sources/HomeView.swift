@@ -13,6 +13,11 @@ import UIKit
 struct HomeView: View {
     @EnvironmentObject var plex: Plex
     @EnvironmentObject var player: Player
+    @AppStorage("pinnedTabs") var pinnedTabs = ""
+    @AppStorage("hiddenTabs") var hiddenTabs = ""
+    var youtubeHidden: Bool {
+        PureLogic.tabMode("YouTube", pinned: pinnedTabs, hidden: hiddenTabs) == .hidden
+    }
     @State var continueItems: [ContinueItem] = []
     @State var history: [HistoryItem] = []
     @State var favorites: [Station] = []
@@ -35,7 +40,8 @@ struct HomeView: View {
 
     // Novedades: vídeos nuevos del disco y de los canales de
     // YouTube seguidos, en una sola fila.
-    var newsCount: Int { newVideos.count + ytNew.count }
+    var ytShown: [YTResult] { youtubeHidden ? [] : ytNew }
+    var newsCount: Int { newVideos.count + ytShown.count }
     // Añadidos recientemente sin repetir lo que ya sale arriba.
     var latestShown: [DavEntry] {
         let ids = PureLogic.homeLatestIds(
@@ -86,6 +92,9 @@ struct HomeView: View {
                 .padding(.vertical, 40)
             }
             .tabHeader("Inicio") { Task { await load() } }
+            .onChange(of: youtubeHidden) { _, hidden in
+                if !hidden { Task { await load() } }
+            }
             .task {
                 await load()
                 // Seguir viendo sin fricción: al abrir, el último vídeo
@@ -209,7 +218,7 @@ struct HomeView: View {
                     videoCard(e, progress: e.progressFraction,
                               subtitle: e.channel, badge: "Nuevo")
                 }
-                ForEach(ytNew.prefix(12)) { r in
+                ForEach(ytShown.prefix(12)) { r in
                     Button { Task { await playYT(r) } } label: {
                         cardLabel(imageURL: URL(string: r.thumbnail),
                                   title: PureLogic.cleanVideoTitle(name: r.title, channel: r.channel),
@@ -397,7 +406,7 @@ struct HomeView: View {
             signingAutoRenew = report.signingAutoRenew
         }
         newVideos = await WebDAV.checkNews()
-        if let u = URL(string: CleanupAPI.base + "/api/channels"),
+        if !youtubeHidden, let u = URL(string: CleanupAPI.base + "/api/channels"),
            let (data, _) = try? await URLSession.shared.data(from: u),
            let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
             ytNew = arr.flatMap { c -> [YTResult] in

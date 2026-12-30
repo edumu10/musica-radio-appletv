@@ -3,6 +3,17 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.2.0 — 30-12-2026
+
+- Ajustes › Pestañas: cada pestaña puede ser Automática, Siempre visible u
+  Oculta. Al actualizar no cambia nada: todas empiezan en Automática. Se
+  guarda en la copia de ajustes.
+- Ocultar YouTube la quita también de Buscar y de las Novedades de Inicio.
+  No borra canales, «Ver después» ni descargas.
+- «Pegar enlace» pasa de la pestaña YouTube a Descargas, junto a la calidad.
+- Descargas: arreglado el «pulsa otra vez para bajarlo igualmente», que
+  volvía a avisar en vez de descargar.
+
 ## 1.1.5 — 30-12-2026
 
 - Reproductor: la carátula ya no sale cortada por arriba ni quedan fuera de

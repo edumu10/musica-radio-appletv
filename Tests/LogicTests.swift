@@ -684,4 +684,62 @@ final class LogicTests: XCTestCase {
                        "add-transcode-target(type=musicProfile&context=streaming"
                        + "&protocol=hls&container=mpegts&audioCodec=aac)")
     }
+
+    // MARK: 1.2.0
+
+    func testElegirPestanas() {
+        let all = ["Inicio", "Buscar", "Música", "Radio", "Vídeos", "YouTube",
+                   "TV", "Podcasts", "Descargas", "Ajustes", "Ayuda"]
+        let counts = ["Vídeos": 30, "YouTube": 25, "Radio": 20, "Música": 15,
+                      "TV": 2, "Podcasts": 1, "Descargas": 3]
+        func split(_ pinned: String = "", _ hidden: String = "", enabled: Bool = true,
+                   counts used: [String: Int]? = nil) -> (visible: [String], grouped: [String]) {
+            PureLogic.groupedTabs(all: all, counts: used ?? counts, enabled: enabled,
+                                  pinned: pinned, hidden: hidden)
+        }
+        // Tres fijadas dejan un hueco, para la automática más usada.
+        XCTAssertEqual(split("Podcasts,TV,Radio").visible,
+                       ["Inicio", "Buscar", "Radio", "Vídeos", "TV", "Podcasts", "Ajustes"])
+        // Cinco fijadas: se ven todas y ninguna automática.
+        let five = split("Podcasts,TV,Radio,Música,Ayuda")
+        XCTAssertEqual(five.visible, ["Inicio", "Buscar", "Música", "Radio", "TV",
+                                      "Podcasts", "Ajustes", "Ayuda"])
+        XCTAssertEqual(five.grouped, ["Vídeos", "YouTube", "Descargas"])
+        // Oculta es oculta, con la agrupación encendida o apagada.
+        for enabled in [true, false] {
+            let r = split("", "YouTube", enabled: enabled)
+            XCTAssertFalse((r.visible + r.grouped).contains("YouTube"))
+        }
+        XCTAssertTrue(split("", "YouTube", enabled: false).grouped.isEmpty)
+        // El uso de una oculta no ayuda a llegar al mínimo.
+        XCTAssertTrue(split("", "YouTube", counts: ["YouTube": 50, "Radio": 5]).grouped.isEmpty)
+        // Fijas y nombres desconocidos: como si no se hubiera tocado nada.
+        let odd = split("Karaoke", "Inicio, Buscar,Ajustes,Otra")
+        XCTAssertEqual(odd.visible, split().visible)
+        XCTAssertEqual(odd.grouped, split().grouped)
+        // Fijada y oculta a la vez: gana fijada.
+        XCTAssertTrue(split("TV", "TV").visible.contains("TV"))
+    }
+
+    func testCambiarModoDePestana() {
+        var lists = PureLogic.settingTabMode("TV", to: .pinned, pinned: "Radio", hidden: "TV,Otra")
+        XCTAssertEqual(lists.pinned, "Radio,TV")
+        XCTAssertEqual(lists.hidden, "Otra")
+        lists = PureLogic.settingTabMode("TV", to: .hidden, pinned: lists.pinned, hidden: lists.hidden)
+        XCTAssertEqual(PureLogic.tabMode("TV", pinned: lists.pinned, hidden: lists.hidden), .hidden)
+        lists = PureLogic.settingTabMode("TV", to: .automatic, pinned: lists.pinned, hidden: lists.hidden)
+        XCTAssertEqual(PureLogic.tabMode("TV", pinned: lists.pinned, hidden: lists.hidden), .automatic)
+        XCTAssertEqual(lists.pinned, "Radio")
+    }
+
+    func testPestanaAbiertaAlCambiarElReparto() {
+        func open(_ tab: String, _ grouped: [String]) -> String {
+            PureLogic.selectedTab(tab, visible: ["Inicio", "Radio", "Ajustes"], grouped: grouped)
+        }
+        XCTAssertEqual(open("Radio", ["TV"]), "Radio")
+        XCTAssertEqual(open("TV", ["TV"]), "Más")
+        XCTAssertEqual(open("Más", ["TV"]), "Más")
+        XCTAssertEqual(open("Más", []), "Inicio")
+        XCTAssertEqual(open("YouTube", ["TV"]), "Inicio")
+    }
 }

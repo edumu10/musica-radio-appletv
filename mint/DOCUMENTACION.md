@@ -8,7 +8,7 @@ el PC de Windows. Las colas se guardan en disco, así que también siguen tras u
 
 Desde el 20/12/2026 el panel también atiende a la app **«Música y Radio» del Apple TV** en
 **http://192.168.8.113:8090** (antes lo hacía el Docker «ytdl» de Proxmox, hoy parado sin
-borrar, ver [sección 1b](#1b-app-del-apple-tv-puerto-8090)). La app va por la **v1.1.5**.
+borrar, ver [sección 1b](#1b-app-del-apple-tv-puerto-8090)). La app va por la **v1.2.0**.
 
 **Si se rompe este ordenador, Proxmox o hay que reinstalar la app en el Apple TV,
 la guía completa es [../RESCATE.md](../RESCATE.md)** (también viaja una copia con la

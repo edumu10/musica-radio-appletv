@@ -964,25 +964,65 @@ enum PureLogic {
         return current
     }
 
-    // Menos pestañas a la vista: Inicio, Buscar y Ajustes nunca se
-    // esconden; de las demás se quedan las `keep` más usadas y el resto
-    // va bajo «Más». Sin uso suficiente no se agrupa nada.
+    // MARK: Qué pestañas se ven
+
+    enum TabMode: String, CaseIterable {
+        case automatic = "Automática", pinned = "Siempre visible", hidden = "Oculta"
+    }
+    // Inicio y Ajustes son fijas; Buscar va con el modo sin distracciones.
+    static let configurableTabs = ["Música", "Radio", "Vídeos", "YouTube", "TV",
+                                   "Podcasts", "Descargas", "Ayuda"]
+
+    // Las listas se guardan como texto: «Radio,TV».
+    static func tabNames(_ list: String) -> [String] {
+        list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+    static func tabMode(_ tab: String, pinned: String, hidden: String) -> TabMode {
+        guard configurableTabs.contains(tab) else { return .automatic }
+        if tabNames(pinned).contains(tab) { return .pinned }   // si está en las dos, gana
+        return tabNames(hidden).contains(tab) ? .hidden : .automatic
+    }
+    static func settingTabMode(_ tab: String, to mode: TabMode, pinned: String,
+                               hidden: String) -> (pinned: String, hidden: String) {
+        var pins = tabNames(pinned).filter { $0 != tab }
+        var hides = tabNames(hidden).filter { $0 != tab }
+        if mode == .pinned { pins.append(tab) }
+        if mode == .hidden { hides.append(tab) }
+        return (pins.joined(separator: ","), hides.joined(separator: ","))
+    }
+
+    // Menos pestañas a la vista: Inicio, Buscar, Ajustes y las fijadas
+    // nunca se esconden; las automáticas más usadas ocupan los huecos que
+    // queden hasta `keep` y el resto va bajo «Más». Sin uso suficiente no
+    // se agrupa nada. Las ocultas no salen en ningún lado.
     static func groupedTabs(all: [String], counts: [String: Int],
-                            enabled: Bool, keep: Int = 4)
+                            enabled: Bool, pinned: String = "",
+                            hidden: String = "", keep: Int = 4)
         -> (visible: [String], grouped: [String]) {
+        func mode(_ tab: String) -> TabMode { tabMode(tab, pinned: pinned, hidden: hidden) }
         let always = ["Inicio", "Buscar", "Ajustes"]
-        let rest = all.filter { !always.contains($0) }
+        let shown = all.filter { mode($0) != .hidden }
+        let rest = shown.filter { !always.contains($0) }
         let total = rest.reduce(0) { $0 + (counts[$1] ?? 0) }
         guard enabled, total >= 20, rest.count > keep else {
-            return (all, [])
+            return (shown, [])
         }
-        let ranked = rest.enumerated().sorted {
+        let automatic = rest.filter { mode($0) == .automatic }
+        let free = max(0, keep - (rest.count - automatic.count))
+        let ranked = automatic.enumerated().sorted {
             let a = counts[$0.element] ?? 0, b = counts[$1.element] ?? 0
             return a == b ? $0.offset < $1.offset : a > b
         }.map { $0.element }
-        let grouped = Array(ranked.dropFirst(keep))
-        let visible = all.filter { !grouped.contains($0) }
-        return (visible, all.filter { grouped.contains($0) })
+        let grouped = Array(ranked.dropFirst(free))
+        return (shown.filter { !grouped.contains($0) },
+                shown.filter { grouped.contains($0) })
+    }
+    // Dónde queda la pestaña abierta cuando cambia el reparto.
+    static func selectedTab(_ tab: String, visible: [String], grouped: [String]) -> String {
+        if visible.contains(tab) { return tab }
+        if grouped.contains(tab) || (tab == "Más" && !grouped.isEmpty) { return "Más" }
+        return "Inicio"
     }
 
     // ¿La versión `latest` es más nueva que `current`? Comparación

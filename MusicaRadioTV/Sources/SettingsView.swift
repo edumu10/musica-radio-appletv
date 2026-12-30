@@ -19,6 +19,8 @@ struct SettingsView: View {
     @State var usageText = ""
     @AppStorage("scrubSensitivity") var scrubSensitivity = "normal"
     @AppStorage("groupTabs") var groupTabs = true
+    @AppStorage("pinnedTabs") var pinnedTabs = ""
+    @AppStorage("hiddenTabs") var hiddenTabs = ""
     @State var healthCheckedAt: Date?
     @State var panelBackupText = ""
     @State var clientErrors: [String] = []
@@ -90,7 +92,17 @@ struct SettingsView: View {
                 }
                 Section("Pestañas") {
                     Toggle("Agrupar las poco usadas en «Más»", isOn: $groupTabs)
-                    Text("Según tu uso, las pestañas que menos tocas se guardan bajo «Más». Inicio, Buscar y Ajustes nunca se esconden. Apágalo y vuelven todas.")
+                    Text("Según tu uso, las pestañas que menos tocas se guardan bajo «Más». Inicio, Buscar y Ajustes nunca se esconden. Apágalo y vuelven todas menos las ocultas.")
+                        .foregroundStyle(.secondary)
+                    ForEach(PureLogic.configurableTabs, id: \.self) { tab in
+                        Picker(tab, selection: tabModeBinding(tab)) {
+                            ForEach(PureLogic.TabMode.allCases, id: \.self) { mode in
+                                Text(mode.rawValue).tag(mode)
+                            }
+                        }
+                    }
+                    Button("Todas en automática") { pinnedTabs = ""; hiddenTabs = "" }
+                    Text("Automática: se ve o pasa a «Más» según la uses. Siempre visible: nunca pasa a «Más». Oculta: no sale en la barra ni en «Más». Ocultar YouTube la quita también de Buscar y de las Novedades de Inicio. No se borra nada, y los canales con descarga automática se siguen descargando.")
                         .foregroundStyle(.secondary)
                 }
                 Section("Modo sin distracciones") {
@@ -425,6 +437,16 @@ struct SettingsView: View {
     static func dateText(_ ts: Double) -> String {
         let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short
         return f.string(from: Date(timeIntervalSince1970: ts))
+    }
+    func tabModeBinding(_ tab: String) -> Binding<PureLogic.TabMode> {
+        Binding(
+            get: { PureLogic.tabMode(tab, pinned: pinnedTabs, hidden: hiddenTabs) },
+            set: { mode in
+                let lists = PureLogic.settingTabMode(tab, to: mode, pinned: pinnedTabs,
+                                                     hidden: hiddenTabs)
+                pinnedTabs = lists.pinned
+                hiddenTabs = lists.hidden
+            })
     }
     func saveBackup() async {
         backupText = "Guardando copia…"

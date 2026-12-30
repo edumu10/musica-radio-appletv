@@ -8,6 +8,8 @@ struct ContentView: View {
     @AppStorage("fontScale") var fontScale = "normal"
     @AppStorage("focusMode") var focusMode = false
     @AppStorage("groupTabs") var groupTabs = true
+    @AppStorage("pinnedTabs") var pinnedTabs = ""
+    @AppStorage("hiddenTabs") var hiddenTabs = ""
     @State var usageCounts: [String: Int] = [:]
     @State var moreTab = ""
     @EnvironmentObject var player: Player
@@ -52,10 +54,6 @@ struct ContentView: View {
             await checkPanelHealth()
             if let usage = await UsageReporter.fetch() {
                 usageCounts = usage.tabCounts
-                if groupedTabs.contains(selectedTab) {
-                    moreTab = selectedTab
-                    selectedTab = "Más"
-                }
             }
             UsageReporter.record(tab: selectedTab)
             // Subir cambios de ajustes mientras la app está abierta y
@@ -68,6 +66,15 @@ struct ContentView: View {
                 if minutes % 5 == 0 { await checkPanelHealth() }
                 if minutes % 30 == 0 { await checkNewVersion() }
             }
+        }
+        // Al cambiar el reparto (uso, Ajustes o copia restaurada), la
+        // pestaña abierta puede pasar a «Más» o dejar de existir.
+        .onChange(of: [visibleTabs, groupedTabs]) { _, _ in
+            let tab = PureLogic.selectedTab(selectedTab, visible: visibleTabs,
+                                            grouped: groupedTabs)
+            guard tab != selectedTab else { return }
+            if tab == "Más" { moreTab = selectedTab }
+            selectedTab = tab
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
@@ -213,7 +220,7 @@ struct ContentView: View {
 
 
     // Pestañas: las poco usadas se agrupan bajo «Más» según las
-    // estadísticas locales (reversible en Ajustes).
+    // estadísticas locales; en Ajustes se fijan o se ocultan.
     var allTabs: [String] {
         var tabs = ["Inicio"]
         if !focusMode { tabs.append("Buscar") }
@@ -223,7 +230,8 @@ struct ContentView: View {
     }
     var tabGrouping: (visible: [String], grouped: [String]) {
         PureLogic.groupedTabs(all: allTabs, counts: usageCounts,
-                              enabled: groupTabs)
+                              enabled: groupTabs,
+                              pinned: pinnedTabs, hidden: hiddenTabs)
     }
     var visibleTabs: [String] { tabGrouping.visible }
     var groupedTabs: [String] { tabGrouping.grouped }

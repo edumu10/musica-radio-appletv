@@ -103,6 +103,7 @@ struct HelpView: View {
         ]),
         ("arrow.down.circle", "Descargas", [
             "Descargar guarda el vídeo en el disco de casa, por canal.",
+            "Para bajar un vídeo suelto, pega su enlace en Descargas › YouTube.",
             "Si ya está en el disco, la app avisa antes de bajarlo otra vez.",
             "Si una descarga se corta, sigue sola donde iba.",
         ]),
@@ -110,6 +111,7 @@ struct HelpView: View {
             "Inicio solo trae lo de siempre, continuar viendo, novedades y añadidos recientes.",
             "«Lo de siempre» pone tu radio y tu último vídeo a un toque.",
             "El resto está en su pestaña: favoritas en Radio, álbumes en Música y canales en Vídeos.",
+            "En Ajustes › Pestañas eliges cuáles se ven siempre y cuáles se ocultan.",
         ]),
         ("gearshape", "Si algo falla", [
             "Mira Ajustes: ahí se ve si todo está en verde y el último error en llano.",
