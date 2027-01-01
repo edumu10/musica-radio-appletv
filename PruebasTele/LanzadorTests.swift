@@ -142,7 +142,9 @@ final class LanzadorTests: XCTestCase {
         press(.select)
         let film = app.buttons["Película de prueba"].firstMatch
         XCTAssertTrue(film.waitForExistence(timeout: 30), "No sale el catálogo de prueba")
-        for _ in 0..<5 where !film.hasFocus { press(.down) }
+        // El foco baja a la tarjeta que pille más cerca; la película es la primera de la fila.
+        press(.down, 3)
+        for _ in 0..<5 where !film.hasFocus { press(.left) }
         if !film.hasFocus { capture("fallo-pelicula") }
         XCTAssertTrue(film.hasFocus, "No se llega a la película")
         press(.select)
@@ -150,9 +152,10 @@ final class LanzadorTests: XCTestCase {
         if !play.waitForExistence(timeout: 20) { capture("fallo-ficha") }
         XCTAssertTrue(play.exists, "No sale Reproducir en la ficha")
         Thread.sleep(forTimeInterval: 2)
+        capture("8a-ficha")
         press(.select)
         Thread.sleep(forTimeInterval: 3)
-        capture("8-video-de-butaca")
+        capture("8b-video-de-butaca")
         // Dura cuatro segundos y se cierra solo.
         Thread.sleep(forTimeInterval: 12)
         capture("9-tras-el-video")
