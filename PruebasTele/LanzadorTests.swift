@@ -124,6 +124,90 @@ final class LanzadorTests: XCTestCase {
         back(to: "Radio", max: 1)
     }
 
+    /// «Seguir viendo» junta lo de las dos apps, lo abre sin pasar por su portada y deja quitarlo.
+    func testSeguirViendo() {
+        app.terminate()
+        func hex(_ json: String) -> String { "<" + json.utf8.map { String(format: "%02x", $0) }.joined() + ">" }
+        // Butaca guarda las fechas en segundos desde 2001; FooTube, en texto.
+        func film(_ id: String, _ name: String, _ imdb: String, _ position: Int, _ updated: Int) -> String {
+            #""movie|\#(id)":{"videoId":"\#(id)","title":"\#(name)","position":\#(position),"duration":6000,"updated":\#(updated),"#
+                + #""meta":{"id":"\#(id)","type":"movie","name":"\#(name)","background":"https://images.metahub.space/background/medium/\#(imdb)/img"}}"#
+        }
+        func video(_ id: String, _ title: String, _ position: Int, _ date: String) -> String {
+            #"{"videoID":"\#(id)","position":\#(position),"duration":600,"updatedAt":"\#(date)","watched":false,"#
+                + #""video":{"id":"\#(id)","title":"\#(title)","isShort":false,"thumbnail":"https://i.ytimg.com/vi/\#(id)/hqdefault.jpg"}}"#
+        }
+        // 820454400 es el 1-1-2027. Orden: película, conejo, zombis, Sintel.
+        let films = "{" + film("prueba1", "Película de prueba", "tt0017136", 1500, 820454400 - 60)
+            + "," + film("tt0063350", "La noche de los muertos vivientes", "tt0063350", 4200, 820454400 - 86400) + "}"
+        let videos = #"{"format":1,"entries":["# + video("aqz-KE-bpKQ", "Big Buck Bunny", 300, "2026-12-31T20:00:00.000Z")
+            + "," + video("eRsGyueVLvQ", "Sintel", 120, "2026-12-29T20:00:00.000Z") + "]}"
+        let addon = #"[{"base":"http://127.0.0.1:8123","manifest":{"id":"salon.prueba","name":"Prueba","version":"1.0.0","types":["movie"],"resources":["catalog","meta","stream"],"catalogs":[{"type":"movie","id":"prueba","name":"Prueba"}]}}]"#
+        app.launchArguments = ["-lastCard", "Butaca", "-addons", hex(addon), "-subtitles-offered", "YES",
+                               "-progress", hex(films), "-watchHistory.v2", hex(videos),
+                               "-salon-video-prueba", "http://127.0.0.1:8123/prueba.mp4"]
+        app.launch()
+        func item(_ id: String) -> XCUIElement { app.buttons["seguir-" + id] }
+        let peli = item("Butaca:movie|prueba1"), conejo = item("FooTube:aqz-KE-bpKQ")
+        let zombis = item("Butaca:movie|tt0063350"), sintel = item("FooTube:eRsGyueVLvQ")
+        XCTAssertTrue(peli.waitForExistence(timeout: 90), "No sale «Seguir viendo»")
+        waitFocus("Butaca")
+        Thread.sleep(forTimeInterval: 6)
+        capture("s1-lanzador")
+        let row = [peli, conejo, zombis, sintel]
+        for (a, b) in zip(row, row.dropFirst()) {
+            XCTAssertLessThan(a.frame.minX, b.frame.minX, "No están por fecha")
+        }
+        func go(to target: XCUIElement) {
+            for _ in 0..<4 where !row.contains(where: { $0.exists && $0.hasFocus }) { press(.down) }
+            for _ in 0..<4 where !target.hasFocus {
+                press(target.frame.minX < (row.first { $0.exists && $0.hasFocus }?.frame.minX ?? 0) ? .left : .right)
+            }
+            XCTAssertTrue(target.hasFocus, "No se llega a \(target.identifier)")
+        }
+
+        // FooTube: se abre el vídeo y, al cerrarlo, se vuelve solo al lanzador.
+        go(to: conejo)
+        capture("s2-foco-en-la-fila")
+        press(.select)
+        let player = app.otherElements["player"]
+        XCTAssertTrue(player.waitForExistence(timeout: 30), "No se abre el vídeo de FooTube")
+        Thread.sleep(forTimeInterval: 2)
+        capture("s3-video-de-footube")
+        for _ in 0..<3 where player.exists { press(.menu) }
+        XCTAssertTrue(conejo.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
+        capture("s4-vuelta-de-footube")
+        XCTAssertTrue(conejo.isHittable, "Al cerrar el vídeo de FooTube no se vuelve al lanzador")
+        XCTAssertEqual(app.state, .runningForeground)
+
+        // Butaca: busca la fuente y abre el vídeo sin enseñar sus pestañas.
+        go(to: peli)
+        press(.select)
+        Thread.sleep(forTimeInterval: 3)
+        capture("s5-butaca")
+        XCTAssertFalse(app.tabBars.buttons["Mi lista"].exists, "Butaca se abre por la portada")
+        // El vídeo dura cuatro segundos y se cierra solo; queda la lista de fuentes.
+        let again = app.buttons["Volver a buscar"]
+        XCTAssertTrue(again.waitForExistence(timeout: 40), "No queda la lista de fuentes")
+        Thread.sleep(forTimeInterval: 2)
+        capture("s6-fuentes")
+        for _ in 0..<3 where !(peli.exists && peli.isHittable) { press(.menu) }
+        XCTAssertEqual(app.state, .runningForeground, "Menu ha salido de la app")
+        XCTAssertTrue(peli.isHittable, "Desde las fuentes no se vuelve al lanzador")
+
+        // Quitar uno.
+        go(to: sintel)
+        remote.press(.select, forDuration: 1.5)
+        XCTAssertTrue(app.descendants(matching: .any)["Quitar de Seguir viendo"].firstMatch
+            .waitForExistence(timeout: 10), "No sale el menú")
+        capture("s7-quitar")
+        press(.select)
+        XCTAssertTrue(sintel.waitForNonExistence(timeout: 10), "No se quita")
+        XCTAssertTrue(conejo.exists)
+        capture("s8-quitado")
+    }
+
     func testSeccionesYMas() {
         press(.right)
         waitFocus("Música")

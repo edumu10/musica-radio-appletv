@@ -1085,6 +1085,11 @@ enum PureLogic {
         (main + small).contains(last) ? last : (main.first ?? moreCard)
     }
 
+    // «Seguir viendo»: lo de las dos apps junto, primero lo último que se vio.
+    static func newestFirst<T>(_ items: [T], limit: Int = 10, date: (T) -> Date) -> [T] {
+        Array(items.sorted { date($0) > date($1) }.prefix(limit))
+    }
+
     // tvOS avisa a los 512 KB de ajustes y cierra la app al llegar a 1 MB.
     // Salón avisa antes, a los 400.
     static func settingsSizeText(bytes: Int) -> (text: String, isWarning: Bool) {

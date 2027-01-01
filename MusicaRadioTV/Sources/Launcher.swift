@@ -7,6 +7,8 @@ import SwiftUI
 // Qué tarjetas salen lo decide PureLogic.launcherCards.
 struct LauncherCard: Identifiable, Hashable {
     let name: String
+    // Lo elegido en «Seguir viendo», para abrir FooTube o Butaca por ahí.
+    var resume: String?
     var id: String { name }
 
     var icon: String {
@@ -54,14 +56,18 @@ struct LauncherView: View {
     @AppStorage("hiddenTabs") var hiddenTabs = ""
     @AppStorage("lastCard") var lastCard = ""
     @FocusState var focused: String?
+    @State var pending: [PendingItem] = []
     var cards: (main: [String], small: [String], more: [String]) {
         PureLogic.launcherCards(pinned: pinnedTabs, hidden: hiddenTabs, focusMode: focusMode)
     }
     static let columns = Array(repeating: GridItem(.fixed(400), spacing: 40), count: 4)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 48) {
-            Text("Salón").font(.title2.bold()).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: pending.isEmpty ? 48 : 40) {
+            // Con «Seguir viendo» no cabe el título cuando sale la barra de reproducción.
+            if pending.isEmpty {
+                Text("Salón").font(.title2.bold()).foregroundStyle(.secondary)
+            }
             HStack(spacing: 40) {
                 ForEach(cards.main, id: \.self) { button($0, big: true) }
             }
@@ -70,6 +76,10 @@ struct LauncherView: View {
                 ForEach(cards.small, id: \.self) { button($0, big: false) }
             }
             .focusSection()
+            if !pending.isEmpty {
+                PendingRow(items: pending) { openCard = LauncherCard(name: $0.app, resume: $0.itemID) }
+                    onRemove: { $0.remove(); pending = PendingItem.load() }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
@@ -80,6 +90,9 @@ struct LauncherView: View {
         }
         .defaultFocus($focused, PureLogic.firstFocus(last: lastCard, main: cards.main,
                                                      small: cards.small))
+        .onAppear { pending = PendingItem.load() }
+        // Al volver de FooTube o Butaca puede haber cambiado.
+        .onChange(of: openCard) { _, card in if card == nil { pending = PendingItem.load() } }
     }
     func button(_ name: String, big: Bool) -> some View {
         CardButton(card: LauncherCard(name: name), big: big) {
@@ -190,6 +203,7 @@ struct CardContent: View {
     let card: LauncherCard
     @AppStorage("themeMode") var themeMode = "dark"
     @EnvironmentObject var player: Player
+    @Environment(\.dismiss) var dismiss
 
     var body: some View {
         Group {
@@ -211,7 +225,11 @@ struct CardContent: View {
         }
     }
     @ViewBuilder var guestApp: some View {
-        if card.name == "FooTube" { FooTubeSection(onVideo: video) } else { ButacaSection(onVideo: video) }
+        if card.name == "FooTube" {
+            FooTubeSection(resume: card.resume, onVideo: video) { dismiss() }
+        } else {
+            ButacaSection(resume: card.resume, onVideo: video)
+        }
     }
     func video(_ playing: Bool) {
         if playing { player.pauseForVideo() } else { player.videoEnded() }

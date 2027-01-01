@@ -7,11 +7,20 @@ import SwiftUI
 public struct FooTubeSection: View {
     @StateObject private var session = FooTubeSession()
     @Environment(\.scenePhase) private var phase
+    private let resume: String?
     private let onVideo: (Bool) -> Void
+    private let onFinished: () -> Void
+    @State private var started = false
+    /// Se ha cerrado el vídeo elegido en el lanzador y se vuelve a él.
+    @State private var leaving = false
 
+    /// `resume` es el vídeo elegido en «Seguir viendo»: se abre por donde iba y, al
+    /// cerrarlo, `onFinished` pide volver al lanzador.
     /// `onVideo` avisa de que empieza (true) o termina (false) un vídeo.
-    public init(onVideo: @escaping (Bool) -> Void) {
+    public init(resume: String? = nil, onVideo: @escaping (Bool) -> Void, onFinished: @escaping () -> Void = {}) {
+        self.resume = resume
         self.onVideo = onVideo
+        self.onFinished = onFinished
     }
 
     public var body: some View {
@@ -27,6 +36,14 @@ public struct FooTubeSection: View {
                     try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
                 }
                 onVideo(playing)
+                if !playing { leaveIfDone() }
+            }
+            // Tapa la portada de FooTube mientras se cierra el vídeo.
+            .overlay { if leaving { Color.black.ignoresSafeArea() } }
+            .task {
+                guard !started else { return }
+                started = true
+                if let video = resume.flatMap({ FooTubeContinue.video($0) }) { session.playback.play(video) }
             }
             .onChange(of: phase, initial: true) { _, phase in
                 session.sync.scenePhaseChanged(to: phase)
@@ -38,6 +55,17 @@ public struct FooTubeSection: View {
                 session.playback.setSleepTimer(nil)
                 session.sync.scenePhaseChanged(to: .background)
             }
+    }
+
+    /// Si el vídeo falla no se sale: FooTube enseña el motivo y deja reintentar.
+    private func leaveIfDone() {
+        guard resume != nil, session.playback.failure == nil, session.playback.status == .idle else { return }
+        leaving = true
+        Task {
+            // tvOS no cierra dos pantallas a la vez: primero, la del vídeo.
+            try? await Task.sleep(for: .seconds(0.8))
+            onFinished()
+        }
     }
 }
 

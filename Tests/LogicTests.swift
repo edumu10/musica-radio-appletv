@@ -773,4 +773,15 @@ final class LogicTests: XCTestCase {
         XCTAssertFalse(PureLogic.settingsSizeText(bytes: 399 * 1024).isWarning)
         XCTAssertTrue(PureLogic.settingsSizeText(bytes: 400 * 1024).isWarning)
     }
+
+// MARK: 2.1.0
+
+    func testSeguirViendoPorFecha() {
+        let seen = [("vieja", 1.0), ("última", 3.0), ("media", 2.0)]
+        func order(_ limit: Int) -> [String] {
+            PureLogic.newestFirst(seen, limit: limit) { Date(timeIntervalSince1970: $0.1) }.map(\.0)
+        }
+        XCTAssertEqual(order(10), ["última", "media", "vieja"])
+        XCTAssertEqual(order(2), ["última", "media"])
+    }
 }

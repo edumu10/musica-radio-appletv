@@ -3,6 +3,15 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 2.1.0 — sin publicar
+
+- Lanzador: fila **Seguir viendo** con lo que dejaste a medias en FooTube y
+  Butaca, lo último primero (hasta diez). OK lo abre por donde iba, sin pasar por
+  la portada de cada app. Al cerrar un vídeo de FooTube se vuelve al lanzador; al
+  cerrar uno de Butaca queda su lista de fuentes y Atrás vuelve al lanzador.
+- Mantén pulsado OK sobre uno para quitarlo; se quita también en su app.
+- Si no hay nada a medias, el lanzador se queda como estaba.
+
 ## 2.0.1 — 1-1-2027
 
 - TV: para ordenar los favoritos, mantén pulsado OK sobre un canal y elige
