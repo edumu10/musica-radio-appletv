@@ -3,6 +3,11 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.2.3 — 1-1-2027
+
+- TV: ordenar favoritos sin ir de uno en uno. «Mover…» y luego OK en el
+  sitio donde lo quieras; Menu cancela.
+
 ## 1.2.2 — 1-1-2027
 
 - TV: los favoritos se pueden ordenar. Mantén pulsado OK sobre uno: subir,

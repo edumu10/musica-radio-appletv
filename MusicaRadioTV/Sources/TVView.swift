@@ -352,6 +352,7 @@ struct TVView: View {
     @State var status = ""
     @State var query = ""
     @State var playingIndex: Int?
+    @State var moving: TVChannel?      // favorito que espera sitio nuevo
     @State var playingList: [TVChannel] = []   // lo que recorren ◀ ▶
     var base: String {
         PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
@@ -415,15 +416,27 @@ struct TVView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if !favs.isEmpty {
-                    sectionTitle(favs.count > 1 && !filtering
-                        ? "★ Favoritos · mantén pulsado OK para ordenarlos" : "★ Favoritos")
+                    if let moving {
+                        HStack(spacing: 24) {
+                            Text("¿Dónde pongo «\(moving.name)»? Pulsa OK en el sitio que quieras.")
+                                .font(.headline)
+                            Button("Cancelar") { self.moving = nil }
+                        }
+                        .padding(.top, 16)
+                    } else {
+                        sectionTitle(favs.count > 1 && !filtering
+                            ? "★ Favoritos · mantén pulsado OK para ordenarlos" : "★ Favoritos")
+                    }
                     ForEach(favs) { ch in
                         channelRow(ch, in: favs, sortable: favs.count > 1 && !filtering)
                     }
                 }
-                ForEach(groups(shown), id: \.0) { group, list in
-                    sectionTitle(group)
-                    ForEach(list) { ch in channelRow(ch, in: shown, sortable: false) }
+                // Colocando un favorito solo se ven los sitios posibles.
+                if moving == nil {
+                    ForEach(groups(shown), id: \.0) { group, list in
+                        sectionTitle(group)
+                        ForEach(list) { ch in channelRow(ch, in: shown, sortable: false) }
+                    }
                 }
             }
             .padding(.horizontal, 20)
@@ -432,6 +445,8 @@ struct TVView: View {
         .focusSection()
         // Cada búsqueda empieza con una lista nueva, arriba del todo.
         .id(query)
+        .onChange(of: query) { _, _ in moving = nil }
+        .modifier(ExitBackModifier(active: moving != nil) { moving = nil })
     }
     func sectionTitle(_ t: String) -> some View {
         Text(t).font(.headline).foregroundStyle(.secondary).padding(.top, 16)
@@ -444,6 +459,7 @@ struct TVView: View {
     }
     @ViewBuilder func sortMenu(_ ch: TVChannel, in favs: [TVChannel]) -> some View {
         if let i = favs.firstIndex(of: ch) {
+            Button("Mover…") { moving = ch }
             if i > 0 {
                 Button("Subir") { move(ch, in: favs, to: i - 1) }
                 Button("Poner el primero") { move(ch, in: favs, to: 0) }
@@ -465,11 +481,17 @@ struct TVView: View {
                     .frame(width: 72, height: 72).cornerRadius(8)
             }
             Button {
-                playingList = list
-                playingIndex = list.firstIndex(of: ch)
+                if let pending = moving {
+                    if let target = list.firstIndex(of: ch) { move(pending, in: list, to: target) }
+                    moving = nil
+                } else {
+                    playingList = list
+                    playingIndex = list.firstIndex(of: ch)
+                }
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text((last ? "▶ " : "") + ch.name).font(.headline)
+                    Text((moving?.id == ch.id ? "↕ " : (last ? "▶ " : "")) + ch.name)
+                        .font(.headline)
                     if !now.isEmpty {
                         Text("Ahora: \(now)").opacity(0.7).lineLimit(1)
                     }
@@ -479,12 +501,13 @@ struct TVView: View {
                 }
             }
             .buttonStyle(FocusRowStyle())
-            .contextMenu { if sortable { sortMenu(ch, in: list) } }
+            .contextMenu { if sortable, moving == nil { sortMenu(ch, in: list) } }
             Button(favorites.contains(ch.id) ? "★" : "☆") {
                 if favorites.contains(ch.id) { favorites.remove(ch.id) }
                 else { favorites.insert(ch.id) }
                 IPTV.saveFavorites(favorites)
             }
+            .disabled(moving != nil)
         }
     }
     func load() async {
