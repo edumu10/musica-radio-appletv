@@ -160,6 +160,28 @@ enum PureLogic {
         index + 1 < count ? index + 1 : 0
     }
 
+    // Favoritos de TV en el orden elegido; los que aún no tienen, al final
+    // y en el orden de la lista de canales.
+    static func orderedFavorites(_ channels: [TVChannel], favorites: Set<String>,
+                                 order: [String]) -> [TVChannel] {
+        let place = Dictionary(order.enumerated().map { ($1, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        return channels.filter { favorites.contains($0.id) }.enumerated()
+            .sorted { a, b in
+                let x = place[a.element.id] ?? Int.max, y = place[b.element.id] ?? Int.max
+                return x == y ? a.offset < b.offset : x < y
+            }
+            .map { $0.element }
+    }
+    // Mueve uno dentro del orden; el destino se ajusta a los extremos.
+    static func moved(_ ids: [String], id: String, to target: Int) -> [String] {
+        guard let from = ids.firstIndex(of: id) else { return ids }
+        var result = ids
+        result.remove(at: from)
+        result.insert(id, at: min(max(target, 0), result.count))
+        return result
+    }
+
     enum LiveRetry: Equatable {
         case retry(after: Double)
         case nextStream

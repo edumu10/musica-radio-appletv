@@ -698,6 +698,24 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(step(8, 1, played: false, streams: 4), .giveUp)
     }
 
+    func testOrdenDeFavoritosDeTV() {
+        let channels = ["La 1", "La 2", "Antena 3", "Cuatro"].map {
+            TVChannel(name: $0, group: "", logo: "", tvgId: "", streams: [])
+        }
+        func names(_ order: [String]) -> [String] {
+            PureLogic.orderedFavorites(channels, favorites: ["La 1", "Antena 3", "Cuatro"],
+                                       order: order).map { $0.name }
+        }
+        XCTAssertEqual(names([]), ["La 1", "Antena 3", "Cuatro"])
+        XCTAssertEqual(names(["Cuatro"]), ["Cuatro", "La 1", "Antena 3"])
+        XCTAssertEqual(names(["Ya no está", "Cuatro", "La 2", "La 1"]),
+                       ["Cuatro", "La 1", "Antena 3"])
+        XCTAssertEqual(PureLogic.moved(["a", "b", "c"], id: "c", to: 1), ["a", "c", "b"])
+        XCTAssertEqual(PureLogic.moved(["a", "b", "c"], id: "a", to: 9), ["b", "c", "a"])
+        XCTAssertEqual(PureLogic.moved(["a", "b"], id: "a", to: -1), ["a", "b"])
+        XCTAssertEqual(PureLogic.moved(["a", "b"], id: "z", to: 0), ["a", "b"])
+    }
+
     func testArtistaYReinicioDeLaCola() {
         func line(_ artist: String, _ album: String) -> String {
             PureLogic.trackLine(artist: artist, album: album, fallback: "Otro")

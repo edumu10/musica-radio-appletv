@@ -107,6 +107,12 @@ enum IPTV {
     static func saveFavorites(_ favs: Set<String>) {
         UserDefaults.standard.set(Array(favs), forKey: "iptvFavorites")
     }
+    static func favoriteOrder() -> [String] {
+        UserDefaults.standard.stringArray(forKey: "iptvFavoriteOrder") ?? []
+    }
+    static func saveFavoriteOrder(_ order: [String]) {
+        UserDefaults.standard.set(order, forKey: "iptvFavoriteOrder")
+    }
 }
 
 struct TVPlayerView: View {
@@ -340,11 +346,13 @@ struct TVView: View {
     @AppStorage("focusMode") var focusMode = false
     @State var channels: [TVChannel] = []
     @State var favorites: Set<String> = IPTV.favorites()
+    @State var favoriteOrder = IPTV.favoriteOrder()
     @State var epg: [String: [String: String]] = [:]
     @State var loading = false
     @State var status = ""
     @State var query = ""
     @State var playingIndex: Int?
+    @State var playingList: [TVChannel] = []   // lo que recorren ◀ ▶
     var base: String {
         PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
                               fallback: PureLogic.defaultServiceBase)
@@ -380,7 +388,7 @@ struct TVView: View {
                 get: { playingIndex != nil },
                 set: { if !$0 { playingIndex = nil } })) {
                 if let i = playingIndex {
-                    TVPlayerView(channels: visible, index: i)
+                    TVPlayerView(channels: playingList, index: i)
                 }
             }
         }
@@ -402,16 +410,20 @@ struct TVView: View {
     }
     var channelList: some View {
         let shown = visible
-        let favs = shown.filter { favorites.contains($0.id) }
+        let favs = PureLogic.orderedFavorites(shown, favorites: favorites,
+                                              order: favoriteOrder)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
                 if !favs.isEmpty {
-                    sectionTitle("★ Favoritos")
-                    ForEach(favs) { ch in channelRow(ch) }
+                    sectionTitle(favs.count > 1 && !filtering
+                        ? "★ Favoritos · mantén pulsado OK para ordenarlos" : "★ Favoritos")
+                    ForEach(favs) { ch in
+                        channelRow(ch, in: favs, sortable: favs.count > 1 && !filtering)
+                    }
                 }
                 ForEach(groups(shown), id: \.0) { group, list in
                     sectionTitle(group)
-                    ForEach(list) { ch in channelRow(ch) }
+                    ForEach(list) { ch in channelRow(ch, in: shown, sortable: false) }
                 }
             }
             .padding(.horizontal, 20)
@@ -424,7 +436,26 @@ struct TVView: View {
     func sectionTitle(_ t: String) -> some View {
         Text(t).font(.headline).foregroundStyle(.secondary).padding(.top, 16)
     }
-    @ViewBuilder func channelRow(_ ch: TVChannel) -> some View {
+    func move(_ ch: TVChannel, in favs: [TVChannel], to target: Int) {
+        let ids = PureLogic.moved(favs.map { $0.id }, id: ch.id, to: target)
+        // Los que hoy no salen en la lista conservan su sitio relativo al final.
+        favoriteOrder = ids + favoriteOrder.filter { !ids.contains($0) }
+        IPTV.saveFavoriteOrder(favoriteOrder)
+    }
+    @ViewBuilder func sortMenu(_ ch: TVChannel, in favs: [TVChannel]) -> some View {
+        if let i = favs.firstIndex(of: ch) {
+            if i > 0 {
+                Button("Subir") { move(ch, in: favs, to: i - 1) }
+                Button("Poner el primero") { move(ch, in: favs, to: 0) }
+            }
+            if i < favs.count - 1 {
+                Button("Bajar") { move(ch, in: favs, to: i + 1) }
+                Button("Poner el último") { move(ch, in: favs, to: favs.count - 1) }
+            }
+        }
+    }
+    @ViewBuilder func channelRow(_ ch: TVChannel, in list: [TVChannel],
+                                 sortable: Bool) -> some View {
         let now = epg[ch.tvgId]?["now"] ?? ""
         let next = epg[ch.tvgId]?["next"] ?? ""
         let last = UserDefaults.standard.string(forKey: "lastTVChannel") == ch.id
@@ -434,7 +465,8 @@ struct TVView: View {
                     .frame(width: 72, height: 72).cornerRadius(8)
             }
             Button {
-                playingIndex = visible.firstIndex(of: ch)
+                playingList = list
+                playingIndex = list.firstIndex(of: ch)
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text((last ? "▶ " : "") + ch.name).font(.headline)
@@ -447,6 +479,7 @@ struct TVView: View {
                 }
             }
             .buttonStyle(FocusRowStyle())
+            .contextMenu { if sortable { sortMenu(ch, in: list) } }
             Button(favorites.contains(ch.id) ? "★" : "☆") {
                 if favorites.contains(ch.id) { favorites.remove(ch.id) }
                 else { favorites.insert(ch.id) }

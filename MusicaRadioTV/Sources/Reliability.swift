@@ -131,13 +131,14 @@ enum SettingsBackup {
     // contraseñas (davPass) ni token de Plex.
     static let dataKeys = ["stations", "ytWatchLater", "historyItems",
                            "continueItems", "knownVideoIDs", "podcastSubs",
-                           "iptvFavorites", "podcastKnown", "ytWatched", "podcastListened"]
+                           "iptvFavorites", "iptvFavoriteOrder", "podcastKnown", "ytWatched", "podcastListened"]
     static let scalarKeys = ["blackDelay", "repeatMode", "shuffleOn",
                              "ytQuality", "videoRate", "ytdlBase", "davBase",
                              "lastStationURL", "focusMode", "themeMode", "fontScale",
                              "iptvListURL", "lastTVChannel", "podcastRate", "homeOrderByUsage",
                              "scrubSensitivity", "groupTabs", "pinnedTabs", "hiddenTabs"]
-    static let stringArrayKeys = ["knownVideoIDs", "iptvFavorites", "podcastKnown"]
+    static let stringArrayKeys = ["knownVideoIDs", "iptvFavorites", "iptvFavoriteOrder",
+                                  "podcastKnown"]
 
     static let progressKey = "progress"
     static let localUpdatedKey = "settingsBackupLocalUpdatedAt"

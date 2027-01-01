@@ -5,6 +5,9 @@ es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
 ## 1.2.2 — 1-1-2027
 
+- TV: los favoritos se pueden ordenar. Mantén pulsado OK sobre uno: subir,
+  bajar, el primero o el último. Si abres un canal desde Favoritos, ◀ ▶
+  recorren solo los favoritos, en ese orden.
 - Reproductor y barra: el artista sale bajo el título, junto al álbum.
 - Reproductor: la carátula se ve entera aunque no sea cuadrada, y al abrirlo
   el mando empieza en play/pausa.
