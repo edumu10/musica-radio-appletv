@@ -119,7 +119,10 @@ struct TVPlayerView: View {
     @State var hideTask: Task<Void, Never>?
     @State var watchdogTask: Task<Void, Never>?
     @State var userPaused = false
-    @State var reconnects = 0
+    @State var failures = 0          // fallos desde abrirlo o desde un minuto bien
+    @State var streamFailures = 0    // los de la señal actual
+    @State var retryAt: Date?
+    @State var gaveUp = false
     // Seguimiento de la señal actual: se mide si la imagen avanza.
     @State var lastAdvance = Date()
     @State var lastLoad = Date()
@@ -147,7 +150,9 @@ struct TVPlayerView: View {
                     }
                     .onPlayPauseCommand {
                         showOverlay()
-                        if avPlayer.timeControlStatus != .paused {
+                        if gaveUp {
+                            notice = ""; start()
+                        } else if avPlayer.timeControlStatus != .paused {
                             userPaused = true; avPlayer.pause()
                         } else {
                             userPaused = false
@@ -178,7 +183,7 @@ struct TVPlayerView: View {
                         Button("⏹ Cerrar") { avPlayer?.pause(); dismiss() }
                         Button("Otra señal (\(streamIndex + 1)/\(ch.streams.count))") {
                             streamIndex = (streamIndex + 1) % ch.streams.count
-                            reconnects = 0; notice = ""
+                            notice = ""
                             start()
                         }
                     }
@@ -213,7 +218,6 @@ struct TVPlayerView: View {
         guard !channels.isEmpty else { return }
         index = (index + delta + channels.count) % channels.count
         streamIndex = 0
-        reconnects = 0
         notice = ""
         start()
     }
@@ -224,7 +228,12 @@ struct TVPlayerView: View {
         watchdogTask = Task { @MainActor in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard !Task.isCancelled, let p = avPlayer, !userPaused else { continue }
+                guard !Task.isCancelled, let p = avPlayer,
+                      !userPaused, !gaveUp else { continue }
+                if let at = retryAt {
+                    if Date() >= at { start(keepCount: true) }
+                    continue
+                }
                 checkSignal(p)
             }
         }
@@ -241,9 +250,11 @@ struct TVPlayerView: View {
                 lastAdvance = now; lastLoad = now
                 steady += 1
                 if steady >= 3 {
-                    hasPlayed = true; forced = false; reconnects = 0
+                    hasPlayed = true; forced = false
                     notice = ""
                 }
+                // Un minuto seguido bien (30 comprobaciones): borrón y cuenta nueva.
+                if steady >= 30 { failures = 0; streamFailures = 0 }
             } else { steady = 0 }
             lastTime = time
         }
@@ -259,20 +270,31 @@ struct TVPlayerView: View {
             p.playImmediately(atRate: 1)
         case .reconnect:
             let reason = reportStuck(p, ahead: ahead)
-            reconnects += 1
-            if let ch = channel, streamIndex + 1 < ch.streams.count,
-               !hasPlayed || reconnects >= 3 {
-                streamIndex += 1
-                reconnects = 0
-                notice = "Probando otra señal…"
-            } else {
-                notice = hasPlayed ? "Se cortó, reconectando…"
-                                   : "Este canal no responde ahora mismo, reintentando…"
-            }
-            // A la vista, para poder saber la causa con una foto.
-            notice += " (" + reason + ")"
-            showOverlay()
-            start(keepPlayed: true)
+            recover(reason: reason, player: p)
+        }
+    }
+    func recover(reason: String, player: AVPlayer) {
+        failures += 1
+        streamFailures += 1
+        let count = channel?.streams.count ?? 0
+        showOverlay()
+        switch PureLogic.liveRetry(failures: failures, onStream: streamFailures,
+                                   hasPlayed: hasPlayed, streams: count) {
+        case .nextStream:
+            streamIndex = (streamIndex + 1) % count
+            streamFailures = 0; hasPlayed = false
+            notice = "Probando otra señal… (" + reason + ")"
+            start(keepCount: true)
+        case .retry(let wait):
+            notice = (hasPlayed ? "Se cortó, reconectando" : "No responde, reintentando")
+                + (wait > 0 ? " en \(Int(wait)) s" : "") + "… (" + reason + ")"
+            if wait > 0 { retryAt = Date().addingTimeInterval(wait) }
+            else { start(keepCount: true) }
+        case .giveUp:
+            gaveUp = true
+            player.pause()
+            notice = "Este canal no responde. ⏯ para reintentar (" + reason + ")"
+            hideTask?.cancel()      // fijo en pantalla: ya no se intenta más
         }
     }
     // Deja en el registro del panel por qué no avanza, no solo que falló.
@@ -292,7 +314,7 @@ struct TVPlayerView: View {
                             + " (señal \(streamIndex + 1), \(reason)) " + error)
         return reason
     }
-    func start(keepPlayed: Bool = false) {
+    func start(keepCount: Bool = false) {
         guard let ch = channel, let s = ch.streams[safe: streamIndex],
               let u = URL(string: s) else { return }
         UsageReporter.record(tab: "TV", channel: ch.name)
@@ -300,7 +322,8 @@ struct TVPlayerView: View {
         userPaused = false
         lastAdvance = Date(); lastLoad = Date()
         lastTime = -1; lastBuffered = -1; forced = false; steady = 0
-        if !keepPlayed { hasPlayed = false }
+        retryAt = nil; gaveUp = false
+        if !keepCount { hasPlayed = false; failures = 0; streamFailures = 0 }
         // Sin esto el canal anterior sigue descargando hasta que se libera.
         avPlayer?.pause()
         avPlayer?.replaceCurrentItem(with: nil)

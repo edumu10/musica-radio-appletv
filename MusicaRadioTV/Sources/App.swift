@@ -373,6 +373,7 @@ struct ContentView: View {
             .font(.title2)
             if !player.isRadio {
                 Button { player.next() } label: { Image(systemName: "forward.fill") }
+                    .opacity(player.hasNext ? 1 : 0.4)
             }
             if !player.isRadio { Button("Cola") { showQueue = true } }
             if player.currentRatingKey != nil || !player.currentArtist.isEmpty {
@@ -392,7 +393,7 @@ struct ContentView: View {
     var barSubtitle: String {
         if !player.errorMessage.isEmpty { return "⚠️ " + player.errorMessage }
         if player.buffering && player.isPlaying { return "Cargando…" }
-        let base = player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying
+        let base = player.detailLine
         if player.pausedByVideo && !player.isPlaying {
             return base.isEmpty ? "Pausado por el vídeo"
                                 : "Pausado por el vídeo · " + base

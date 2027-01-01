@@ -681,6 +681,36 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(step(stuck: 5, failed: true), .reconnect)
     }
 
+    func testCanalMuertoDejaDeReintentarse() {
+        func step(_ failures: Int, _ onStream: Int, played: Bool = true,
+                  streams: Int = 1) -> PureLogic.LiveRetry {
+            PureLogic.liveRetry(failures: failures, onStream: onStream,
+                                hasPlayed: played, streams: streams)
+        }
+        XCTAssertEqual(step(1, 1), .retry(after: 0))
+        XCTAssertEqual(step(3, 3), .retry(after: 5))
+        XCTAssertEqual(step(5, 5, played: false), .retry(after: 20))
+        XCTAssertEqual(step(6, 6), .giveUp)
+        XCTAssertEqual(step(1, 1, played: false, streams: 2), .nextStream)
+        XCTAssertEqual(step(2, 2, streams: 2), .retry(after: 2))
+        XCTAssertEqual(step(3, 3, streams: 2), .nextStream)
+        XCTAssertEqual(step(7, 1, played: false, streams: 4), .nextStream)
+        XCTAssertEqual(step(8, 1, played: false, streams: 4), .giveUp)
+    }
+
+    func testArtistaYReinicioDeLaCola() {
+        func line(_ artist: String, _ album: String) -> String {
+            PureLogic.trackLine(artist: artist, album: album, fallback: "Otro")
+        }
+        XCTAssertEqual(line("Vetusta Morla", "Mapas"), "Vetusta Morla · Mapas")
+        XCTAssertEqual(line("Blur", "Blur"), "Blur")
+        XCTAssertEqual(line("Blur", ""), "Blur")
+        XCTAssertEqual(line("", "Mapas"), "Otro")
+        XCTAssertEqual(PureLogic.restartIndex(index: 9, count: 10), 0)
+        XCTAssertEqual(PureLogic.restartIndex(index: 0, count: 1), 0)
+        XCTAssertEqual(PureLogic.restartIndex(index: 9, count: 12), 10)
+    }
+
     func testCancionConvertidaPorPlex() throws {
         XCTAssertTrue(PureLogic.needsConversion(fileExtension: "OGG"))
         XCTAssertTrue(PureLogic.needsConversion(fileExtension: "wma"))

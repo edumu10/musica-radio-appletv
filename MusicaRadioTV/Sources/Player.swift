@@ -208,6 +208,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     }
     private func syncQueue() {
         queueItems = queue; currentIndex = index
+        updateRemoteCommands()
         scheduleQueueSave()
     }
     private func shuffleUpcoming() {
@@ -234,6 +235,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     func cycleRepeat() {
         repeatMode = repeatMode == .off ? .all : (repeatMode == .all ? .one : .off)
         UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeatMode")
+        updateRemoteCommands()
         preloadNext()
     }
     func toggleShuffle() {
@@ -520,11 +522,17 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         currentArtist = ""; currentAlbum = ""
         isPlaying = false; black = false; buffering = false
         pausedByVideo = false; wasPlayingBeforeVideo = false
+        queueFinished = false
+        // Fuera temporizador y fundido: si no, lo siguiente sonaba casi mudo.
+        setSleep(minutes: nil)
+        artworkTask?.cancel(); nowPlayingArtwork = nil
         timelineTask?.cancel()
         updateIdleTimer()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
     func seekTo(_ seconds: Double) {
+        // Moverse por la última pista ya terminada: play sigue desde ahí.
+        if queueFinished { queueFinished = false; scheduleQueueSave() }
         av.seek(to: CMTime(seconds: max(0, seconds), preferredTimescale: 600)) { [weak self] _ in
             Task { @MainActor in self?.updateNowPlayingTime() }
         }
@@ -572,6 +580,12 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     func updateIdleTimer() {
         UIApplication.shared.isIdleTimerDisabled = isPlaying
     }
+    // Artista y álbum, o lo que traiga la radio o el podcast.
+    var detailLine: String {
+        if !nowPlaying.isEmpty { return nowPlaying }
+        return PureLogic.trackLine(artist: currentArtist, album: currentAlbum,
+                                   fallback: subtitle)
+    }
     var isRadio: Bool { queue[safe: index]?.isRadio ?? false }
     var hasNext: Bool { index + 1 < queue.count || (repeatMode == .all && queue.count > 1) }
     func elapsedSeconds() -> Double {
@@ -600,6 +614,11 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
                 playCurrent()
                 return
             }
+            if queueFinished {
+                index = PureLogic.restartIndex(index: index, count: queue.count)
+                playCurrent(resumeAt: 0)
+                return
+            }
             if av.currentItem == nil || av.currentItem?.status == .failed {
                 playCurrent(resumeAt: elapsedSeconds()); return
             }
@@ -615,6 +634,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         consecutiveFailures = 0
         if index + 1 < queue.count { index += 1; playCurrent(resumeAt: 0) }
         else if repeatMode == .all { index = 0; playCurrent(resumeAt: 0) }
+        else { flashError("No hay nada más en la cola") }
     }
     func previous() {
         guard !queue.isEmpty, !isRadio else { return }
@@ -724,6 +744,11 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         info[MPNowPlayingInfoPropertyPlaybackRate] = playbackRate
         if let nowPlayingArtwork { info[MPMediaItemPropertyArtwork] = nowPlayingArtwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        updateRemoteCommands()
+    }
+    // También al cambiar la cola: añadir una canción activa «siguiente».
+    private func updateRemoteCommands() {
+        guard let item = queue[safe: index] else { return }
         let c = MPRemoteCommandCenter.shared()
         c.nextTrackCommand.isEnabled = !item.isRadio && hasNext
         c.previousTrackCommand.isEnabled = !item.isRadio

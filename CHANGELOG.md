@@ -3,6 +3,18 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.2.2 — 1-1-2027
+
+- Reproductor y barra: el artista sale bajo el título, junto al álbum.
+- Reproductor: la carátula se ve entera aunque no sea cuadrada, y al abrirlo
+  el mando empieza en play/pausa.
+- «Siguiente» se ve atenuado si no hay nada más en la cola, y al pulsarlo lo
+  dice. Tras añadir una canción, también funciona desde el mando.
+- Al terminar la cola, play vuelve a empezar (o sigue con lo que añadieras).
+- «Parar» quita el temporizador y deja el volumen normal.
+- TV: un canal que no responde se reintenta cada vez más despacio, probando
+  sus otras señales, y al final para y lo dice. ⏯ lo intenta de nuevo.
+
 ## 1.2.1 — 1-1-2027
 
 - TV: un canal que tarda en cargar ya no se reinicia una y otra vez, que lo

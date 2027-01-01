@@ -271,6 +271,7 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) var dismiss
     @State var showQueue = false
     @State var showLyrics = false
+    @FocusState var playFocused: Bool
     var body: some View {
         Group {
             if player.title.isEmpty {
@@ -297,6 +298,7 @@ struct NowPlayingView: View {
         // Con la letra «muy grande» los controles volverían a no caber.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .background { backdrop }
+        .defaultFocus($playFocused, true)
         .onPlayPauseCommand { player.toggle() }
         .onExitCommand { dismiss() }
         .fullScreenCover(isPresented: $showQueue) {
@@ -312,7 +314,7 @@ struct NowPlayingView: View {
                 Text(player.title).font(.largeTitle.bold())
                     .foregroundStyle(.white).lineLimit(2)
                     .minimumScaleFactor(0.7)
-                Text(player.nowPlaying.isEmpty ? player.subtitle : player.nowPlaying)
+                Text(player.detailLine)
                     .font(.title2).foregroundStyle(.white.opacity(0.85))
                     .lineLimit(2).minimumScaleFactor(0.7)
                 if player.isRadio {
@@ -350,9 +352,12 @@ struct NowPlayingView: View {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                 }
                 .font(.system(size: 60))
+                .focused($playFocused)
                 if !player.isRadio {
                     Button { player.next() } label: { Image(systemName: "forward.fill") }
                         .font(.largeTitle)
+                        // Atenuado, no desactivado: el foco saltaría solo.
+                        .opacity(player.hasNext ? 1 : 0.4)
                     Button { player.cycleRepeat() } label: {
                         Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                     }
@@ -404,15 +409,15 @@ struct NowPlayingView: View {
     @ViewBuilder var artwork: some View {
         if let url = player.currentArtworkURL {
             CachedAsyncImage(url: url) { phase in
+                // Entera aunque no sea cuadrada: rellenando se cortaban
+                // los bordes y el texto de las carátulas.
                 if let image = phase.image {
-                    image.resizable().scaledToFill()
+                    image.resizable().scaledToFit().cornerRadius(24)
                 } else {
-                    artworkPlaceholder
+                    artworkPlaceholder.cornerRadius(24)
                 }
             }
             .frame(width: 520, height: 520)
-            .clipped()
-            .cornerRadius(24)
             .shadow(radius: 30)
         } else {
             artworkPlaceholder

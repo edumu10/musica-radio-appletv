@@ -149,6 +149,34 @@ enum PureLogic {
         return canConvert ? .convert : .skip
     }
 
+    // Segunda línea del reproductor: artista y álbum, sin repetir. Radio y
+    // podcasts no traen ninguno y se quedan con su texto de siempre.
+    static func trackLine(artist: String, album: String, fallback: String) -> String {
+        if artist.isEmpty { return fallback }
+        return album.isEmpty || album == artist ? artist : artist + " · " + album
+    }
+    // Play con la cola terminada: lo añadido después o, si no hay, desde el principio.
+    static func restartIndex(index: Int, count: Int) -> Int {
+        index + 1 < count ? index + 1 : 0
+    }
+
+    enum LiveRetry: Equatable {
+        case retry(after: Double)
+        case nextStream
+        case giveUp
+    }
+    // Qué hacer cuando un canal falla. `failures`: fallos desde que lo
+    // abriste o desde que se vio un minuto seguido. `onStream`: los de esta
+    // señal. Cada vez espera más, y al final para: un canal muerto no se
+    // pide eternamente.
+    static func liveRetry(failures: Int, onStream: Int, hasPlayed: Bool,
+                          streams: Int) -> LiveRetry {
+        if failures >= max(6, streams * 2) { return .giveUp }
+        if streams > 1, !hasPlayed || onStream >= 3 { return .nextStream }
+        let waits: [Double] = [0, 2, 5, 10, 20]
+        return .retry(after: waits[min(max(onStream - 1, 0), waits.count - 1)])
+    }
+
     enum LiveRecovery: Equatable {
         case wait        // avanza, o sigue llegando señal
         case force       // hay vídeo cargado pero no arranca: empujarlo
