@@ -165,7 +165,8 @@ struct ScreenBackground: View {
     @Environment(\.colorScheme) var scheme
     var body: some View {
         ZStack {
-            scheme == .dark ? Color(white: 0.07) : Color(white: 0.93)
+            // Butaca, en negro: su tarjeta de Netflix es casi negra y no se vería.
+            scheme == .dark ? Color(white: tinted ? 0.07 : 0) : Color(white: 0.93)
             if tinted {
                 LinearGradient(colors: [Color.accentColor.opacity(0.14),
                                         Color.clear, Color.accentColor.opacity(0.06)],

@@ -7,6 +7,8 @@ final class LanzadorTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
+        // Cada prueba empieza en Butaca, sin depender de lo que abrió la anterior.
+        app.launchArguments = ["-lastCard", "Butaca"]
         app.launch()
         // Sin el panel de casa, la app espera un poco antes de mostrar nada.
         XCTAssertTrue(card("Butaca").waitForExistence(timeout: 90), "No sale el lanzador")
@@ -83,6 +85,7 @@ final class LanzadorTests: XCTestCase {
         back(to: "Más", max: 1)
         // Al abrir de nuevo, el foco empieza en la última tarjeta usada.
         app.terminate()
+        app.launchArguments = []
         app.launch()
         XCTAssertTrue(card("Más").waitForExistence(timeout: 90))
         waitFocus("Más")
