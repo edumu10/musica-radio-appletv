@@ -240,6 +240,20 @@ con la app cerrada. La app avisa en pantalla si hay versión nueva:
 al abrir la app o al arrancar el Mint, con tests antes de instalar;
 si los tests fallan, sigue la versión anterior.
 
+### Si una versión sale mal: volver a la anterior
+
+atvloadly instala la Release más nueva que no sea «Pre-release», aunque su
+número sea menor que el instalado. Para volver atrás no hay que borrar nada:
+
+1. En GitHub › Releases, edita la versión mala y marca «Set as a
+   pre-release».
+2. Reinicia el Apple TV, o pulsa «Check for updates» + «Update» en
+   atvloadly con la app cerrada. Se instala la anterior y los ajustes siguen.
+3. Para volver a la nueva, desmarca «pre-release» y repite el paso 2.
+
+La última versión sin FooTube ni Butaca dentro (antes de Salón) es la
+v1.2.2-226.
+
 ### Si una instalación se atasca en «installing»
 
 Pasó el 20-12-2026: la instalación quedó muerta sin dar error tras

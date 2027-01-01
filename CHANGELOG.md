@@ -3,7 +3,7 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
-## 2.0.0 — sin publicar
+## 2.0.0 — 1-1-2027
 
 - La app pasa a llamarse **Salón** y se abre con un lanzador de tarjetas:
   FooTube, Butaca, Música y Radio en grande; TV, Podcasts, Vídeos y Más debajo. El foco
