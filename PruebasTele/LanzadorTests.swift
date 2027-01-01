@@ -79,30 +79,31 @@ final class LanzadorTests: XCTestCase {
         press(.select)
         XCTAssertTrue(app.tabBars.buttons["Suscripciones"].waitForExistence(timeout: 30))
         press(.up, 2)
-        for _ in 0..<8 where !app.tabBars.buttons["Ajustes"].hasFocus { press(.right) }
+        press(.right, 5)
         press(.down)
-        Thread.sleep(forTimeInterval: 2)
+        let sponsor = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Patrocinio'")).firstMatch
+        XCTAssertTrue(sponsor.waitForExistence(timeout: 10), "No se llega a los ajustes de FooTube")
         capture("f2-footube-ajustes")
         back(to: "FooTube", max: 3)
     }
 
-    /// Con la radio sonando, un vídeo de FooTube la pausa y play la reanuda. Usa YouTube de
-    /// verdad: si no entrega el vídeo a las máquinas de GitHub, la prueba se salta.
-    func testUnVideoDeFooTubePausaLaRadio() throws {
+    /// Con la radio sonando, un vídeo de FooTube la pausa y play la reanuda. El vídeo
+    /// sale de PruebasTele/servidor.py: YouTube no se lo da a las máquinas de GitHub.
+    func testUnVideoDeFooTubePausaLaRadio() {
         app.terminate()
-        app.launchArguments = ["-lastCard", "Radio", "-play", "aqz-KE-bpKQ"]
+        app.launchArguments = ["-lastCard", "Radio", "-play", "aqz-KE-bpKQ",
+                               "-salon-video-prueba", "http://127.0.0.1:8123/prueba.mp4"]
         app.launch()
         playRadio()
         press(.left, 3)
         waitFocus("FooTube")
         press(.select)
         let video = app.otherElements["player"]
-        if !video.waitForExistence(timeout: 60) {
-            capture("f3-sin-video")
-            throw XCTSkip("YouTube no ha entregado el vídeo")
-        }
-        Thread.sleep(forTimeInterval: 10)
+        let opened = video.waitForExistence(timeout: 30)
+        Thread.sleep(forTimeInterval: 1)
         capture("f3-video-de-footube")
+        XCTAssertTrue(opened, "No se abre el vídeo de FooTube")
+        Thread.sleep(forTimeInterval: 5)
         back(to: "FooTube", max: 6)
         capture("f4-radio-en-pausa")
         XCTAssertTrue(app.buttons["Reproducir"].exists, "La radio no se ha quedado en pausa")
