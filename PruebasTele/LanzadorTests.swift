@@ -63,6 +63,66 @@ final class LanzadorTests: XCTestCase {
         back(to: "Butaca", max: 3)
     }
 
+    /// Sin tarjeta anterior, el foco empieza en FooTube, arriba a la izquierda.
+    func testFooTubeYVuelta() {
+        app.terminate()
+        app.launchArguments = ["-lastCard", "", "-AppleLanguages", "(es)", "-AppleLocale", "es_ES"]
+        app.launch()
+        XCTAssertTrue(card("FooTube").waitForExistence(timeout: 90))
+        waitFocus("FooTube")
+        press(.select)
+        // En español: los textos de FooTube salen de la app principal.
+        XCTAssertTrue(app.tabBars.buttons["Suscripciones"].waitForExistence(timeout: 30), "FooTube no se abre")
+        Thread.sleep(forTimeInterval: 3)
+        capture("f1-footube")
+        back(to: "FooTube", max: 3)
+        press(.select)
+        XCTAssertTrue(app.tabBars.buttons["Suscripciones"].waitForExistence(timeout: 30))
+        press(.up, 2)
+        for _ in 0..<8 where !app.tabBars.buttons["Ajustes"].hasFocus { press(.right) }
+        press(.down)
+        Thread.sleep(forTimeInterval: 2)
+        capture("f2-footube-ajustes")
+        back(to: "FooTube", max: 3)
+    }
+
+    /// Con la radio sonando, un vídeo de FooTube la pausa y play la reanuda. Usa YouTube de
+    /// verdad: si no entrega el vídeo a las máquinas de GitHub, la prueba se salta.
+    func testUnVideoDeFooTubePausaLaRadio() throws {
+        app.terminate()
+        app.launchArguments = ["-lastCard", "Radio", "-play", "aqz-KE-bpKQ"]
+        app.launch()
+        playRadio()
+        press(.left, 3)
+        waitFocus("FooTube")
+        press(.select)
+        let video = app.otherElements["player"]
+        if !video.waitForExistence(timeout: 60) {
+            capture("f3-sin-video")
+            throw XCTSkip("YouTube no ha entregado el vídeo")
+        }
+        Thread.sleep(forTimeInterval: 10)
+        capture("f3-video-de-footube")
+        back(to: "FooTube", max: 6)
+        capture("f4-radio-en-pausa")
+        XCTAssertTrue(app.buttons["Reproducir"].exists, "La radio no se ha quedado en pausa")
+        press(.playPause)
+        XCTAssertTrue(app.buttons["Pausar"].waitForExistence(timeout: 10), "Play no reanuda la radio")
+    }
+
+    /// Abre Radio desde el lanzador, pone una emisora y vuelve con ella sonando.
+    private func playRadio() {
+        XCTAssertTrue(card("Radio").waitForExistence(timeout: 90))
+        waitFocus("Radio")
+        press(.select)
+        let station = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Café del Mar'")).firstMatch
+        XCTAssertTrue(station.waitForExistence(timeout: 10))
+        for _ in 0..<12 where !station.hasFocus { press(.down) }
+        press(.select)
+        XCTAssertTrue(app.buttons["Pausar"].waitForExistence(timeout: 15), "La radio no suena")
+        back(to: "Radio", max: 1)
+    }
+
     func testSeccionesYMas() {
         press(.right)
         waitFocus("Música")
@@ -128,15 +188,7 @@ final class LanzadorTests: XCTestCase {
         let hex = addon.utf8.map { String(format: "%02x", $0) }.joined()
         app.launchArguments = ["-addons", "<\(hex)>", "-subtitles-offered", "YES", "-lastCard", "Radio"]
         app.launch()
-        XCTAssertTrue(card("Radio").waitForExistence(timeout: 90))
-        waitFocus("Radio")
-        press(.select)
-        let station = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Café del Mar'")).firstMatch
-        XCTAssertTrue(station.waitForExistence(timeout: 10))
-        for _ in 0..<12 where !station.hasFocus { press(.down) }
-        press(.select)
-        XCTAssertTrue(app.buttons["Pausar"].waitForExistence(timeout: 15), "La radio no suena")
-        back(to: "Radio", max: 1)
+        playRadio()
         press(.left, 2)
         waitFocus("Butaca")
         press(.select)

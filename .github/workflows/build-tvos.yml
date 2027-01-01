@@ -33,13 +33,14 @@ jobs:
           cd mint && python -m pytest tests -q
   pruebas-tele:
     name: Lanzador con el mando, en el simulador
-    runs-on: macos-15
+    runs-on: macos-26   # FooTube pide Xcode 26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Traer Butaca y generar el proyecto
+      - name: Traer FooTube y Butaca y generar el proyecto
         run: |
           Scripts/butaca.sh
+          Scripts/footube.sh
           find Vendor -name TVVLCKit -type f -exec file {} +
           command -v xcodegen || brew install xcodegen
           xcodegen generate
@@ -110,15 +111,15 @@ jobs:
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" capturas-salon
   build:
     needs: [service-tests, pruebas-tele]
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     permissions:
       contents: write   # publicar la Release (solo desde main)
     steps:
       - uses: actions/checkout@v4
       - name: Instalar XcodeGen
         run: brew install xcodegen
-      - name: Traer Butaca
-        run: Scripts/butaca.sh
+      - name: Traer FooTube y Butaca
+        run: Scripts/butaca.sh && Scripts/footube.sh
       - name: Generar proyecto Xcode
         run: xcodegen generate
       - name: Tests Swift de lógica pura

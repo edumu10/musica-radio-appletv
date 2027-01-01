@@ -1,8 +1,9 @@
 import ButacaKit
+import FooTubeKit
 import SwiftUI
 
-// Lanzador de Salón: tarjetas grandes arriba (Butaca, Música, Radio) y
-// pequeñas abajo. «Más» abre otra pantalla con el resto de secciones.
+// Lanzador de Salón: tarjetas grandes arriba (FooTube, Butaca, Música,
+// Radio) y pequeñas abajo. «Más» abre otra pantalla con el resto de secciones.
 // Qué tarjetas salen lo decide PureLogic.launcherCards.
 struct LauncherCard: Identifiable, Hashable {
     let name: String
@@ -10,6 +11,7 @@ struct LauncherCard: Identifiable, Hashable {
 
     var icon: String {
         switch name {
+        case "FooTube": return "play.fill"
         case "Butaca": return "play.tv.fill"
         case "Música": return "music.note"
         case "Radio": return "radio.fill"
@@ -26,7 +28,13 @@ struct LauncherCard: Identifiable, Hashable {
         }
     }
     // Dibujo propio, para las apps que ya tienen icono.
-    var artwork: String? { name == "Butaca" ? "TarjetaButaca" : nil }
+    var artwork: String? {
+        switch name {
+        case "FooTube": return "AppArtwork"
+        case "Butaca": return "TarjetaButaca"
+        default: return nil
+        }
+    }
     var color: Color {
         switch name {
         case "Música": return Color(red: 0.91, green: 0.45, blue: 0.16)
@@ -185,14 +193,13 @@ struct CardContent: View {
 
     var body: some View {
         Group {
-            if card.name == "Butaca" {
-                // Sin barra de reproducción, para no quitarle sitio; play/pausa
+            if card.name == "FooTube" || card.name == "Butaca" {
+                // Sin barra de reproducción, para no quitarles sitio; play/pausa
                 // sigue mandando en la música mientras no haya un vídeo.
-                ButacaSection { playing in
-                    if playing { player.pauseForVideo() } else { player.videoEnded() }
-                }
-                .onPlayPauseCommand { if !player.pausedByVideo { player.toggle() } }
-                .background { ScreenBackground() }
+                guestApp
+                    .onPlayPauseCommand { if !player.pausedByVideo { player.toggle() } }
+                    .background { ScreenBackground() }
+                    .preferredColorScheme(.dark)
             } else {
                 WithPlayerBar { section }
                     .background { ScreenBackground(tinted: true) }
@@ -202,6 +209,12 @@ struct CardContent: View {
         .onAppear {
             if card.name != PureLogic.moreCard { UsageReporter.record(tab: card.name) }
         }
+    }
+    @ViewBuilder var guestApp: some View {
+        if card.name == "FooTube" { FooTubeSection(onVideo: video) } else { ButacaSection(onVideo: video) }
+    }
+    func video(_ playing: Bool) {
+        if playing { player.pauseForVideo() } else { player.videoEnded() }
     }
     @ViewBuilder var section: some View {
         switch card.name {

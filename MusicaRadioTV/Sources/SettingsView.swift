@@ -61,6 +61,14 @@ struct SettingsView: View {
             updateInfo = "Sin respuesta del panel del Mint: ¿está encendido?"
         }
     }
+    // Lo guardado por las tres apps, que comparten un único almacén.
+    static func settingsBytes() -> Int {
+        guard let id = Bundle.main.bundleIdentifier,
+              let all = UserDefaults.standard.persistentDomain(forName: id),
+              let data = try? PropertyListSerialization.data(fromPropertyList: all, format: .binary, options: 0)
+        else { return 0 }
+        return data.count
+    }
     var versionText: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
@@ -228,6 +236,13 @@ struct SettingsView: View {
                     NavigationLink("Limpiar vistos") { WatchedCleanupView() }
                     NavigationLink("Buscar duplicados") { DuplicatesView() }
                     Text("Primero ves la lista y eliges; el borrado pide confirmación y solo toca la carpeta de vídeos.")
+                        .foregroundStyle(.secondary)
+                }
+                Section("Espacio de ajustes") {
+                    let size = PureLogic.settingsSizeText(bytes: Self.settingsBytes())
+                    Label(size.text, systemImage: size.isWarning ? "exclamationmark.triangle.fill" : "internaldrive")
+                        .foregroundStyle(size.isWarning ? Color.orange : Color.primary)
+                    Text("Lo que ocupan juntos los ajustes y listas de FooTube, Butaca, Música y Radio.")
                         .foregroundStyle(.secondary)
                 }
                 Section("Copia de configuración") {

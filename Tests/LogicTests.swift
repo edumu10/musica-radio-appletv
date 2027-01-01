@@ -746,12 +746,12 @@ final class LogicTests: XCTestCase {
 
     func testTarjetasDelLanzador() {
         let all = PureLogic.launcherCards()
-        XCTAssertEqual(all.main, ["Butaca", "Música", "Radio"])
+        XCTAssertEqual(all.main, ["FooTube", "Butaca", "Música", "Radio"])
         XCTAssertEqual(all.small, ["TV", "Podcasts", "Vídeos", "Más"])
         XCTAssertEqual(all.more, ["Inicio", "Buscar", "YouTube", "Descargas", "Ajustes", "Ayuda"])
-        // Ocultas: fuera. Butaca, Ajustes y «Más» no se pueden ocultar.
-        let less = PureLogic.launcherCards(hidden: "Radio,TV,YouTube,Butaca,Ajustes,Más", focusMode: true)
-        XCTAssertEqual(less.main, ["Butaca", "Música"])
+        // Ocultas: fuera. FooTube, Butaca, Ajustes y «Más» no se pueden ocultar.
+        let less = PureLogic.launcherCards(hidden: "Radio,TV,YouTube,FooTube,Butaca,Ajustes,Más", focusMode: true)
+        XCTAssertEqual(less.main, ["FooTube", "Butaca", "Música"])
         XCTAssertEqual(less.small, ["Podcasts", "Vídeos", "Más"])
         XCTAssertEqual(less.more, ["Inicio", "Descargas", "Ajustes", "Ayuda"])
         // Fijada y oculta a la vez: gana fijada, como antes.
@@ -764,7 +764,13 @@ final class LogicTests: XCTestCase {
             PureLogic.firstFocus(last: last, main: cards.main, small: cards.small)
         }
         XCTAssertEqual(first("Podcasts"), "Podcasts")
-        XCTAssertEqual(first("Radio"), "Butaca")
-        XCTAssertEqual(first(""), "Butaca")
+        XCTAssertEqual(first("Radio"), "FooTube")
+        XCTAssertEqual(first(""), "FooTube")
+    }
+
+    func testEspacioDeAjustes() {
+        XCTAssertEqual(PureLogic.settingsSizeText(bytes: 134 * 1024).text, "134 KB de 1.000")
+        XCTAssertFalse(PureLogic.settingsSizeText(bytes: 399 * 1024).isWarning)
+        XCTAssertTrue(PureLogic.settingsSizeText(bytes: 400 * 1024).isWarning)
     }
 }

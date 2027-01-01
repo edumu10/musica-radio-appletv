@@ -2,7 +2,10 @@ name: MusicaRadioTV
 options:
   bundleIdPrefix: es.edumu
   deploymentTarget:
-    tvOS: "17.0"
+    tvOS: "18.0"
+packages:
+  FooTubeCore:
+    path: Vendor/footube/Packages/FooTubeCore
 targets:
   MusicaRadioTV:
     type: application
@@ -10,8 +13,14 @@ targets:
     sources:
       - MusicaRadioTV/Sources
       - MusicaRadioTV/Resources
+      # FooTube busca aquí sus textos y su dibujo.
+      - path: Vendor/footube/App/Localizable.xcstrings
+        buildPhase: resources
+      - path: Vendor/footube/Recursos.xcassets
     dependencies:
       - target: ButacaKit
+        embed: true
+      - target: FooTubeKit
         embed: true
       - framework: Vendor/butaca/Vendor/TVVLCKit.xcframework
         embed: true
@@ -46,7 +55,7 @@ targets:
     sources:
       - path: Vendor/butaca/Sources
         excludes: ["Assets.xcassets"]
-      - Salon
+      - Salon/Butaca
     dependencies:
       - framework: Vendor/butaca/Vendor/TVVLCKit.xcframework
         embed: false
@@ -67,6 +76,23 @@ targets:
         GENERATE_INFOPLIST_FILE: "YES"
         TARGETED_DEVICE_FAMILY: "3"
         SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+  # FooTube, descargada por Scripts/footube.sh en una versión fija.
+  FooTubeKit:
+    type: framework
+    platform: tvOS
+    sources:
+      - path: Vendor/footube/App
+        excludes: ["iOS", "Assets.xcassets", "Localizable.xcstrings"]
+      - Salon/FooTube
+    dependencies:
+      - package: FooTubeCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: es.edumu.musicaradiotv.footubekit
+        GENERATE_INFOPLIST_FILE: "YES"
+        TARGETED_DEVICE_FAMILY: "3"
+        SWIFT_VERSION: "6.0"
         CODE_SIGNING_ALLOWED: "NO"
   # Recorre el lanzador con el mando en el simulador.
   PruebasTele:

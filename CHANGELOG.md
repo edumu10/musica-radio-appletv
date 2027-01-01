@@ -6,11 +6,16 @@ es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 ## 2.0.0 — sin publicar
 
 - La app pasa a llamarse **Salón** y se abre con un lanzador de tarjetas:
-  Butaca, Música y Radio en grande; TV, Podcasts, Vídeos y Más debajo. El foco
+  FooTube, Butaca, Música y Radio en grande; TV, Podcasts, Vídeos y Más debajo. El foco
   empieza en la última que usaste. «Más» reúne Inicio, Buscar, YouTube,
   Descargas, Ajustes y Ayuda.
 - **Butaca va dentro** (0.9.6), con todo lo suyo menos actualizarse sola: se
   actualiza con Salón. Sus datos se pasan con su copia de seguridad.
+- **FooTube va dentro**, la primera tarjeta, con todo lo suyo. También se
+  actualiza con Salón y sus datos se pasan con su copia de seguridad.
+- Ajustes › Espacio de ajustes dice cuánto ocupan las tres juntas y avisa a
+  los 400 KB, antes de que tvOS ponga pegas.
+- Hace falta tvOS 18.
 - Menu, desde la pantalla principal de una sección, vuelve a las tarjetas.
 - La música y la radio siguen sonando al cambiar de tarjeta. Al empezar un
   vídeo se pausan y ya no se reanudan solas: play las reanuda.

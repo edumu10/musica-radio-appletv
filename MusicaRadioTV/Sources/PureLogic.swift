@@ -1076,13 +1076,21 @@ enum PureLogic {
             cards.filter { tabMode($0, pinned: pinned, hidden: hidden) != .hidden
                 && !(focusMode && $0 == "Buscar") }
         }
-        return (shown(["Butaca", "Música", "Radio"]),
+        return (shown(["FooTube", "Butaca", "Música", "Radio"]),
                 shown(["TV", "Podcasts", "Vídeos"]) + [moreCard],
                 shown(["Inicio", "Buscar", "YouTube", "Descargas", "Ajustes", "Ayuda"]))
     }
     // Dónde empieza el foco: en la última tarjeta usada, si sigue estando.
     static func firstFocus(last: String, main: [String], small: [String]) -> String {
         (main + small).contains(last) ? last : (main.first ?? moreCard)
+    }
+
+    // tvOS avisa a los 512 KB de ajustes y cierra la app al llegar a 1 MB.
+    // Salón avisa antes, a los 400.
+    static func settingsSizeText(bytes: Int) -> (text: String, isWarning: Bool) {
+        let kb = (bytes + 1023) / 1024
+        guard kb >= 400 else { return ("\(kb) KB de 1.000", false) }
+        return ("\(kb) KB de 1.000. Queda poco sitio: borra historial en FooTube o canales y listas que no uses. Si se llena, el Apple TV cierra la app.", true)
     }
 
     // ¿La versión `latest` es más nueva que `current`? Comparación

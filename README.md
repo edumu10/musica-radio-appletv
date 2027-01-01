@@ -1,12 +1,15 @@
 # Salón para Apple TV (antes Música y Radio)
 
-Desde la 2.0.0 la app es un lanzador: Butaca y las secciones de Música y
-Radio, cada una en su tarjeta. [Butaca](https://github.com/edumu10/butaca)
-sigue en su repositorio; `Scripts/butaca.sh` trae una versión fija y se
-compila como el módulo `ButacaKit`. Para subirla, cambia `COMMIT` ahí. En un
-Mac: `Scripts/butaca.sh && xcodegen generate`.
+Desde la 2.0.0 la app es un lanzador: FooTube, Butaca y las secciones de
+Música y Radio, cada una en su tarjeta.
+[FooTube](https://github.com/edumu10/footube-newpipe-tvos) y
+[Butaca](https://github.com/edumu10/butaca) siguen en sus repositorios;
+`Scripts/footube.sh` y `Scripts/butaca.sh` traen una versión fija y se
+compilan como los módulos `FooTubeKit` y `ButacaKit`. Para subir una, cambia
+`COMMIT` en su script. En un Mac con Xcode 26:
+`Scripts/butaca.sh && Scripts/footube.sh && xcodegen generate`.
 
-App tvOS (SwiftUI, tvOS 17+) que reúne Música de Plex, Radio, Vídeos del
+App tvOS (SwiftUI, tvOS 18+) que reúne Música de Plex, Radio, Vídeos del
 disco, YouTube, TV TDT, Podcasts y Descargas, con Inicio reducido a lo
 esencial (lo de siempre, Continuar viendo, Novedades y Añadidos
 recientemente). El trabajo pesado lo hace el panel de descargas del
@@ -72,7 +75,7 @@ si hay que volver atrás, pero ya no se usa.
 - `MusicaRadioTV/Sources/` — app (un archivo por pestaña + `Player.swift`
   audio, `VideoControls.swift` controles de vídeo compartidos,
   `PureLogic.swift` lógica pura con tests).
-- `Salon/` — entrada de Butaca como módulo; `Scripts/` — la descarga y la adapta.
+- `Salon/` — entrada de FooTube y Butaca como módulos; `Scripts/` — las descargan y adaptan.
 - `PruebasTele/` — recorrido del lanzador con el mando, en el simulador.
 - `Tests/LogicTests.swift` — tests de lógica (macOS, sin firma).
 - `mint/` — panel de descargas del Linux Mint (8080 web, 8090 app), con sus tests.
