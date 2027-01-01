@@ -3,6 +3,16 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 1.2.1 — 1-1-2027
+
+- TV: un canal que tarda en cargar ya no se reinicia una y otra vez, que lo
+  dejaba en el primer fotograma. Arranca con lo que haya cargado, y solo
+  reconecta o cambia de señal si falla, si no llega nada en 10 s o si sigue
+  parado a los 30 s (12 s si ya tenía vídeo cargado). También detecta la
+  imagen congelada.
+- TV: si un canal se para, el motivo sale en pantalla y en el registro del
+  panel.
+
 ## 1.2.0 — 30-12-2026
 
 - Ajustes › Pestañas: cada pestaña puede ser Automática, Siempre visible u

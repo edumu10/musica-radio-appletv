@@ -664,6 +664,23 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(step(0, converted: true), .skip)
     }
 
+    func testCanalEnDirectoNoSeReiniciaMientrasCarga() {
+        func step(stuck: Double, noData: Double = 0, ahead: Double = 0,
+                  failed: Bool = false, forced: Bool = false) -> PureLogic.LiveRecovery {
+            PureLogic.liveRecovery(stuck: stuck, noData: noData, ahead: ahead,
+                                   failed: failed, forced: forced)
+        }
+        XCTAssertEqual(step(stuck: 0), .wait)
+        XCTAssertEqual(step(stuck: 15), .wait)              // lento, pero llega
+        XCTAssertEqual(step(stuck: 6, ahead: 5), .force)
+        XCTAssertEqual(step(stuck: 8, ahead: 5, forced: true), .wait)
+        XCTAssertEqual(step(stuck: 13, ahead: 5, forced: true), .reconnect)
+        XCTAssertEqual(step(stuck: 12, noData: 11), .reconnect)
+        XCTAssertEqual(step(stuck: 31, ahead: 20, forced: true), .reconnect)
+        XCTAssertEqual(step(stuck: 1, failed: true), .wait)
+        XCTAssertEqual(step(stuck: 5, failed: true), .reconnect)
+    }
+
     func testCancionConvertidaPorPlex() throws {
         XCTAssertTrue(PureLogic.needsConversion(fileExtension: "OGG"))
         XCTAssertTrue(PureLogic.needsConversion(fileExtension: "wma"))

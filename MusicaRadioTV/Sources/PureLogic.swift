@@ -149,6 +149,26 @@ enum PureLogic {
         return canConvert ? .convert : .skip
     }
 
+    enum LiveRecovery: Equatable {
+        case wait        // avanza, o sigue llegando señal
+        case force       // hay vídeo cargado pero no arranca: empujarlo
+        case reconnect   // fallo, sin datos o parado demasiado tiempo
+    }
+    // Canal de TV en directo que no avanza. Segundos sin avanzar la imagen,
+    // segundos sin llegar datos nuevos y segundos ya cargados por delante.
+    static func liveRecovery(stuck: Double, noData: Double, ahead: Double,
+                             failed: Bool, forced: Bool) -> LiveRecovery {
+        // Con un respiro: sin él, un canal caído se pediría sin parar.
+        if failed { return stuck > 4 ? .reconnect : .wait }
+        if stuck > 30 || noData > 10 { return .reconnect }
+        if ahead >= 2 {
+            // Con vídeo de sobra y ya empujado, esperar más no sirve.
+            if forced { return stuck > 12 ? .reconnect : .wait }
+            if stuck > 4 { return .force }
+        }
+        return .wait
+    }
+
     // Formatos que no abre: se piden ya convertidos, sin probar antes.
     static func needsConversion(fileExtension: String) -> Bool {
         ["ogg", "oga", "opus", "wma", "ape", "wv", "mpc", "tta", "dsf", "dff", "mka"]

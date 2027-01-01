@@ -119,8 +119,15 @@ struct TVPlayerView: View {
     @State var hideTask: Task<Void, Never>?
     @State var watchdogTask: Task<Void, Never>?
     @State var userPaused = false
-    @State var lastPlaying = Date()
     @State var reconnects = 0
+    // Seguimiento de la señal actual: se mide si la imagen avanza.
+    @State var lastAdvance = Date()
+    @State var lastLoad = Date()
+    @State var lastTime: Double = -1
+    @State var lastBuffered: Double = -1
+    @State var hasPlayed = false
+    @State var forced = false
+    @State var steady = 0            // comprobaciones seguidas avanzando
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var musicPlayer: Player
     var channel: TVChannel? { channels[safe: index] }
@@ -140,10 +147,12 @@ struct TVPlayerView: View {
                     }
                     .onPlayPauseCommand {
                         showOverlay()
-                        if avPlayer.timeControlStatus == .playing {
+                        if avPlayer.timeControlStatus != .paused {
                             userPaused = true; avPlayer.pause()
                         } else {
-                            userPaused = false; lastPlaying = Date(); avPlayer.play()
+                            userPaused = false
+                            lastAdvance = Date(); lastLoad = Date()
+                            avPlayer.playImmediately(atRate: 1)
                         }
                     }
             }
@@ -169,6 +178,7 @@ struct TVPlayerView: View {
                         Button("⏹ Cerrar") { avPlayer?.pause(); dismiss() }
                         Button("Otra señal (\(streamIndex + 1)/\(ch.streams.count))") {
                             streamIndex = (streamIndex + 1) % ch.streams.count
+                            reconnects = 0; notice = ""
                             start()
                         }
                     }
@@ -204,60 +214,102 @@ struct TVPlayerView: View {
         index = (index + delta + channels.count) % channels.count
         streamIndex = 0
         reconnects = 0
+        notice = ""
         start()
     }
-    // Si el canal se queda parado sin que lo pauses tú (corte de la
-    // señal), reconecta solo; a la tercera, prueba la otra señal si hay.
+    // Vigila que la imagen avance de verdad. Mientras siga llegando señal no
+    // se reinicia: empezar de cero dejaba el canal en el primer fotograma.
     func startWatchdog() {
         watchdogTask?.cancel()
-        watchdogTask = Task {
+        watchdogTask = Task { @MainActor in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled, let p = avPlayer, !userPaused else { continue }
-                if p.timeControlStatus == .playing {
-                    lastPlaying = Date(); reconnects = 0
-                } else if Date().timeIntervalSince(lastPlaying) > 10 {
-                    reconnects += 1
-                    lastPlaying = Date()
-                    if reconnects >= 3, let ch = channel, streamIndex + 1 < ch.streams.count {
-                        streamIndex += 1
-                        reconnects = 0
-                        notice = "Probando otra señal…"
-                    } else {
-                        notice = "Se cortó, reconectando…"
-                    }
-                    showOverlay()
-                    start()
-                }
+                checkSignal(p)
             }
         }
     }
-    func start() {
+    func checkSignal(_ p: AVPlayer) {
+        let now = Date()
+        let time = p.currentTime().seconds
+        let buffered = (p.currentItem?.loadedTimeRanges ?? [])
+            .map { $0.timeRangeValue.end.seconds }.filter { $0.isFinite }.max() ?? -1
+        if time.isFinite {
+            // Un salto grande es colocarse en el directo, no reproducir.
+            let step = lastTime < 0 ? 0 : time - lastTime
+            if step > 0.2, step < 6 {
+                lastAdvance = now; lastLoad = now
+                steady += 1
+                if steady >= 3 {
+                    hasPlayed = true; forced = false; reconnects = 0
+                    notice = ""
+                }
+            } else { steady = 0 }
+            lastTime = time
+        }
+        if abs(buffered - lastBuffered) > 0.1 { lastBuffered = buffered; lastLoad = now }
+        let ahead = time.isFinite && buffered >= 0 ? max(0, buffered - time) : 0
+        switch PureLogic.liveRecovery(
+            stuck: now.timeIntervalSince(lastAdvance),
+            noData: now.timeIntervalSince(lastLoad), ahead: ahead,
+            failed: p.currentItem?.status == .failed, forced: forced) {
+        case .wait: break
+        case .force:
+            forced = true
+            p.playImmediately(atRate: 1)
+        case .reconnect:
+            let reason = reportStuck(p, ahead: ahead)
+            reconnects += 1
+            if let ch = channel, streamIndex + 1 < ch.streams.count,
+               !hasPlayed || reconnects >= 3 {
+                streamIndex += 1
+                reconnects = 0
+                notice = "Probando otra señal…"
+            } else {
+                notice = hasPlayed ? "Se cortó, reconectando…"
+                                   : "Este canal no responde ahora mismo, reintentando…"
+            }
+            // A la vista, para poder saber la causa con una foto.
+            notice += " (" + reason + ")"
+            showOverlay()
+            start(keepPlayed: true)
+        }
+    }
+    // Deja en el registro del panel por qué no avanza, no solo que falló.
+    func reportStuck(_ p: AVPlayer, ahead: Double) -> String {
+        let state: String
+        switch p.timeControlStatus {
+        case .paused: state = "pausado"
+        case .playing: state = "en marcha sin avanzar"
+        default: state = "esperando: " + (p.reasonForWaitingToPlay?.rawValue ?? "?")
+        }
+        let code = p.currentItem?.errorLog()?.events.last?.errorStatusCode
+        let error = (p.currentItem?.error ?? p.error)?.localizedDescription ?? ""
+        let reason = "\(state), \(Int(ahead)) s cargados"
+            + (code.map { ", código \($0)" } ?? "")
+        ClientLog.report(tab: "TV", category: "reproduccion",
+                         message: "Canal TDT parado: \(channel?.name ?? "?")"
+                            + " (señal \(streamIndex + 1), \(reason)) " + error)
+        return reason
+    }
+    func start(keepPlayed: Bool = false) {
         guard let ch = channel, let s = ch.streams[safe: streamIndex],
               let u = URL(string: s) else { return }
         UsageReporter.record(tab: "TV", channel: ch.name)
         UserDefaults.standard.set(ch.id, forKey: "lastTVChannel")
-        notice = notice.isEmpty ? "" : notice
-        lastPlaying = Date()
+        userPaused = false
+        lastAdvance = Date(); lastLoad = Date()
+        lastTime = -1; lastBuffered = -1; forced = false; steady = 0
+        if !keepPlayed { hasPlayed = false }
+        // Sin esto el canal anterior sigue descargando hasta que se libera.
+        avPlayer?.pause()
+        avPlayer?.replaceCurrentItem(with: nil)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
         let p = AVPlayer(url: u)
         avPlayer = p
-        p.play()
-        // Si en 8 s no está reproduciendo, avisar y probar la siguiente señal.
-        let expected = ch.id
-        Task {
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            guard channel?.id == expected, let p = avPlayer,
-                  p.timeControlStatus != .playing else { return }
-            if streamIndex + 1 < ch.streams.count {
-                streamIndex += 1
-                notice = "Probando otra señal…"
-                start()
-            } else {
-                notice = "Este canal no responde ahora mismo"
-                ClientLog.report(tab: "TV", category: "reproduccion",
-                                 message: "Canal TDT sin respuesta: " + ch.name)
-            }
-        }
+        // Como en Vídeos y YouTube: arrancar con lo que haya cargado.
+        p.playImmediately(atRate: 1)
     }
 }
 
