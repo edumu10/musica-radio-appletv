@@ -158,6 +158,24 @@ struct CardButton: View {
     }
 }
 
+// En tvOS lo que se abre a pantalla completa es transparente: sin un fondo
+// opaco se verían las tarjetas por detrás.
+struct ScreenBackground: View {
+    var tinted = false
+    @Environment(\.colorScheme) var scheme
+    var body: some View {
+        ZStack {
+            scheme == .dark ? Color(white: 0.07) : Color(white: 0.93)
+            if tinted {
+                LinearGradient(colors: [Color.accentColor.opacity(0.14),
+                                        Color.clear, Color.accentColor.opacity(0.06)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+        }
+        .ignoresSafeArea()
+    }
+}
+
 // Lo que abre cada tarjeta.
 struct CardContent: View {
     let card: LauncherCard
@@ -173,14 +191,10 @@ struct CardContent: View {
                     if playing { player.pauseForVideo() } else { player.videoEnded() }
                 }
                 .onPlayPauseCommand { if !player.pausedByVideo { player.toggle() } }
+                .background { ScreenBackground() }
             } else {
                 WithPlayerBar { section }
-                    .background {
-                        LinearGradient(colors: [Color.accentColor.opacity(0.14),
-                                                Color.clear, Color.accentColor.opacity(0.06)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-                            .ignoresSafeArea()
-                    }
+                    .background { ScreenBackground(tinted: true) }
                     .preferredColorScheme(themeMode == "light" ? .light : (themeMode == "dark" ? .dark : nil))
             }
         }

@@ -60,6 +60,8 @@ jobs:
       - name: Pruebas con el mando
         run: |
           set -o pipefail
+          python3 PruebasTele/servidor.py Vendor/butaca/Tests/Fixtures/prueba.mp4 &
+          trap "kill $!" EXIT
           xcodebuild test -project MusicaRadioTV.xcodeproj -scheme MusicaRadioTV \
             -destination "id=$UDID" -derivedDataPath build/sim \
             -resultBundlePath build/tele.xcresult CODE_SIGNING_ALLOWED=NO | tee tele.log

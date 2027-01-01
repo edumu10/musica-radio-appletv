@@ -72,7 +72,9 @@ targets:
   PruebasTele:
     type: bundle.ui-testing
     platform: tvOS
-    sources: [PruebasTele]
+    sources:
+      - path: PruebasTele
+        excludes: ["*.py"]
     dependencies:
       - target: MusicaRadioTV
     settings:

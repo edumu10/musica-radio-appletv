@@ -116,4 +116,46 @@ final class LanzadorTests: XCTestCase {
         back(to: "Butaca", max: 3)
         XCTAssertTrue(stop.exists, "La radio se ha parado al pasar por Butaca")
     }
+
+    /// Con la radio sonando, un vídeo de Butaca la pausa; al acabar sigue en pausa y play la reanuda.
+    /// El vídeo sale de PruebasTele/servidor.py.
+    func testUnVideoDeButacaPausaLaRadio() {
+        app.terminate()
+        let addon = #"[{"base":"http://127.0.0.1:8123","manifest":{"id":"salon.prueba","name":"Prueba","version":"1.0.0","types":["movie"],"resources":["catalog","meta","stream"],"catalogs":[{"type":"movie","id":"prueba","name":"Prueba"}]}}]"#
+        let hex = addon.utf8.map { String(format: "%02x", $0) }.joined()
+        app.launchArguments = ["-addons", "<\(hex)>", "-subtitles-offered", "YES", "-lastCard", "Radio"]
+        app.launch()
+        XCTAssertTrue(card("Radio").waitForExistence(timeout: 90))
+        waitFocus("Radio")
+        press(.select)
+        let station = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Café del Mar'")).firstMatch
+        XCTAssertTrue(station.waitForExistence(timeout: 10))
+        for _ in 0..<12 where !station.hasFocus { press(.down) }
+        press(.select)
+        XCTAssertTrue(app.buttons["Pausar"].waitForExistence(timeout: 15), "La radio no suena")
+        back(to: "Radio", max: 1)
+        press(.left, 2)
+        waitFocus("Butaca")
+        press(.select)
+        let film = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Película de prueba'"))
+        XCTAssertTrue(film.firstMatch.waitForExistence(timeout: 30), "No sale el catálogo de prueba")
+        let focusedFilm = film.matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        for _ in 0..<5 where !focusedFilm.exists { press(.down) }
+        XCTAssertTrue(focusedFilm.exists, "No se llega a la película")
+        press(.select)
+        let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reproducir'")).firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 2)
+        press(.select)
+        Thread.sleep(forTimeInterval: 3)
+        capture("8-video-de-butaca")
+        // Dura cuatro segundos y se cierra solo.
+        Thread.sleep(forTimeInterval: 12)
+        capture("9-tras-el-video")
+        back(to: "Butaca", max: 6)
+        capture("10-radio-en-pausa")
+        XCTAssertTrue(app.buttons["Reproducir"].exists, "La radio no se ha quedado en pausa")
+        press(.playPause)
+        XCTAssertTrue(app.buttons["Pausar"].waitForExistence(timeout: 10), "Play no reanuda la radio")
+    }
 }

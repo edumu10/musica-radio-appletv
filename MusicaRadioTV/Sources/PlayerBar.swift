@@ -109,6 +109,7 @@ struct PlayerBar: View {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
             }
             .font(.title2)
+            .accessibilityLabel(player.isPlaying ? "Pausar" : "Reproducir")
             if !player.isRadio {
                 Button { player.next() } label: { Image(systemName: "forward.fill") }
                     .opacity(player.hasNext ? 1 : 0.4)
