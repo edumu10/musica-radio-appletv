@@ -352,6 +352,7 @@ struct TVView: View {
     @State var status = ""
     @State var query = ""
     @State var playingIndex: Int?
+    @State var sorting: TVChannel?
     @State var playingList: [TVChannel] = []   // lo que recorren ◀ ▶
     var base: String {
         PureLogic.serviceBase(raw: UserDefaults.standard.string(forKey: "ytdlBase"),
@@ -390,6 +391,11 @@ struct TVView: View {
                 if let i = playingIndex {
                     TVPlayerView(channels: playingList, index: i)
                 }
+            }
+            .fullScreenCover(item: $sorting) { ch in
+                SortFavoritesView(channels: PureLogic.orderedFavorites(
+                    channels, favorites: favorites, order: favoriteOrder),
+                                  moving: ch) { saveOrder($0) }
             }
         }
     }
@@ -437,19 +443,20 @@ struct TVView: View {
         Text(t).font(.headline).foregroundStyle(.secondary).padding(.top, 16)
     }
     func move(_ ch: TVChannel, in favs: [TVChannel], to target: Int) {
-        let ids = PureLogic.moved(favs.map { $0.id }, id: ch.id, to: target)
+        saveOrder(PureLogic.moved(favs.map { $0.id }, id: ch.id, to: target))
+    }
+    func saveOrder(_ ids: [String]) {
         // Los que hoy no salen en la lista conservan su sitio relativo al final.
         favoriteOrder = ids + favoriteOrder.filter { !ids.contains($0) }
         IPTV.saveFavoriteOrder(favoriteOrder)
     }
     @ViewBuilder func sortMenu(_ ch: TVChannel, in favs: [TVChannel]) -> some View {
         if let i = favs.firstIndex(of: ch) {
+            Button("Mover") { sorting = ch }
             if i > 0 {
-                Button("Subir") { move(ch, in: favs, to: i - 1) }
                 Button("Poner el primero") { move(ch, in: favs, to: 0) }
             }
             if i < favs.count - 1 {
-                Button("Bajar") { move(ch, in: favs, to: i + 1) }
                 Button("Poner el último") { move(ch, in: favs, to: favs.count - 1) }
             }
         }

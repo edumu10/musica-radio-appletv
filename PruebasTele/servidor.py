@@ -40,6 +40,10 @@ class Servidor(http.server.BaseHTTPRequestHandler):
                 fin = min(int(trozo[2] or len(VIDEO) - 1), len(VIDEO) - 1)
                 estado, datos = 206, VIDEO[ini:fin + 1]
                 extra["Content-Range"] = f"bytes {ini}-{fin}/{len(VIDEO)}"
+        elif self.path == "/tv.m3u":
+            tipo, datos = "audio/x-mpegurl", ("#EXTM3U\n" + "".join(
+                f'#EXTINF:-1 tvg-id="c{n}" group-title="Prueba",Canal {n}\n'
+                f"http://127.0.0.1:{PUERTO}/prueba.mp4\n" for n in range(1, 8))).encode()
         elif self.path in RUTAS:
             tipo, datos = "application/json", json.dumps(RUTAS[self.path]).encode()
         else:

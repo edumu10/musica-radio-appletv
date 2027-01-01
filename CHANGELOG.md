@@ -3,6 +3,14 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 2.0.1 — 1-1-2027
+
+- TV: para ordenar los favoritos, mantén pulsado OK sobre un canal y elige
+  «Mover». Con ▲▼ lo llevas hasta su sitio (◀ ▶, de cinco en cinco), OK lo deja
+  y Atrás cancela. Antes había que abrir el menú para cada puesto.
+- Salón se actualiza sola cuando sale una versión nueva de FooTube o Butaca,
+  si pasa todas las pruebas.
+
 ## 2.0.0 — 1-1-2027
 
 - La app pasa a llamarse **Salón** y se abre con un lanzador de tarjetas:

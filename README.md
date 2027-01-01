@@ -5,8 +5,10 @@ Música y Radio, cada una en su tarjeta.
 [FooTube](https://github.com/edumu10/footube-newpipe-tvos) y
 [Butaca](https://github.com/edumu10/butaca) siguen en sus repositorios;
 `Scripts/footube.sh` y `Scripts/butaca.sh` traen una versión fija y se
-compilan como los módulos `FooTubeKit` y `ButacaKit`. Para subir una, cambia
-`COMMIT` en su script. En un Mac con Xcode 26:
+compilan como los módulos `FooTubeKit` y `ButacaKit`. Cada madrugada,
+`.github/workflows/actualizar.yml` mira si hay versión nueva de alguna y, si
+pasa todas las pruebas, publica Salón con ella; para no esperar, lánzalo a
+mano en Actions. Se sigue la última versión que no sea «pre-release». En un Mac con Xcode 26:
 `Scripts/butaca.sh && Scripts/footube.sh && xcodegen generate`.
 
 App tvOS (SwiftUI, tvOS 18+) que reúne Música de Plex, Radio, Vídeos del

@@ -1,0 +1,41 @@
+name: Traer versiones nuevas de FooTube y Butaca
+
+# Cada madrugada mira si FooTube o Butaca han publicado una versión. Si la hay,
+# la pone en una rama y lanza «Compilar tvOS» con ella: solo si pasa todas las
+# pruebas llega a main y se publica Salón. Como mucho, una versión al día.
+# Para no esperar: Actions › este flujo › Run workflow.
+on:
+  schedule:
+    - cron: "23 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: actualizar
+
+jobs:
+  mirar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Buscar versiones
+        id: mirar
+        run: .github/actualizar.sh
+      - name: Probarlas y publicar
+        if: steps.mirar.outputs.cambios == 'sí'
+        env:
+          TEXTO: ${{ steps.mirar.outputs.texto }}
+        run: |
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -qam "Salón: $TEXTO"
+          git push -qf origin HEAD:refs/heads/salon-auto
+          gh workflow run build-tvos.yml --ref main -f commit="$(git rev-parse HEAD)"
+          echo "Probando $TEXTO." >> "$GITHUB_STEP_SUMMARY"

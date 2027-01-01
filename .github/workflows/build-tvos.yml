@@ -1,6 +1,10 @@
 name: Compilar tvOS (sin firmar)
 on:
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Lo rellena actualizar.yml. Si pasa las pruebas, llega a main y se publica.
+        default: ""
   # Cada cambio que llega a main se compila y publica solo (Release).
   push:
     # En las ramas claude/ se compila y se prueba, pero no se publica.
@@ -11,6 +15,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -38,6 +44,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
       - name: Traer FooTube y Butaca y generar el proyecto
         run: |
           Scripts/butaca.sh
@@ -117,6 +125,8 @@ jobs:
       contents: write   # publicar la Release (solo desde main)
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit || github.sha }}
       - name: Instalar XcodeGen
         run: brew install xcodegen
       - name: Traer FooTube y Butaca
@@ -153,6 +163,10 @@ jobs:
           path: MusicaRadioTV-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
+      # Una actualización automática llega a main ahora, ya probada.
+      - name: Llevarla a main
+        if: github.ref == 'refs/heads/main' && inputs.commit != ''
+        run: git push origin HEAD:main
       # Desde main, cada compilación se publica como Release con el IPA.
       # atvloadly vigila las Releases del repo y la instala sola en la tele.
       - name: Publicar Release (solo main)
@@ -170,10 +184,35 @@ jobs:
               exit 0
             fi
           fi
+          NOTES="Cambios: CHANGELOG.md"
+          if [ -n "${{ inputs.commit }}" ]; then NOTES=$(git log -1 --format=%s); fi
           VER=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
           TAG="v${VER}-${{ github.run_number }}"
-          gh release create "$TAG" MusicaRadioTV-unsigned.ipa --target "${{ github.sha }}" \
+          gh release create "$TAG" MusicaRadioTV-unsigned.ipa --target "$(git rev-parse HEAD)" \
             --repo "${{ github.repository }}" \
             --title "Salón ${VER} (${{ github.run_number }})" \
-            --notes "Versión ${VER}, build ${{ github.run_number }}. Cambios: CHANGELOG.md" \
+            --notes "Versión ${VER}, build ${{ github.run_number }}. $NOTES" \
             --latest
+  # Una actualización automática que falla no toca la tele: se queda la versión
+  # que había. Lo cuenta en una incidencia, que se cierra sola al arreglarse.
+  avisar:
+    needs: [service-tests, pruebas-tele, build]
+    if: always() && inputs.commit != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Salón no se ha podido actualizar sola
+      URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          N=$(gh issue list --state open --json number,title \
+            --jq "map(select(.title == \"$TITLE\"))[0].number // empty")
+          if [ "${{ needs.build.result }}" = success ]; then
+            if [ -n "$N" ]; then gh issue close "$N" --comment "Arreglado: $URL"; fi
+          elif [ -z "$N" ]; then
+            gh issue create --title "$TITLE" --assignee "${{ github.repository_owner }}" \
+              --body "La versión nueva de FooTube o Butaca no ha pasado las pruebas. En la tele sigue la anterior y mañana se vuelve a intentar. $URL"
+          fi

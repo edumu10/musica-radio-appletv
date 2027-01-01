@@ -152,6 +152,35 @@ final class LanzadorTests: XCTestCase {
         waitFocus("Más")
     }
 
+    /// Un favorito de TV se lleva varios puestos de una vez.
+    func testMoverUnFavoritoDeTV() {
+        app.terminate()
+        let favorites = (1...7).map { "\"c\($0)|Canal \($0)\"" }.joined(separator: ",")
+        app.launchArguments = ["-lastCard", "TV", "-iptvListURL", "http://127.0.0.1:8123/tv.m3u",
+                               "-iptvFavorites", "(\(favorites))"]
+        app.launch()
+        XCTAssertTrue(card("TV").waitForExistence(timeout: 90))
+        waitFocus("TV")
+        press(.select)
+        func channel(_ n: Int) -> XCUIElement { app.buttons["Canal \(n)"].firstMatch }
+        XCTAssertTrue(channel(1).waitForExistence(timeout: 60), "No salen los canales")
+        for _ in 0..<6 where !channel(1).hasFocus { press(.down) }
+        XCTAssertTrue(channel(1).hasFocus, "No se llega al primer favorito")
+        remote.press(.select, forDuration: 1.5)
+        XCTAssertTrue(app.buttons["Mover"].waitForExistence(timeout: 10), "No sale el menú")
+        Thread.sleep(forTimeInterval: 1)
+        press(.select)
+        XCTAssertTrue(app.buttons["Dejar aquí"].waitForExistence(timeout: 10))
+        press(.down, 3)
+        capture("t1-mover")
+        press(.select)
+        XCTAssertTrue(channel(1).waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        capture("t2-movido")
+        XCTAssertGreaterThan(channel(1).frame.minY, channel(4).frame.minY, "No ha bajado tres puestos")
+        XCTAssertLessThan(channel(1).frame.minY, channel(5).frame.minY, "Ha bajado de más")
+    }
+
     func testLaRadioSigueSonando() {
         press(.right, 2)
         waitFocus("Radio")
