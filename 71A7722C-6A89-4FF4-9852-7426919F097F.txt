@@ -1,0 +1,116 @@
+Attributes: Application, 0x107d1a490, pid: 43698, label: 'Salón'
+Element subtree:
+ →Application, 0x107d1a490, pid: 43698, label: 'Salón'
+    Window (Main), 0x107d17dc0, {{0.0, 0.0}, {1920.0, 1080.0}}
+      Other, 0x107d05ea0, {{0.0, 0.0}, {1920.0, 1080.0}}
+        Other, 0x107d20e60, {{0.0, 0.0}, {1920.0, 1080.0}}
+          Other, 0x107d1ef60, {{0.0, 0.0}, {1920.0, 1080.0}}
+            Other, 0x107d271c0, {{0.0, 0.0}, {1920.0, 1080.0}}
+              StaticText, 0x107d250a0, {{100.0, 231.0}, {148.0, 69.0}}, label: 'Salón'
+              Button, 0x107d1e0e0, {{100.0, 348.0}, {400.0, 324.0}}, identifier: 'tarjeta-FooTube', label: 'FooTube'
+                Image, 0x107d24640, {{100.0, 348.0}, {400.0, 240.0}}, label: 'AppArtwork'
+                StaticText, 0x107d1f7a0, {{207.0, 601.0}, {187.0, 58.0}}, label: 'FooTube'
+              Button, 0x107d08770, {{540.0, 348.0}, {400.0, 324.0}}, identifier: 'tarjeta-Butaca', label: 'Butaca'
+                Image, 0x107d22100, {{540.0, 348.0}, {400.0, 240.0}}, label: 'TarjetaButaca'
+                StaticText, 0x107d1dcc0, {{662.0, 601.0}, {156.0, 58.0}}, label: 'Butaca'
+              Button, 0x107d12350, {{980.0, 348.0}, {400.0, 324.0}}, identifier: 'tarjeta-Música', label: 'Música'
+                Image, 0x107d1fbc0, {{1146.0, 413.0}, {69.0, 111.0}}, identifier: 'music.note', label: 'Song'
+                StaticText, 0x107d18bf0, {{1100.0, 601.0}, {160.0, 58.0}}, label: 'Música'
+              Button, 0x107d239e0, {{1420.0, 348.0}, {400.0, 324.0}}, identifier: 'tarjeta-Radio', label: 'Radio'
+                Image, 0x107d22940, {{1556.0, 405.0}, {128.0, 126.0}}, identifier: 'radio.fill', label: 'radio.fill'
+                StaticText, 0x107d20400, {{1557.0, 601.0}, {126.0, 58.0}}, label: 'Radio'
+              Button, 0x107d1a860, {{100.0, 720.0}, {400.0, 130.0}}, identifier: 'tarjeta-TV', label: 'TV'
+                Image, 0x107d1e920, {{134.0, 763.0}, {56.0, 45.0}}, identifier: 'tv.fill', label: 'Tv'
+                StaticText, 0x107d24220, {{216.0, 762.0}, {48.0, 46.0}}, label: 'TV'
+              Button, 0x107d21ce0, {{540.0, 720.0}, {400.0, 130.0}}, identifier: 'tarjeta-Podcasts', label: 'Podcasts'
+                Image, 0x107d26b80, {{585.0, 761.0}, {35.0, 49.0}}, identifier: 'mic.fill', label: 'Microphone'
+                StaticText, 0x107d1e500, {{656.0, 762.0}, {156.0, 46.0}}, label: 'Podcasts'
+              Button, 0x107d218c0, {{980.0, 720.0}, {400.0, 130.0}}, identifier: 'tarjeta-Vídeos', label: 'Vídeos'
+                Image, 0x107d25f20, {{1017.0, 766.0}, {51.0, 38.0}}, identifier: 'externaldrive.fill', label: 'externaldrive.fill'
+                StaticText, 0x107d25b00, {{1096.0, 762.0}, {116.0, 46.0}}, label: 'Vídeos'
+              Button, 0x107d2d0e0, {{1420.0, 720.0}, {400.0, 130.0}}, identifier: 'tarjeta-Más', label: 'Más'
+                Image, 0x107d2d200, {{1461.0, 780.0}, {42.0, 10.0}}, identifier: 'ellipsis', label: 'More'
+                StaticText, 0x107d2d320, {{1536.0, 762.0}, {71.0, 46.0}}, label: 'Más'
+      Other, 0x107d2d440, {{0.0, 0.0}, {1920.0, 1080.0}}
+        Other, 0x107d2d560, {{0.0, 0.0}, {1920.0, 1080.0}}
+          Other, 0x107d2d680, {{0.0, 0.0}, {1920.0, 1080.0}}
+            Other, 0x107d2d7a0, {{0.0, 0.0}, {1920.0, 1080.0}}
+              Other, 0x107d2d8c0, {{0.0, 0.0}, {1920.0, 1080.0}}
+                Other, 0x107d2d9e0, {{0.0, 0.0}, {1920.0, 1080.0}}
+                  Other, 0x107d2db00, {{0.0, 0.0}, {1920.0, 1080.0}}
+                    Other, 0x107d2dc20, {{0.0, 0.0}, {1920.0, 1080.0}}
+                      StaticText, 0x107d2dd40, {{160.0, 100.0}, {193.0, 69.0}}, label: 'TV TDT'
+                      Button, 0x107d2de60, {{1583.0, 111.0}, {177.0, 66.0}}, label: 'Recargar'
+                      StaticText, 0x107d2df80, {{160.0, 189.0}, {638.0, 35.0}}, label: '205 canales · flechas ◀ ▶ cambian de canal al ver'
+                      TextField, 0x107d2e0a0, {{156.0, 239.6}, {708.0, 72.8}}, placeholderValue: 'Buscar canal'
+                      ScrollView, 0x107d2e1c0, {{160.0, 328.0}, {1600.0, 752.0}}
+                        Other, 0x107d2e2e0, {{160.0, 328.0}, {1600.0, 4022.0}}
+                          Other, 0x107d2e400, {{180.0, 364.0}, {1560.0, 722.0}}
+                            StaticText, 0x107d2e520, {{180.0, 364.0}, {823.0, 46.0}}, label: '★ Favoritos · mantén pulsado OK para ordenarlos'
+                            Button, 0x107d2e640, {{194.5, 422.7}, {1423.9, 72.5}}, label: 'Canal 1'
+                            Button, 0x107d2e760, {{1649.0, 426.0}, {91.0, 66.0}}, label: '★'
+                            Button, 0x107d2e880, {{180.0, 508.0}, {1453.0, 74.0}}, label: 'Canal 2'
+                            Button, 0x107d2e9a0, {{1649.0, 512.0}, {91.0, 66.0}}, label: '★'
+                            Button, 0x107d2eac0, {{180.0, 594.0}, {1453.0, 74.0}}, label: 'Canal 3'
+                            Button, 0x107d2ebe0, {{1649.0, 598.0}, {91.0, 66.0}}, label: '★'
+                            Button, 0x107d2ed00, {{180.0, 680.0}, {1453.0, 74.0}}, label: 'Canal 4'
+                            Button, 0x107d2ee20, {{1649.0, 684.0}, {91.0, 66.0}}, label: '★'
+                            Button, 0x107d2ef40, {{180.0, 766.0}, {1453.0, 74.0}}, label: 'Canal 5'
+                            Button, 0x107d2f060, {{1649.0, 770.0}, {91.0, 66.0}}, label: '★'
+                            Button, 0x107d2f180, {{180.0, 852.0}, {1453.0, 74.0}}, label: 'Canal 6'
+                            Button, 0x107d2f2a0, {{1649.0, 856.0}, {91.0, 66.0}}, label: '★'
+                            Button, 0x107d2f3c0, {{180.0, 938.0}, {1453.0, 74.0}}, label: 'Canal 7'
+                            Button, 0x107d2f4e0, {{1649.0, 942.0}, {91.0, 66.0}}, label: '★'
+                            StaticText, 0x107d2f600, {{180.0, 1040.0}, {120.0, 46.0}}, label: 'Prueba'
+                        Other, 0x107d2f720, {{0.0, 0.0}, {0.0, 0.0}}, label: '0 pages', value: 0%
+                          Other, 0x107d2f840, {{1754.0, 949.0}, {3.0, 34.0}}
+                        Other, 0x107d2f960, {{0.0, 0.0}, {0.0, 0.0}}, label: '0 pages', value: 0%
+                          Other, 0x107d2fa80, {{1754.0, 949.0}, {3.0, 34.0}}
+      Other, 0x107d2fba0, {{0.0, 0.0}, {1920.0, 1080.0}}
+        Other, 0x107d2fcc0, {{-1920.0, -1080.0}, {5760.0, 3240.0}}
+        Other, 0x107d2fde0, {{0.0, 0.0}, {1920.0, 1080.0}}
+          Other, 0x107d2ff00, {{156.0, 421.0}, {1501.0, 77.0}}
+            Other, 0x107d30020, {{156.0, 421.0}, {1501.0, 77.0}}
+              Other, 0x107d30140, {{156.0, 421.0}, {1501.0, 76.4}}
+                Other, 0x107d30260, {{156.0, 421.0}, {1501.0, 76.4}}
+          Other, 0x107d30380, {{156.0, 518.0}, {450.0, 174.0}}
+            Other, 0x107d304a0, {{156.0, 518.0}, {450.0, 174.0}}
+              Other, 0x107d305c0, {{155.0, 517.0}, {452.0, 176.0}}
+              Other, 0x107d306e0, {{156.0, 518.0}, {450.0, 174.0}}
+                Other, 0x107d30800, {{156.0, 518.0}, {450.0, 174.0}}
+                CollectionView, 0x107d30920, {{156.0, 503.0}, {450.0, 249.0}}
+                  Other, 0x107d30a40, {{156.0, 503.0}, {450.0, 249.0}}
+                    Other, 0x107d30b60, {{156.0, 518.0}, {450.0, 174.0}}
+                  Other, 0x107d30c80, {{156.0, 518.0}, {450.0, 21.0}}
+                  Cell, 0x107d30da0, {{173.0, 538.4}, {416.0, 67.3}}, Focused
+                    Other, 0x107d30ec0, {{173.0, 538.4}, {416.0, 67.3}}
+                      Other, 0x107d30fe0, {{177.0, 539.0}, {408.0, 66.0}}
+                        Other, 0x107d31100, {{173.0, 535.0}, {416.0, 74.0}}
+                        Other, 0x107d31220, {{173.0, 535.0}, {416.0, 74.0}}
+                          Other, 0x107d31340, {{173.0, 535.0}, {416.0, 74.0}}
+                          Other, 0x107d31460, {{173.0, 538.4}, {416.0, 67.3}}
+                            Other, 0x107d31580, {{173.0, 538.4}, {416.0, 67.3}}, label: 'Mover'
+                  Cell, 0x107d316a0, {{173.0, 604.4}, {416.0, 67.3}}
+                    Other, 0x107d317c0, {{173.0, 604.4}, {416.0, 67.3}}
+                      Other, 0x107d318e0, {{177.0, 605.0}, {408.0, 66.0}}
+                        Other, 0x107d31a00, {{177.0, 605.0}, {408.0, 66.0}}
+                        Other, 0x107d31b20, {{177.0, 605.0}, {408.0, 66.0}}
+                          Other, 0x107d31c40, {{177.0, 605.0}, {408.0, 66.0}}
+                          Other, 0x107d31d60, {{177.0, 605.0}, {408.0, 66.0}}
+                            Other, 0x107d31e80, {{177.0, 605.0}, {408.0, 66.0}}, label: 'Poner el último'
+                  Other, 0x107d31fa0, {{156.0, 671.0}, {450.0, 21.0}}
+              Other, 0x107d320c0, {{156.0, 518.0}, {450.0, 174.0}}
+                Other, 0x107d321e0, {{156.0, 518.0}, {450.0, 174.0}}
+                  Other, 0x107d32300, {{156.0, 518.0}, {450.0, 174.0}}
+                    Other, 0x107d32420, {{156.0, 518.0}, {450.0, 174.0}}
+                      Other, 0x107d32540, {{156.0, 518.0}, {450.0, 174.0}}
+                        Other, 0x107d32660, {{156.0, 518.0}, {450.0, 110.0}}
+                    Other, 0x107d32780, {{156.0, 518.0}, {450.0, 174.0}}
+                      Other, 0x107d328a0, {{156.0, 518.0}, {450.0, 110.0}}
+Path to element:
+ →Application, 0x107d1a490, pid: 43698, label: 'Salón'
+Query chain:
+ →Find: Target Application 'es.edumu.musicaradiotv'
+  Output: {
+    Application, 0x107f1e410, pid: 43698, label: 'Salón'
+  }

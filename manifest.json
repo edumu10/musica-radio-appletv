@@ -1,0 +1,243 @@
+[
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "06FB0DD9-A487-4C4D-A33D-3A80FE72058E.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "2-butaca_0_E0786224-2A44-49F0-9B89-71D56110E376.png",
+        "timestamp" : 1798834995.619
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "56220B97-7EDE-4422-B3CF-5C6B0FF57702.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "1-lanzador_0_BA4D9829-9BCB-497F-A7A2-6910633E7823.png",
+        "timestamp" : 1798834976.959
+      }
+    ],
+    "testIdentifier" : "LanzadorTests/testButacaYVuelta()",
+    "testIdentifierURL" : "test://com.apple.xcode/MusicaRadioTV/PruebasTele/LanzadorTests/testButacaYVuelta"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "25FEB97C-B0D9-469F-86D2-5FA6AB3B6A6E.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "f2-footube-ajustes_0_19F9E602-7CC4-489B-8AE3-A33ED5110F8D.png",
+        "timestamp" : 1798835054.456
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "FD34F4A2-9ADD-4E92-ADF6-D7F478BF9F8D.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "f1-footube_0_5B1CCF4F-4D97-45BC-A88B-047D310EBCA4.png",
+        "timestamp" : 1798835037.485
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "58321DA9-9C79-4A1E-B836-51AAE6E62C65.txt",
+        "isAssociatedWithFailure" : true,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "Complete Issue Description.txt"
+      }
+    ],
+    "testIdentifier" : "LanzadorTests/testFooTubeYVuelta()",
+    "testIdentifierURL" : "test://com.apple.xcode/MusicaRadioTV/PruebasTele/LanzadorTests/testFooTubeYVuelta"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "DFAE6F30-6D52-4767-8677-E9CE53284852.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "7-lanzador-con-radio_0_E4ED1EE4-AC9A-4177-80CA-7D55F3580FA8.png",
+        "timestamp" : 1798835093.068
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "5D5FCF29-C50D-4F2E-B5B1-9F39F8A1BE87.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "6-radio_0_9F72E8C3-AA2B-4A86-A905-53737266106B.png",
+        "timestamp" : 1798835089.974
+      }
+    ],
+    "testIdentifier" : "LanzadorTests/testLaRadioSigueSonando()",
+    "testIdentifierURL" : "test://com.apple.xcode/MusicaRadioTV/PruebasTele/LanzadorTests/testLaRadioSigueSonando"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "746E7270-D605-4460-9BD6-04F7820E3C16.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "t2-movido_0_61223E1F-A00C-4973-9AC6-AB2E2446057D.png",
+        "timestamp" : 1798835150.685
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "46756D84-B0FB-4E48-A628-5C715958F118.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "t1-mover_0_8D132046-B929-4772-A9D5-3F8803E77883.png",
+        "timestamp" : 1798835147.033
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "71A7722C-6A89-4FF4-9852-7426919F097F.txt",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "t0-elementos_0_2E4AFE9F-A851-44E1-833C-C1CCF0F6C631.txt",
+        "timestamp" : 1798835136.756
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "ECD5057C-3DD1-4C41-8093-37330744207E.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "t0-menu_0_5BA98D41-A7EA-47C4-B0FB-EC2D68CFA101.png",
+        "timestamp" : 1798835136.072
+      }
+    ],
+    "testIdentifier" : "LanzadorTests/testMoverUnFavoritoDeTV()",
+    "testIdentifierURL" : "test://com.apple.xcode/MusicaRadioTV/PruebasTele/LanzadorTests/testMoverUnFavoritoDeTV"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "A2B2F7E6-9723-4E21-A3FE-E7A700B437D3.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "5-inicio_0_84B064A6-5169-470F-8BEB-F1404E77F8BD.png",
+        "timestamp" : 1798835188.196
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "3B0A69BE-3DC8-4369-B57E-28D605F83DF5.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "4-mas_0_5BE3A5F3-893E-4BCC-9B02-3E40B782F02C.png",
+        "timestamp" : 1798835182.762
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "A381D320-24C5-486D-9D1F-73172C160C5E.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "3-musica_0_F85E7903-0004-43FC-99F4-925CB87BA7A6.png",
+        "timestamp" : 1798835169.685
+      }
+    ],
+    "testIdentifier" : "LanzadorTests/testSeccionesYMas()",
+    "testIdentifierURL" : "test://com.apple.xcode/MusicaRadioTV/PruebasTele/LanzadorTests/testSeccionesYMas"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "6B08A88B-DC5C-45BF-8FD8-13F9F21D1E30.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "10-radio-en-pausa_0_662291AB-7C7D-4D0B-9DFC-D0DDA42DE446.png",
+        "timestamp" : 1798835280.31
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "2DEB2284-42B0-4B68-9BB6-967E64A45F29.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "9-tras-el-video_0_9DA8F610-292A-48E0-875E-1B58E1689FFA.png",
+        "timestamp" : 1798835271.259
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "3484B159-3748-45B8-A4CA-DE473216FFFB.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "8b-video-de-butaca_0_ACE21B9F-B1AD-484F-A497-777E59C96B30.png",
+        "timestamp" : 1798835258.784
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "5084C313-23F7-4850-90D3-015DD2C4693D.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "8a-ficha_0_B9739E33-23DC-40D5-87B2-1AFBFCE7030B.png",
+        "timestamp" : 1798835253.513
+      }
+    ],
+    "testIdentifier" : "LanzadorTests/testUnVideoDeButacaPausaLaRadio()",
+    "testIdentifierURL" : "test://com.apple.xcode/MusicaRadioTV/PruebasTele/LanzadorTests/testUnVideoDeButacaPausaLaRadio"
+  },
+  {
+    "attachments" : [
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "A721BB73-C0BB-43EF-9E56-9F2B08C11185.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "f4-radio-en-pausa_0_85118D5E-C0BF-4F0C-B365-D5790266178D.png",
+        "timestamp" : 1798835342.375
+      },
+      {
+        "configurationName" : "Test Scheme Action",
+        "deviceId" : "4A0AF339-125C-4692-BB49-6B94F463D8BC",
+        "deviceName" : "Apple TV",
+        "exportedFileName" : "E64EDFE7-AAC0-4A47-AA08-AE7C22392BE3.png",
+        "isAssociatedWithFailure" : false,
+        "repetitionNumber" : 1,
+        "suggestedHumanReadableName" : "f3-video-de-footube_0_DF4F18D7-42BE-4D82-8A27-BC0BF4D82734.png",
+        "timestamp" : 1798835330.982
+      }
+    ],
+    "testIdentifier" : "LanzadorTests/testUnVideoDeFooTubePausaLaRadio()",
+    "testIdentifierURL" : "test://com.apple.xcode/MusicaRadioTV/PruebasTele/LanzadorTests/testUnVideoDeFooTubePausaLaRadio"
+  }
+]
