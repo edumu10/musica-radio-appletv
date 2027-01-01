@@ -33,8 +33,9 @@ jobs:
           cd mint && python -m pytest tests -q
   pruebas-tele:
     name: Lanzador con el mando, en el simulador
-    runs-on: macos-26   # FooTube pide Xcode 26
-    timeout-minutes: 60
+    # FooTube pide Xcode 26. Intel: los Mac con Apple Silicon de GitHub se quedan a veces sin hueco.
+    runs-on: macos-26-intel
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Traer FooTube y Butaca y generar el proyecto
