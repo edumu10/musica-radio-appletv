@@ -83,6 +83,29 @@ jobs:
           path: build/capturas
           if-no-files-found: warn
           retention-days: 14
+  # En las ramas de trabajo, las capturas quedan en una rama aparte para
+  # poder verlas sin descargar nada. Se reescribe en cada ejecución.
+  guardar-capturas:
+    needs: [pruebas-tele]
+    if: always() && startsWith(github.ref, 'refs/heads/claude/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: capturas-tele
+          path: capturas
+      - name: Subirlas a la rama capturas-salon
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd capturas
+          git init -q -b capturas-salon
+          git add -A
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -q -m "Capturas de ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" capturas-salon
   build:
     needs: [service-tests, pruebas-tele]
     runs-on: macos-15-intel
