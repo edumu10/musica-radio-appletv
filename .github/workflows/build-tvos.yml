@@ -3,7 +3,8 @@ on:
   workflow_dispatch:
   # Cada cambio que llega a main se compila y publica solo (Release).
   push:
-    branches: [main]
+    # En las ramas claude/ se compila y se prueba, pero no se publica.
+    branches: [main, "claude/**"]
 jobs:
   service-tests:
     name: Tests del servicio y del panel del Mint (pytest)
@@ -30,8 +31,60 @@ jobs:
         run: |
           python -m pip install flask yt-dlp pytest
           cd mint && python -m pytest tests -q
+  pruebas-tele:
+    name: Lanzador con el mando, en el simulador
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Traer Butaca y generar el proyecto
+        run: |
+          Scripts/butaca.sh
+          find Vendor -name TVVLCKit -type f -exec file {} +
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Preparar el simulador de Apple TV
+        run: |
+          find_tv() {
+            xcrun simctl list devices available --json |
+              jq -r '[.devices | to_entries[] | select(.key | contains("tvOS")) | .value[].udid] | last // empty'
+          }
+          UDID=$(find_tv)
+          if [ -z "$UDID" ]; then
+            xcodebuild -downloadPlatform tvOS
+            UDID=$(find_tv)
+          fi
+          test -n "$UDID"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Pruebas con el mando
+        run: |
+          set -o pipefail
+          xcodebuild test -project MusicaRadioTV.xcodeproj -scheme MusicaRadioTV \
+            -destination "id=$UDID" -derivedDataPath build/sim \
+            -resultBundlePath build/tele.xcresult CODE_SIGNING_ALLOWED=NO | tee tele.log
+      - name: Resumen de errores
+        if: failure()
+        run: |
+          test -f tele.log || exit 0
+          TEXT=$(grep -E "error:|Test Case .* failed|Fatal error|crashed" tele.log |
+            sed "s|$GITHUB_WORKSPACE/||g" | sort -u | head -40 | cut -c1-400 |
+            awk '{gsub(/%/,"%25"); printf "%s%%0A", $0}')
+          echo "::error title=Pruebas::${TEXT:-Sin errores reconocibles; mira el registro.}"
+      - name: Sacar las capturas
+        if: always()
+        run: |
+          test -d build/tele.xcresult || exit 0
+          xcrun xcresulttool export attachments --path build/tele.xcresult --output-path build/capturas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-tele
+          path: build/capturas
+          if-no-files-found: warn
+          retention-days: 14
   build:
-    needs: [service-tests]
+    needs: [service-tests, pruebas-tele]
     runs-on: macos-15-intel
     permissions:
       contents: write   # publicar la Release (solo desde main)
@@ -39,6 +92,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Instalar XcodeGen
         run: brew install xcodegen
+      - name: Traer Butaca
+        run: Scripts/butaca.sh
       - name: Generar proyecto Xcode
         run: xcodegen generate
       - name: Tests Swift de lógica pura
@@ -83,7 +138,7 @@ jobs:
           PREV=$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName 2>/dev/null || true)
           if [ -n "$PREV" ]; then
             git fetch -q --unshallow --tags origin || git fetch -q --tags origin || true
-            if git diff --quiet "$PREV" HEAD -- MusicaRadioTV project.yml 2>/dev/null; then
+            if git diff --quiet "$PREV" HEAD -- MusicaRadioTV Salon Scripts project.yml 2>/dev/null; then
               echo "La app no cambia desde $PREV: no se publica Release."
               exit 0
             fi
@@ -92,6 +147,6 @@ jobs:
           TAG="v${VER}-${{ github.run_number }}"
           gh release create "$TAG" MusicaRadioTV-unsigned.ipa --target "${{ github.sha }}" \
             --repo "${{ github.repository }}" \
-            --title "Música y Radio ${VER} (${{ github.run_number }})" \
+            --title "Salón ${VER} (${{ github.run_number }})" \
             --notes "Versión ${VER}, build ${{ github.run_number }}. Cambios: CHANGELOG.md" \
             --latest

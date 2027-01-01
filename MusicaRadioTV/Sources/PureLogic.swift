@@ -1034,7 +1034,7 @@ enum PureLogic {
         return current
     }
 
-    // MARK: Qué pestañas se ven
+    // MARK: Qué secciones se ven
 
     enum TabMode: String, CaseIterable {
         case automatic = "Automática", pinned = "Siempre visible", hidden = "Oculta"
@@ -1062,37 +1062,27 @@ enum PureLogic {
         return (pins.joined(separator: ","), hides.joined(separator: ","))
     }
 
-    // Menos pestañas a la vista: Inicio, Buscar, Ajustes y las fijadas
-    // nunca se esconden; las automáticas más usadas ocupan los huecos que
-    // queden hasta `keep` y el resto va bajo «Más». Sin uso suficiente no
-    // se agrupa nada. Las ocultas no salen en ningún lado.
-    static func groupedTabs(all: [String], counts: [String: Int],
-                            enabled: Bool, pinned: String = "",
-                            hidden: String = "", keep: Int = 4)
-        -> (visible: [String], grouped: [String]) {
-        func mode(_ tab: String) -> TabMode { tabMode(tab, pinned: pinned, hidden: hidden) }
-        let always = ["Inicio", "Buscar", "Ajustes"]
-        let shown = all.filter { mode($0) != .hidden }
-        let rest = shown.filter { !always.contains($0) }
-        let total = rest.reduce(0) { $0 + (counts[$1] ?? 0) }
-        guard enabled, total >= 20, rest.count > keep else {
-            return (shown, [])
+    // MARK: Tarjetas del lanzador
+
+    static let moreCard = "Más"
+
+    // Qué tarjetas salen y dónde. Las ocultas en Ajustes no salen en ningún
+    // lado, y Buscar se va con el modo sin distracciones. Ajustes no se puede
+    // ocultar, así que «Más» nunca queda vacía.
+    static func launcherCards(pinned: String = "", hidden: String = "",
+                              focusMode: Bool = false)
+        -> (main: [String], small: [String], more: [String]) {
+        func shown(_ cards: [String]) -> [String] {
+            cards.filter { tabMode($0, pinned: pinned, hidden: hidden) != .hidden
+                && !(focusMode && $0 == "Buscar") }
         }
-        let automatic = rest.filter { mode($0) == .automatic }
-        let free = max(0, keep - (rest.count - automatic.count))
-        let ranked = automatic.enumerated().sorted {
-            let a = counts[$0.element] ?? 0, b = counts[$1.element] ?? 0
-            return a == b ? $0.offset < $1.offset : a > b
-        }.map { $0.element }
-        let grouped = Array(ranked.dropFirst(free))
-        return (shown.filter { !grouped.contains($0) },
-                shown.filter { grouped.contains($0) })
+        return (shown(["Butaca", "Música", "Radio"]),
+                shown(["TV", "Podcasts", "Vídeos"]) + [moreCard],
+                shown(["Inicio", "Buscar", "YouTube", "Descargas", "Ajustes", "Ayuda"]))
     }
-    // Dónde queda la pestaña abierta cuando cambia el reparto.
-    static func selectedTab(_ tab: String, visible: [String], grouped: [String]) -> String {
-        if visible.contains(tab) { return tab }
-        if grouped.contains(tab) || (tab == "Más" && !grouped.isEmpty) { return "Más" }
-        return "Inicio"
+    // Dónde empieza el foco: en la última tarjeta usada, si sigue estando.
+    static func firstFocus(last: String, main: [String], small: [String]) -> String {
+        (main + small).contains(last) ? last : (main.first ?? moreCard)
     }
 
     // ¿La versión `latest` es más nueva que `current`? Comparación

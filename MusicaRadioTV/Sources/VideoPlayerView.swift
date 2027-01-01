@@ -120,7 +120,7 @@ struct VideoPlayerView: View {
         .onDisappear {
             ui.stopTimers(); upNextTask?.cancel(); prepareTask?.cancel()
             savePosition(); avPlayer?.pause(); removeObservers()
-            musicPlayer.resumeAfterVideo()
+            musicPlayer.videoEnded()
         }
         .onPlayPauseCommand { ui.togglePause() }
         .defaultFocus($playerFocused, true)

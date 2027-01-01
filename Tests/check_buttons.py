@@ -38,16 +38,13 @@ def main() -> int:
                 f"{path.name}: usa /api/play/ fuera de {SHARED} "
                 "(vía única de reproducción)")
     # La barra de reproducción debe ir en el layout (VStack bajo el
-    # TabView), no superpuesta en el ZStack: superpuesta el foco del
+    # contenido), no superpuesta en el ZStack: superpuesta el foco del
     # mando no bajaba hasta ella («Reproductor» inalcanzable, foto de
     # Eduardo 20-12-2026).
-    app = (SOURCES / "App.swift").read_text(encoding="utf-8")
-    if "VStack(spacing: 0) {" not in app or "playerBar" not in app:
-        problems.append("App.swift: la barra de reproducción no está "
+    bar = (SOURCES / "PlayerBar.swift").read_text(encoding="utf-8")
+    if "VStack(spacing: 0) {" not in bar or "PlayerBar(" not in bar:
+        problems.append("PlayerBar.swift: la barra de reproducción no está "
                         "en el layout (foco inalcanzable)")
-    if "playerBarHeight + 12" in app:
-        problems.append("App.swift: hueco de barra superpuesta; la barra "
-                        "debe ocupar su sitio en el VStack")
     for name in MUST_USE_SHARED:
         if "VideoPlayback." not in (SOURCES / name).read_text(encoding="utf-8"):
             problems.append(f"{name}: no usa VideoPlayback (vía única)")

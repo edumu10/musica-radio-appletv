@@ -18,7 +18,6 @@ struct SettingsView: View {
     @State var usage = UsageStats()
     @State var usageText = ""
     @AppStorage("scrubSensitivity") var scrubSensitivity = "normal"
-    @AppStorage("groupTabs") var groupTabs = true
     @AppStorage("pinnedTabs") var pinnedTabs = ""
     @AppStorage("hiddenTabs") var hiddenTabs = ""
     @State var healthCheckedAt: Date?
@@ -65,7 +64,7 @@ struct SettingsView: View {
     var versionText: String {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-        return "Música y Radio \(v) (\(b))"
+        return "Salón \(v) (\(b))"
     }
     var body: some View {
         NavigationStack {
@@ -90,24 +89,16 @@ struct SettingsView: View {
                     Text("Cuánto avanza el vídeo al deslizar el dedo por el pad del mando.")
                         .foregroundStyle(.secondary)
                 }
-                Section("Pestañas") {
-                    Toggle("Agrupar las poco usadas en «Más»", isOn: $groupTabs)
-                    Text("Según tu uso, las pestañas que menos tocas se guardan bajo «Más». Inicio, Buscar y Ajustes nunca se esconden. Apágalo y vuelven todas menos las ocultas.")
-                        .foregroundStyle(.secondary)
+                Section("Tarjetas del lanzador") {
                     ForEach(PureLogic.configurableTabs, id: \.self) { tab in
-                        Picker(tab, selection: tabModeBinding(tab)) {
-                            ForEach(PureLogic.TabMode.allCases, id: \.self) { mode in
-                                Text(mode.rawValue).tag(mode)
-                            }
-                        }
+                        Toggle(tab, isOn: cardShownBinding(tab))
                     }
-                    Button("Todas en automática") { pinnedTabs = ""; hiddenTabs = "" }
-                    Text("Automática: se ve o pasa a «Más» según la uses. Siempre visible: nunca pasa a «Más». Oculta: no sale en la barra ni en «Más». Ocultar YouTube la quita también de Buscar y de las Novedades de Inicio. No se borra nada, y los canales con descarga automática se siguen descargando.")
+                    Text("Apaga las que no uses y dejan de salir en el lanzador y en «Más». Apagar YouTube la quita también de Buscar y de las Novedades de Inicio. No se borra nada, y los canales con descarga automática se siguen descargando.")
                         .foregroundStyle(.secondary)
                 }
                 Section("Modo sin distracciones") {
                     Toggle("Ocultar buscadores", isOn: $focusMode)
-                    Text("Oculta la pestaña Buscar y los buscadores de cada pestaña. Se quita con este mismo interruptor.")
+                    Text("Oculta la tarjeta Buscar y los buscadores de cada sección. Se quita con este mismo interruptor.")
                         .foregroundStyle(.secondary)
                 }
                 Section("Aspecto") {
@@ -169,7 +160,7 @@ struct SettingsView: View {
                     }
                 }
                 Section("Estadísticas de uso") {
-                    Text("El registro se guarda solo en el panel del Mint, en casa; no se envía fuera. Sirve para agrupar las pestañas poco usadas en «Más».")
+                    Text("El registro se guarda solo en el panel del Mint, en casa; no se envía fuera. Sirve para ver qué secciones usas más.")
                         .foregroundStyle(.secondary)
                     Button("Actualizar estadísticas") {
                         Task { await loadUsage() }
@@ -180,7 +171,7 @@ struct SettingsView: View {
                              : usageText)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("Pestañas más usadas").font(.headline)
+                        Text("Secciones más usadas").font(.headline)
                         ForEach(usage.tabs.prefix(10)) { row in
                             HStack {
                                 Text(row.name)
@@ -438,12 +429,12 @@ struct SettingsView: View {
         let f = DateFormatter(); f.dateStyle = .short; f.timeStyle = .short
         return f.string(from: Date(timeIntervalSince1970: ts))
     }
-    func tabModeBinding(_ tab: String) -> Binding<PureLogic.TabMode> {
+    func cardShownBinding(_ tab: String) -> Binding<Bool> {
         Binding(
-            get: { PureLogic.tabMode(tab, pinned: pinnedTabs, hidden: hiddenTabs) },
-            set: { mode in
-                let lists = PureLogic.settingTabMode(tab, to: mode, pinned: pinnedTabs,
-                                                     hidden: hiddenTabs)
+            get: { PureLogic.tabMode(tab, pinned: pinnedTabs, hidden: hiddenTabs) != .hidden },
+            set: { shown in
+                let lists = PureLogic.settingTabMode(tab, to: shown ? .automatic : .hidden,
+                                                     pinned: pinnedTabs, hidden: hiddenTabs)
                 pinnedTabs = lists.pinned
                 hiddenTabs = lists.hidden
             })

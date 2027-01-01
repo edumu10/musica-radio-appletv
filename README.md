@@ -1,4 +1,10 @@
-# Música y Radio para Apple TV (v1.2.2)
+# Salón para Apple TV (antes Música y Radio)
+
+Desde la 2.0.0 la app es un lanzador: Butaca y las secciones de Música y
+Radio, cada una en su tarjeta. [Butaca](https://github.com/edumu10/butaca)
+sigue en su repositorio; `Scripts/butaca.sh` trae una versión fija y se
+compila como el módulo `ButacaKit`. Para subirla, cambia `COMMIT` ahí. En un
+Mac: `Scripts/butaca.sh && xcodegen generate`.
 
 App tvOS (SwiftUI, tvOS 17+) que reúne Música de Plex, Radio, Vídeos del
 disco, YouTube, TV TDT, Podcasts y Descargas, con Inicio reducido a lo
@@ -66,6 +72,8 @@ si hay que volver atrás, pero ya no se usa.
 - `MusicaRadioTV/Sources/` — app (un archivo por pestaña + `Player.swift`
   audio, `VideoControls.swift` controles de vídeo compartidos,
   `PureLogic.swift` lógica pura con tests).
+- `Salon/` — entrada de Butaca como módulo; `Scripts/` — la descarga y la adapta.
+- `PruebasTele/` — recorrido del lanzador con el mando, en el simulador.
 - `Tests/LogicTests.swift` — tests de lógica (macOS, sin firma).
 - `mint/` — panel de descargas del Linux Mint (8080 web, 8090 app), con sus tests.
 - `service/` — Descargador antiguo de Docker, parado; solo por si hay que volver atrás.

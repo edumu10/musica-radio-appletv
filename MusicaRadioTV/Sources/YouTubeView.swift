@@ -160,7 +160,7 @@ struct YTPlayerView: View {
             ui.stopTimers(); subTask?.cancel()
             if let observer, let player { player.removeTimeObserver(observer) }
             player?.pause()
-            musicPlayer.resumeAfterVideo()
+            musicPlayer.videoEnded()
         }
     }
     var panelActions: [VideoAction] {
@@ -463,7 +463,7 @@ struct ShortsPlayerView: View {
         .onAppear { musicPlayer.pauseForVideo(); load(); playerFocused = true }
         .onDisappear {
             loadTask?.cancel(); player?.pause()
-            musicPlayer.resumeAfterVideo()
+            musicPlayer.videoEnded()
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         }
         .onExitCommand { dismiss() }

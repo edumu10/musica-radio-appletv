@@ -3,6 +3,21 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
+## 2.0.0 — sin publicar
+
+- La app pasa a llamarse **Salón** y se abre con un lanzador de tarjetas:
+  Butaca, Música y Radio en grande; TV, Podcasts, Vídeos y Más debajo. El foco
+  empieza en la última que usaste. «Más» reúne Inicio, Buscar, YouTube,
+  Descargas, Ajustes y Ayuda.
+- **Butaca va dentro** (0.9.6), con todo lo suyo menos actualizarse sola: se
+  actualiza con Salón. Sus datos se pasan con su copia de seguridad.
+- Menu, desde la pantalla principal de una sección, vuelve a las tarjetas.
+- La música y la radio siguen sonando al cambiar de tarjeta. Al empezar un
+  vídeo se pausan y ya no se reanudan solas: play las reanuda.
+- Ajustes › Pestañas pasa a «Tarjetas del lanzador»: cada una se muestra o se
+  oculta. Las que tenías ocultas siguen ocultas; ya no se agrupan según el uso.
+- El identificador no cambia, así que se conservan los ajustes.
+
 ## 1.2.2 — 1-1-2027
 
 - TV: los favoritos se pueden ordenar. Mantén pulsado OK sobre uno: subir,

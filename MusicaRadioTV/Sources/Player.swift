@@ -26,7 +26,6 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
     @Published var currentArtist = ""
     @Published var currentAlbum = ""
     @Published var pausedByVideo = false
-    private var wasPlayingBeforeVideo = false
     private var resumeTask: Task<Void, Never>?
     @Published var repeatMode: RepeatMode =
         RepeatMode(rawValue: UserDefaults.standard.string(forKey: "repeatMode") ?? "off") ?? .off
@@ -279,7 +278,6 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         trackRetryTask?.cancel()
         if !retrying { attempts = 0 }
         pausedByVideo = false
-        wasPlayingBeforeVideo = false
         NotificationCenter.default.post(name: .stopAllVideos, object: nil)
         reportTimeline(state: "stopped")
         queueFinished = false
@@ -479,27 +477,21 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         }
     }
     // Un solo audio a la vez: al empezar un vídeo se pausa la
-    // música/radio/podcast; al salir se reanuda solo si estaba sonando.
+    // música/radio/podcast. Al salir se queda en pausa hasta pulsar play,
+    // para que no salte la radio de golpe al acabar una película.
     func pauseForVideo() {
         resumeTask?.cancel()
-        if isPlaying {
-            wasPlayingBeforeVideo = true
-            toggle()
-        }
+        if isPlaying { toggle() }
         if !title.isEmpty { pausedByVideo = true }
     }
-    func resumeAfterVideo() {
+    func videoEnded() {
         // Espera breve: si entra otro vídeo enseguida (siguiente episodio),
-        // pauseForVideo cancela la reanudación y no hay solape ni parpadeo.
+        // pauseForVideo lo cancela y la barra no parpadea.
         resumeTask?.cancel()
         resumeTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 800_000_000)
             guard !Task.isCancelled, let self else { return }
-            let shouldResume = self.pausedByVideo
-                && self.wasPlayingBeforeVideo && !self.isPlaying
             self.pausedByVideo = false
-            self.wasPlayingBeforeVideo = false
-            if shouldResume { self.toggle() }
         }
     }
     // Parada clara: detiene el audio y vacía la cola (la barra desaparece).
@@ -521,7 +513,7 @@ final class Player: NSObject, ObservableObject, AVPlayerItemMetadataOutputPushDe
         currentArtworkURL = nil; currentRatingKey = nil
         currentArtist = ""; currentAlbum = ""
         isPlaying = false; black = false; buffering = false
-        pausedByVideo = false; wasPlayingBeforeVideo = false
+        pausedByVideo = false
         queueFinished = false
         // Fuera temporizador y fundido: si no, lo siguiente sonaba casi mudo.
         setSleep(minutes: nil)

@@ -86,6 +86,11 @@ struct WaitingView: View {
 
 struct HelpView: View {
     private let topics: [(String, String, [String])] = [
+        ("square.grid.2x2", "Las tarjetas", [
+            "Cada tarjeta abre una sección. Menu, desde su pantalla principal, vuelve a las tarjetas.",
+            "La música y la radio siguen sonando al cambiar de tarjeta. Al empezar un vídeo se pausan, y play las reanuda.",
+            "En Ajustes › Tarjetas del lanzador eliges cuáles se ven.",
+        ]),
         ("play.rectangle", "Ver vídeos", [
             "OK reproduce. Mantén pulsado OK para más acciones: descargar, marcar visto o ver después.",
             "En el vídeo: desliza el dedo por el pad del mando para avanzar o retroceder; suelta para ir ahí y Menu para cancelar.",
@@ -110,8 +115,7 @@ struct HelpView: View {
         ("house", "Inicio simple", [
             "Inicio solo trae lo de siempre, continuar viendo, novedades y añadidos recientes.",
             "«Lo de siempre» pone tu radio y tu último vídeo a un toque.",
-            "El resto está en su pestaña: favoritas en Radio, álbumes en Música y canales en Vídeos.",
-            "En Ajustes › Pestañas eliges cuáles se ven siempre y cuáles se ocultan.",
+            "El resto está en su tarjeta: favoritas en Radio, álbumes en Música y canales en Vídeos.",
         ]),
         ("gearshape", "Si algo falla", [
             "Mira Ajustes: ahí se ve si todo está en verde y el último error en llano.",

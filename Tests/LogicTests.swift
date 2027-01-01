@@ -503,27 +503,6 @@ final class LogicTests: XCTestCase {
             [.init(start: 0, title: "Solo")]).isEmpty)
     }
 
-    func testGroupedTabs() {
-        let all = ["Inicio", "Buscar", "Música", "Radio", "Vídeos",
-                   "YouTube", "TV", "Podcasts", "Descargas", "Ajustes",
-                   "Ayuda"]
-        let counts = ["Vídeos": 30, "YouTube": 25, "Radio": 20,
-                      "Música": 15, "TV": 2, "Podcasts": 1,
-                      "Descargas": 3, "Ayuda": 0]
-        let grouped = PureLogic.groupedTabs(all: all, counts: counts,
-                                            enabled: true)
-        XCTAssertEqual(grouped.grouped, ["TV", "Podcasts", "Descargas", "Ayuda"])
-        XCTAssertTrue(grouped.visible.contains("Inicio"))
-        XCTAssertTrue(grouped.visible.contains("Buscar"))
-        XCTAssertTrue(grouped.visible.contains("Ajustes"))
-        XCTAssertFalse(grouped.visible.contains("TV"))
-        // Reversible y sin uso suficiente no agrupa.
-        XCTAssertTrue(PureLogic.groupedTabs(
-            all: all, counts: counts, enabled: false).grouped.isEmpty)
-        XCTAssertTrue(PureLogic.groupedTabs(
-            all: all, counts: ["Vídeos": 3], enabled: true).grouped.isEmpty)
-    }
-
     // MARK: 1.1.0
 
     func testProgresoIdaYVuelta() throws {
@@ -752,40 +731,6 @@ final class LogicTests: XCTestCase {
 
     // MARK: 1.2.0
 
-    func testElegirPestanas() {
-        let all = ["Inicio", "Buscar", "Música", "Radio", "Vídeos", "YouTube",
-                   "TV", "Podcasts", "Descargas", "Ajustes", "Ayuda"]
-        let counts = ["Vídeos": 30, "YouTube": 25, "Radio": 20, "Música": 15,
-                      "TV": 2, "Podcasts": 1, "Descargas": 3]
-        func split(_ pinned: String = "", _ hidden: String = "", enabled: Bool = true,
-                   counts used: [String: Int]? = nil) -> (visible: [String], grouped: [String]) {
-            PureLogic.groupedTabs(all: all, counts: used ?? counts, enabled: enabled,
-                                  pinned: pinned, hidden: hidden)
-        }
-        // Tres fijadas dejan un hueco, para la automática más usada.
-        XCTAssertEqual(split("Podcasts,TV,Radio").visible,
-                       ["Inicio", "Buscar", "Radio", "Vídeos", "TV", "Podcasts", "Ajustes"])
-        // Cinco fijadas: se ven todas y ninguna automática.
-        let five = split("Podcasts,TV,Radio,Música,Ayuda")
-        XCTAssertEqual(five.visible, ["Inicio", "Buscar", "Música", "Radio", "TV",
-                                      "Podcasts", "Ajustes", "Ayuda"])
-        XCTAssertEqual(five.grouped, ["Vídeos", "YouTube", "Descargas"])
-        // Oculta es oculta, con la agrupación encendida o apagada.
-        for enabled in [true, false] {
-            let r = split("", "YouTube", enabled: enabled)
-            XCTAssertFalse((r.visible + r.grouped).contains("YouTube"))
-        }
-        XCTAssertTrue(split("", "YouTube", enabled: false).grouped.isEmpty)
-        // El uso de una oculta no ayuda a llegar al mínimo.
-        XCTAssertTrue(split("", "YouTube", counts: ["YouTube": 50, "Radio": 5]).grouped.isEmpty)
-        // Fijas y nombres desconocidos: como si no se hubiera tocado nada.
-        let odd = split("Karaoke", "Inicio, Buscar,Ajustes,Otra")
-        XCTAssertEqual(odd.visible, split().visible)
-        XCTAssertEqual(odd.grouped, split().grouped)
-        // Fijada y oculta a la vez: gana fijada.
-        XCTAssertTrue(split("TV", "TV").visible.contains("TV"))
-    }
-
     func testCambiarModoDePestana() {
         var lists = PureLogic.settingTabMode("TV", to: .pinned, pinned: "Radio", hidden: "TV,Otra")
         XCTAssertEqual(lists.pinned, "Radio,TV")
@@ -797,14 +742,29 @@ final class LogicTests: XCTestCase {
         XCTAssertEqual(lists.pinned, "Radio")
     }
 
-    func testPestanaAbiertaAlCambiarElReparto() {
-        func open(_ tab: String, _ grouped: [String]) -> String {
-            PureLogic.selectedTab(tab, visible: ["Inicio", "Radio", "Ajustes"], grouped: grouped)
+// MARK: 2.0.0 (Salón)
+
+    func testTarjetasDelLanzador() {
+        let all = PureLogic.launcherCards()
+        XCTAssertEqual(all.main, ["Butaca", "Música", "Radio"])
+        XCTAssertEqual(all.small, ["TV", "Podcasts", "Vídeos", "Más"])
+        XCTAssertEqual(all.more, ["Inicio", "Buscar", "YouTube", "Descargas", "Ajustes", "Ayuda"])
+        // Ocultas: fuera. Butaca, Ajustes y «Más» no se pueden ocultar.
+        let less = PureLogic.launcherCards(hidden: "Radio,TV,YouTube,Butaca,Ajustes,Más", focusMode: true)
+        XCTAssertEqual(less.main, ["Butaca", "Música"])
+        XCTAssertEqual(less.small, ["Podcasts", "Vídeos", "Más"])
+        XCTAssertEqual(less.more, ["Inicio", "Descargas", "Ajustes", "Ayuda"])
+        // Fijada y oculta a la vez: gana fijada, como antes.
+        XCTAssertTrue(PureLogic.launcherCards(pinned: "TV", hidden: "TV").small.contains("TV"))
+    }
+
+    func testFocoInicialDelLanzador() {
+        let cards = PureLogic.launcherCards(hidden: "Radio")
+        func first(_ last: String) -> String {
+            PureLogic.firstFocus(last: last, main: cards.main, small: cards.small)
         }
-        XCTAssertEqual(open("Radio", ["TV"]), "Radio")
-        XCTAssertEqual(open("TV", ["TV"]), "Más")
-        XCTAssertEqual(open("Más", ["TV"]), "Más")
-        XCTAssertEqual(open("Más", []), "Inicio")
-        XCTAssertEqual(open("YouTube", ["TV"]), "Inicio")
+        XCTAssertEqual(first("Podcasts"), "Podcasts")
+        XCTAssertEqual(first("Radio"), "Butaca")
+        XCTAssertEqual(first(""), "Butaca")
     }
 }

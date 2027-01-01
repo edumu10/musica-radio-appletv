@@ -4,3 +4,5 @@ __pycache__/
 mint/cookies-youtube.txt
 mint/datos-tv/
 mint/ajustes.json*
+Vendor/
+*.xcodeproj/

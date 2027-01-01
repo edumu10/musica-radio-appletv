@@ -201,7 +201,7 @@ struct TVPlayerView: View {
         .onAppear { musicPlayer.pauseForVideo(); start(); showOverlay(); startWatchdog() }
         .onDisappear {
             hideTask?.cancel(); watchdogTask?.cancel()
-            avPlayer?.pause(); musicPlayer.resumeAfterVideo()
+            avPlayer?.pause(); musicPlayer.videoEnded()
         }
         .onExitCommand { dismiss() }
         .onReceive(NotificationCenter.default.publisher(for: .sleepTimerFired)) { _ in

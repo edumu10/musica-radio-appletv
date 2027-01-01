@@ -66,9 +66,6 @@ struct UsageStats {
     var tabs: [UsageCount] = []
     var channels: [UsageCount] = []
     var total: Int = 0
-    var tabCounts: [String: Int] {
-        Dictionary(uniqueKeysWithValues: tabs.map { ($0.name, $0.count) })
-    }
     var channelCounts: [String: Int] {
         Dictionary(uniqueKeysWithValues: channels.map { ($0.name, $0.count) })
     }

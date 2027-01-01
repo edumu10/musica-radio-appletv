@@ -10,15 +10,21 @@ targets:
     sources:
       - MusicaRadioTV/Sources
       - MusicaRadioTV/Resources
+    dependencies:
+      - target: ButacaKit
+        embed: true
+      - framework: Vendor/butaca/Vendor/TVVLCKit.xcframework
+        embed: true
     info:
       path: MusicaRadioTV/Resources/Info.plist
       properties:
-        CFBundleDisplayName: Música y Radio
+        CFBundleDisplayName: Salón
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchStoryboardName: ""
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        NSLocalNetworkUsageDescription: Para conectar con el panel del Mint, Plex y los addons de tu red local.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         UIBackgroundModes:
@@ -26,12 +32,55 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: es.edumu.musicaradiotv
-        MARKETING_VERSION: "1.2.2"
+        MARKETING_VERSION: "2.0.0"
         CURRENT_PROJECT_VERSION: "6"
         TARGETED_DEVICE_FAMILY: "3"
         SWIFT_VERSION: "5.0"
         CODE_SIGNING_ALLOWED: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # Butaca, descargada por Scripts/butaca.sh en una versión fija. Va en su
+  # propio módulo porque comparte nombres (HomeView…) con esta app.
+  ButacaKit:
+    type: framework
+    platform: tvOS
+    sources:
+      - path: Vendor/butaca/Sources
+        excludes: ["Assets.xcassets"]
+      - Salon
+    dependencies:
+      - framework: Vendor/butaca/Vendor/TVVLCKit.xcframework
+        embed: false
+      - sdk: libc++.tbd
+      - sdk: libxml2.tbd
+      - sdk: libz.tbd
+      - sdk: libbz2.tbd
+      - sdk: libiconv.tbd
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreText.framework
+      - sdk: OpenGLES.framework
+      - sdk: VideoToolbox.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: es.edumu.musicaradiotv.butacakit
+        GENERATE_INFOPLIST_FILE: "YES"
+        TARGETED_DEVICE_FAMILY: "3"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGNING_ALLOWED: "NO"
+  # Recorre el lanzador con el mando en el simulador.
+  PruebasTele:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources: [PruebasTele]
+    dependencies:
+      - target: MusicaRadioTV
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: es.edumu.musicaradiotv.pruebastele
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: MusicaRadioTV
   LogicTests:
     type: bundle.unit-test
     platform: macOS
@@ -50,6 +99,9 @@ schemes:
     build:
       targets:
         MusicaRadioTV: all
+        PruebasTele: [test]
+    test:
+      targets: [PruebasTele]
   LogicTests:
     build:
       targets:
