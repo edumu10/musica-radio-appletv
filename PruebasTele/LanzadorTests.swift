@@ -163,7 +163,8 @@ final class LanzadorTests: XCTestCase {
         waitFocus("TV")
         press(.select)
         func channel(_ n: Int) -> XCUIElement { app.buttons["Canal \(n)"].firstMatch }
-        XCTAssertTrue(channel(1).waitForExistence(timeout: 60), "No salen los canales")
+        // Antes de mostrarlos, la app baja también tres listas públicas de internet.
+        XCTAssertTrue(channel(1).waitForExistence(timeout: 180), "No salen los canales")
         for _ in 0..<6 where !channel(1).hasFocus { press(.down) }
         XCTAssertTrue(channel(1).hasFocus, "No se llega al primer favorito")
         remote.press(.select, forDuration: 1.5)

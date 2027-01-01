@@ -81,7 +81,9 @@ jobs:
           if [ -n "$PRUEBA" ] && [ "$GITHUB_REF" != refs/heads/main ]; then
             SOLO=("-only-testing:PruebasTele/LanzadorTests/$PRUEBA")
           fi
-          xcodebuild test -project MusicaRadioTV.xcodeproj -scheme MusicaRadioTV ${SOLO[@]+"${SOLO[@]}"} \
+          # La radio y las listas de canales salen de internet: si una prueba
+          # falla, un segundo intento antes de darla por mala.
+          xcodebuild test -retry-tests-on-failure -test-iterations 2 -project MusicaRadioTV.xcodeproj -scheme MusicaRadioTV ${SOLO[@]+"${SOLO[@]}"} \
             -destination "id=$UDID" -derivedDataPath build/sim \
             -resultBundlePath build/tele.xcresult CODE_SIGNING_ALLOWED=NO | tee tele.log
       - name: Resumen de errores
