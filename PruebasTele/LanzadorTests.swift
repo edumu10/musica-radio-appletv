@@ -167,10 +167,15 @@ final class LanzadorTests: XCTestCase {
         for _ in 0..<6 where !channel(1).hasFocus { press(.down) }
         XCTAssertTrue(channel(1).hasFocus, "No se llega al primer favorito")
         remote.press(.select, forDuration: 1.5)
-        XCTAssertTrue(app.buttons["Mover"].waitForExistence(timeout: 10), "No sale el menú")
-        Thread.sleep(forTimeInterval: 1)
+        Thread.sleep(forTimeInterval: 2)
+        capture("t0-menu")
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = "t0-elementos"
+        tree.lifetime = .keepAlways
+        add(tree)
+        XCTAssertTrue(app.descendants(matching: .any)["Mover"].firstMatch.waitForExistence(timeout: 10), "No sale el menú")
         press(.select)
-        XCTAssertTrue(app.buttons["Dejar aquí"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Dejar aquí"].waitForExistence(timeout: 10), "Mover no abre la lista")
         press(.down, 3)
         capture("t1-mover")
         press(.select)

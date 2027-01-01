@@ -5,6 +5,9 @@ on:
       commit:
         description: Lo rellena actualizar.yml. Si pasa las pruebas, llega a main y se publica.
         default: ""
+      prueba:
+        description: En una rama, pasar solo esta prueba del mando (p. ej. testButacaYVuelta).
+        default: ""
   # Cada cambio que llega a main se compila y publica solo (Release).
   push:
     # En las ramas claude/ se compila y se prueba, pero no se publica.
@@ -68,11 +71,17 @@ jobs:
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl bootstatus "$UDID" -b
       - name: Pruebas con el mando
+        env:
+          PRUEBA: ${{ inputs.prueba }}
         run: |
           set -o pipefail
           python3 PruebasTele/servidor.py Vendor/butaca/Tests/Fixtures/prueba.mp4 &
           trap "kill $!" EXIT
-          xcodebuild test -project MusicaRadioTV.xcodeproj -scheme MusicaRadioTV \
+          SOLO=()
+          if [ -n "$PRUEBA" ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            SOLO=("-only-testing:PruebasTele/LanzadorTests/$PRUEBA")
+          fi
+          xcodebuild test -project MusicaRadioTV.xcodeproj -scheme MusicaRadioTV ${SOLO[@]+"${SOLO[@]}"} \
             -destination "id=$UDID" -derivedDataPath build/sim \
             -resultBundlePath build/tele.xcresult CODE_SIGNING_ALLOWED=NO | tee tele.log
       - name: Resumen de errores
