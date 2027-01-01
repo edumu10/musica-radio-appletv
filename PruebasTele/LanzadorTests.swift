@@ -140,14 +140,15 @@ final class LanzadorTests: XCTestCase {
         press(.left, 2)
         waitFocus("Butaca")
         press(.select)
-        let film = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Película de prueba'"))
-        XCTAssertTrue(film.firstMatch.waitForExistence(timeout: 30), "No sale el catálogo de prueba")
-        let focusedFilm = film.matching(NSPredicate(format: "hasFocus == true")).firstMatch
-        for _ in 0..<5 where !focusedFilm.exists { press(.down) }
-        XCTAssertTrue(focusedFilm.exists, "No se llega a la película")
+        let film = app.buttons["Película de prueba"].firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 30), "No sale el catálogo de prueba")
+        for _ in 0..<5 where !film.hasFocus { press(.down) }
+        if !film.hasFocus { capture("fallo-pelicula") }
+        XCTAssertTrue(film.hasFocus, "No se llega a la película")
         press(.select)
         let play = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reproducir'")).firstMatch
-        XCTAssertTrue(play.waitForExistence(timeout: 20))
+        if !play.waitForExistence(timeout: 20) { capture("fallo-ficha") }
+        XCTAssertTrue(play.exists, "No sale Reproducir en la ficha")
         Thread.sleep(forTimeInterval: 2)
         press(.select)
         Thread.sleep(forTimeInterval: 3)
