@@ -36,6 +36,8 @@ jobs:
         run: |
           git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
             commit -qam "Salón: $TEXTO"
-          git push -qf origin HEAD:refs/heads/salon-auto
+          # Rama nueva cada vez: GitHub rechaza reescribir una con flujos distintos.
+          git push -q origin --delete salon-auto 2>/dev/null || true
+          git push -q origin HEAD:refs/heads/salon-auto
           gh workflow run build-tvos.yml --ref main -f commit="$(git rev-parse HEAD)"
           echo "Probando $TEXTO." >> "$GITHUB_STEP_SUMMARY"
