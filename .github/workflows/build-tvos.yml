@@ -142,6 +142,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: 0   # sin el historial, git rechaza llevar la actualización a main
       - name: Instalar XcodeGen
         run: brew install xcodegen
       - name: Traer FooTube y Butaca
