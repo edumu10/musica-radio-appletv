@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 REPO="https://github.com/edumu10/footube-newpipe-tvos"
-COMMIT="c74faff6495f8051c98651f42f286c09f930b24e"
+COMMIT="8e824bd35f001334e5c8e925a02bb999fc9104ec"   # v0.1.0-85
 DEST="Vendor/footube"
 
 if [ "$(cat "$DEST/.commit" 2>/dev/null || true)" != "$COMMIT" ]; then
