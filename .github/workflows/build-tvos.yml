@@ -196,6 +196,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Si main ya va por delante, publicará la compilación de ese cambio. Si esta
+          # saliera después, la tele instalaría una versión más vieja.
+          git fetch -q origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]; then
+            echo "Hay un cambio más nuevo en main: no se publica Release."
+            exit 0
+          fi
           # Si desde la última Release no ha cambiado la app (solo el panel del Mint,
           # documentación…), no se publica otra: la tele no se reinstala para nada.
           PREV=$(gh release view --repo "${{ github.repository }}" --json tagName -q .tagName 2>/dev/null || true)
