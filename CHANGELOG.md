@@ -3,7 +3,7 @@
 El número de build lo pone GitHub Actions (nº de ejecución), así cada IPA
 es distinto aunque la versión sea la misma. Ajustes › Versión lo muestra.
 
-## 2.1.0 — sin publicar
+## 2.1.0 — 2-1-2027
 
 - Lanzador: fila **Seguir viendo** con lo que dejaste a medias en FooTube y
   Butaca, lo último primero (hasta diez). OK lo abre por donde iba, sin pasar por
