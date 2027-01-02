@@ -51,8 +51,12 @@ jobs:
           ref: ${{ inputs.commit || github.sha }}
       - name: Traer FooTube y Butaca y generar el proyecto
         run: |
-          Scripts/butaca.sh
-          Scripts/footube.sh
+          # Una descarga cortada a medias no debe tirar las pruebas enteras.
+          for i in 1 2 3; do
+            if Scripts/butaca.sh && Scripts/footube.sh; then break; fi
+            [ "$i" != 3 ] || exit 1
+            echo "Intento $i fallido"; sleep 15
+          done
           find Vendor -name TVVLCKit -type f -exec file {} +
           command -v xcodegen || brew install xcodegen
           xcodegen generate
@@ -141,7 +145,13 @@ jobs:
       - name: Instalar XcodeGen
         run: brew install xcodegen
       - name: Traer FooTube y Butaca
-        run: Scripts/butaca.sh && Scripts/footube.sh
+        # Una descarga cortada a medias no debe tirar la compilación entera.
+        run: |
+          for i in 1 2 3; do
+            if Scripts/butaca.sh && Scripts/footube.sh; then exit 0; fi
+            echo "Intento $i fallido"; sleep 15
+          done
+          exit 1
       - name: Generar proyecto Xcode
         run: xcodegen generate
       - name: Tests Swift de lógica pura
